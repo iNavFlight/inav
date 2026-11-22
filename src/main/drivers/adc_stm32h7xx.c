@@ -93,6 +93,8 @@ const adcTagMap_t adcTagMap[] = {
     { DEFIO_TAG_E__PA5, ADC_CHANNEL_19 },
     { DEFIO_TAG_E__PA6, ADC_CHANNEL_3  },
     { DEFIO_TAG_E__PA7, ADC_CHANNEL_7  },
+    { DEFIO_TAG_E__PF11, ADC_CHANNEL_2  },  // ADC1_INP2
+    { DEFIO_TAG_E__PF12, ADC_CHANNEL_6  },  // ADC1_INP6
 };
 
 // Translate rank number x to ADC_REGULAR_RANK_x (Note that array index is 0-origin)

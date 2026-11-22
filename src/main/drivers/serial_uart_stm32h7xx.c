@@ -114,6 +114,7 @@ static uartDevice_t uart3 =
 #define UART_PIN_AF_UART4_PC11      GPIO_AF8_UART4
 #define UART_PIN_AF_UART4_PD0       GPIO_AF8_UART4
 #define UART_PIN_AF_UART4_PD1       GPIO_AF8_UART4
+#define UART_PIN_AF_UART4_PI9       GPIO_AF8_UART4
 
 static uartDevice_t uart4 =
 {
