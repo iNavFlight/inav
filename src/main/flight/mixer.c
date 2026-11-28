@@ -334,12 +334,21 @@ static void motorWizardApply(void)
 
     if (elapsedMs >= MOTOR_WIZARD_DURATION_MS) {
         motorWizardMotor = MOTOR_WIZARD_IDLE;
-    } else if (elapsedMs % MOTOR_WIZARD_CYCLE_MS < MOTOR_WIZARD_SPIN_MS) {
-        // Reversible motors rest at neutral, writeMotors() spins them forward from throttleDeadbandHigh up
-        const int rangeMin = feature(FEATURE_REVERSIBLE_MOTORS) ? throttleDeadbandHigh : motorConfig()->mincommand;
-        const int spinValue = rangeMin + (getMaxThrottle() - rangeMin) * MOTOR_WIZARD_THROTTLE_PERCENT / 100;
+    } else {
+        const timeMs_t cycleMs = elapsedMs % MOTOR_WIZARD_CYCLE_MS;
 
-        motor[motorWizardMotor] = MAX(spinValue, throttleIdleValue);
+        if (cycleMs < MOTOR_WIZARD_START_DURATION_MS) {
+            // Reversible motors rest at neutral, writeMotors() spins them forward from throttleDeadbandHigh up
+            const int rangeMin = feature(FEATURE_REVERSIBLE_MOTORS) ? throttleDeadbandHigh : motorConfig()->mincommand;
+            const int spinValue = rangeMin + (getMaxThrottle() - rangeMin) * MOTOR_WIZARD_THROTTLE_PERCENT / 100;
+            const int rampSpan = MAX(spinValue, throttleIdleValue) - rangeMin;
+
+            // A gradual start is kinder to the ESC and the frame than a step; the stop is the plain
+            // return to the disarmed value once the ramp is over. Rounded up, so that the output
+            // leaves rest with the first step and reaches the full value with the last one.
+            motor[motorWizardMotor] = rangeMin
+                + (rampSpan * (int)(cycleMs + 1) + MOTOR_WIZARD_START_DURATION_MS - 1) / MOTOR_WIZARD_START_DURATION_MS;
+        }
     }
 }
 

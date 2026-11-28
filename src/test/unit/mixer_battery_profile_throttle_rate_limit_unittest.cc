@@ -282,7 +282,7 @@ TEST_F(MotorWizardTest, TwitchesOneMotorAndEndsByItself)
     EXPECT_TRUE(areMotorsRunning());
 
     for (timeMs_t ms = 0; ms < MOTOR_WIZARD_DURATION_MS; ms++) {
-        ASSERT_EQ(ms % MOTOR_WIZARD_CYCLE_MS < MOTOR_WIZARD_SPIN_MS, isSpinningAt(ms, 2)) << "at " << ms << " ms";
+        ASSERT_EQ(ms % MOTOR_WIZARD_CYCLE_MS < MOTOR_WIZARD_START_DURATION_MS, isSpinningAt(ms, 2)) << "at " << ms << " ms";
     }
     EXPECT_TRUE(areMotorsRunning());
 
@@ -290,6 +290,38 @@ TEST_F(MotorWizardTest, TwitchesOneMotorAndEndsByItself)
     EXPECT_FALSE(isSpinningAt(MOTOR_WIZARD_DURATION_MS, 2));
     EXPECT_FALSE(areMotorsRunning());
     EXPECT_FALSE(isSpinningAt(MOTOR_WIZARD_DURATION_MS + 10, 2));
+}
+
+// The motor speeds up gradually and is cut at once
+TEST_F(MotorWizardTest, SpinRampsUpAndStopsAtOnce)
+{
+    fakeMillis = startMs;
+    ASSERT_TRUE(motorWizardStart(2));
+
+    const int16_t offValue = motor_disarmed[2];
+    int16_t previous = offValue;
+    int16_t halfWay = offValue;
+    for (timeMs_t ms = 0; ms < MOTOR_WIZARD_START_DURATION_MS; ms++) {
+        ASSERT_TRUE(isSpinningAt(ms, 2)) << "at " << ms << " ms";
+        ASSERT_GE(motor[2], previous) << "at " << ms << " ms";
+        previous = motor[2];
+        if (ms == MOTOR_WIZARD_START_DURATION_MS / 2 - 1) {
+            halfWay = motor[2];
+        }
+    }
+
+    // Half of the way up in half of the time, give or take the rounding
+    const int16_t top = previous;
+    EXPECT_NEAR((top - offValue) / 2.0f, halfWay - offValue, 1.0f);
+
+    EXPECT_FALSE(isSpinningAt(MOTOR_WIZARD_START_DURATION_MS, 2));
+    EXPECT_EQ(offValue, motor[2]);
+
+    // Every cycle starts from rest again and reaches the same top
+    EXPECT_TRUE(isSpinningAt(MOTOR_WIZARD_CYCLE_MS, 2));
+    EXPECT_LT(motor[2], halfWay);
+    EXPECT_TRUE(isSpinningAt(MOTOR_WIZARD_CYCLE_MS + MOTOR_WIZARD_START_DURATION_MS - 1, 2));
+    EXPECT_EQ(top, motor[2]);
 }
 
 TEST_F(MotorWizardTest, StopEndsTheSequenceAndStartReplacesIt)
@@ -314,7 +346,7 @@ TEST_F(MotorWizardTest, RepeatedStartKeepsTheRhythmAndExtendsTheLimit)
     ASSERT_TRUE(motorWizardStart(1));
 
     // Repeated at a rate unrelated to the cycle, well past the time limit
-    const timeMs_t repeatMs = MOTOR_WIZARD_CYCLE_MS + MOTOR_WIZARD_SPIN_MS / 2 + 7;
+    const timeMs_t repeatMs = MOTOR_WIZARD_CYCLE_MS + MOTOR_WIZARD_START_DURATION_MS / 2 + 7;
     const timeMs_t lastMs = 4 * MOTOR_WIZARD_DURATION_MS;
     timeMs_t lastStartMs = 0;
     for (timeMs_t ms = 0; ms < lastMs; ms++) {
@@ -323,7 +355,7 @@ TEST_F(MotorWizardTest, RepeatedStartKeepsTheRhythmAndExtendsTheLimit)
             ASSERT_TRUE(motorWizardStart(1));
             lastStartMs = ms;
         }
-        ASSERT_EQ(ms % MOTOR_WIZARD_CYCLE_MS < MOTOR_WIZARD_SPIN_MS, isSpinningAt(ms, 1)) << "at " << ms << " ms";
+        ASSERT_EQ(ms % MOTOR_WIZARD_CYCLE_MS < MOTOR_WIZARD_START_DURATION_MS, isSpinningAt(ms, 1)) << "at " << ms << " ms";
     }
 
     // No more starts: it ends by itself, at most one cycle before the full limit
@@ -353,7 +385,7 @@ TEST_F(MotorWizardTest, StartTakesOverMotorsLeftRunningByMotorTest)
         }
     }
 
-    EXPECT_FALSE(isSpinningAt(MOTOR_WIZARD_SPIN_MS, 2));
+    EXPECT_FALSE(isSpinningAt(MOTOR_WIZARD_START_DURATION_MS, 2));
     for (int i = 0; i < 4; i++) {
         EXPECT_EQ(offValue, motor[i]) << "motor " << i;
     }
