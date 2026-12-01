@@ -108,9 +108,10 @@ static inline bool navVtolMixerATModeRequestIsOwned(
 static inline bool navVtolMixerATModeRequestShouldPreempt(
     const bool mixerAtActive,
     const navVtolMixerATMode_e owner,
-    const navVtolMixerATMode_e requestedMode)
+    const navVtolMixerATMode_e requestedMode,
+    const bool modeChangeAccepted)
 {
-    return mixerAtActive &&
+    return modeChangeAccepted && mixerAtActive &&
            requestedMode != NAV_VTOL_MIXERAT_MODE_NONE &&
            !navVtolMixerATModeRequestIsOwned(mixerAtActive, owner, requestedMode);
 }
@@ -195,14 +196,13 @@ static inline bool navMissionTransitionShouldCaptureBeforeWaypointResume(
     const bool currentStateIsMultirotor,
     const bool waypointShouldAdvance)
 {
-    // A fixed-wing model may travel well beyond the transition waypoint while
-    // it decelerates. Capture its real MC motion before trying to revisit a
-    // HOLD_TIME, LAND, or altitude-incomplete waypoint.
+    // Capture before either resuming a landing/hold or advancing an accepted
+    // waypoint. Advancing must not bypass post-switch braking and alignment.
+    (void)waypointShouldAdvance;
     return missionTransitionActive &&
            transitionSucceeded &&
            transitionedToMultirotor &&
-           currentStateIsMultirotor &&
-           !waypointShouldAdvance;
+           currentStateIsMultirotor;
 }
 
 static inline bool navMissionTransitionShouldRebaseWaypointBeforeResume(

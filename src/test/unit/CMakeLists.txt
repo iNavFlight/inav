@@ -220,8 +220,8 @@ set_property(SOURCE mavlink_unittest.cc PROPERTY definitions USE_TELEMETRY USE_T
 set_property(SOURCE mavlink_unittest.cc PROPERTY extra_includes
     "../../lib/main/MAVLink")
 
-set_property(SOURCE pitotmeter_virtual_validity_unittest.cc PROPERTY depends "sensors/pitotmeter.c" "common/maths.c" "common/filter.c" "common/calibration.c" "common/lulu.c")
-set_property(SOURCE pitotmeter_virtual_validity_unittest.cc PROPERTY definitions USE_PITOT USE_PITOT_VIRTUAL USE_WIND_ESTIMATOR USE_GPS)
+set_property(SOURCE pitotmeter_virtual_validity_unittest.cc PROPERTY depends "sensors/pitotmeter.c" "flight/imu.c" "common/maths.c" "common/filter.c" "common/calibration.c" "common/lulu.c")
+set_property(SOURCE pitotmeter_virtual_validity_unittest.cc PROPERTY definitions USE_PITOT USE_PITOT_VIRTUAL USE_WIND_ESTIMATOR USE_GPS USE_AUTO_TRANSITION)
 
 set_property(SOURCE pitotmeter_failed_hw_validity_unittest.cc PROPERTY depends "sensors/pitotmeter.c" "common/maths.c" "common/filter.c" "common/calibration.c" "common/lulu.c")
 set_property(SOURCE pitotmeter_failed_hw_validity_unittest.cc PROPERTY definitions USE_PITOT USE_PITOT_VIRTUAL USE_WIND_ESTIMATOR USE_GPS)
@@ -275,5 +275,13 @@ file(GLOB TEST_PROGRAMS *_unittest.cc)
 foreach(source ${TEST_PROGRAMS})
     unit_test(${source})
 endforeach()
+
+# Exercise real IMU frame changes without linking unrelated IMU sensor tasks.
+target_compile_options(pitotmeter_virtual_validity_unittest PRIVATE -ffunction-sections -fdata-sections)
+if(APPLE)
+    target_link_options(pitotmeter_virtual_validity_unittest PRIVATE -Wl,-dead_strip)
+else()
+    target_link_options(pitotmeter_virtual_validity_unittest PRIVATE -Wl,--gc-sections)
+endif()
 
 add_custom_target(check COMMAND ${CMAKE_CTEST_COMMAND} DEPENDS ${test_targets})
