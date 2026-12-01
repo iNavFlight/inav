@@ -2724,6 +2724,9 @@ static void clearMissionVTOLTransitionState(void)
 static navVtolMixerATMode_e postSwitchHeadingMode(navigationFSMState_t state)
 {
     switch (state) {
+    case NAV_STATE_POSHOLD_3D_INITIALIZE:
+    case NAV_STATE_POSHOLD_3D_IN_PROGRESS:
+        return NAV_VTOL_MIXERAT_MODE_POSHOLD;
     case NAV_STATE_RTH_INITIALIZE:
     case NAV_STATE_RTH_CLIMB_TO_SAFE_ALT:
     case NAV_STATE_RTH_TRACKBACK:

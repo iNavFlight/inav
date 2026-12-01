@@ -307,6 +307,156 @@ TEST_F(MarkerGuidanceRuntimeTest, LandingYawTakeoverRequiresNewPoseBeforeMarkerR
     EXPECT_EQ(9000, heading);
 }
 
+TEST_F(MarkerGuidanceRuntimeTest, PilotYawDuringRecoveryDoesNotRestoreOldRecoveryHeading)
+{
+    selectLanding();
+    posControl.actualState.yaw = 9000;
+    acquire();
+    recoveryActive = true;
+    posControl.actualState.yaw = 13000;
+    tick();
+    posControl.flags.isAdjustingHeading = true;
+    posControl.actualState.yaw = 17000;
+    tick();
+    int32_t heading = 17000;
+    EXPECT_FALSE(markerGuidanceApplyHeadingOverride(&heading));
+    posControl.flags.isAdjustingHeading = false;
+    tick();
+    ASSERT_TRUE(markerGuidanceApplyHeadingOverride(&heading));
+    EXPECT_EQ(17000, heading);
+    recoveryActive = false;
+    tick();
+    ASSERT_TRUE(markerGuidanceGetActiveLandingHeading(&heading));
+    EXPECT_EQ(17000, heading);
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, FirstPoseDuringRecoveryCannotAcquireYawAfterRecoveryEnds)
+{
+    selectLanding();
+    recoveryActive = true;
+    posControl.actualState.yaw = 9000;
+    sample();
+    sample();
+    sample();
+    recoveryActive = false;
+    posControl.actualState.yaw = 17000;
+    tick();
+    int32_t heading = 17000;
+    EXPECT_FALSE(markerGuidanceApplyHeadingOverride(&heading));
+    EXPECT_EQ(17000, heading);
+    sample();
+    ASSERT_TRUE(markerGuidanceApplyHeadingOverride(&heading));
+    EXPECT_EQ(17000, heading);
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, PositionCaptureAndBrakingBlockLatchedAndFreshMarkerYaw)
+{
+    for (bool braking : {false, true}) {
+        SetUp();
+        posControl.actualState.yaw = 9000;
+        acquire();
+        int32_t heading = 9000;
+        ASSERT_TRUE(markerGuidanceApplyHeadingOverride(&heading));
+        captureActive = !braking;
+        if (braking) {
+            stateFlags |= NAV_CRUISE_BRAKING;
+        }
+        heading = 17000;
+        EXPECT_FALSE(markerGuidanceApplyHeadingOverride(&heading));
+        EXPECT_EQ(17000, heading);
+        tick(600); // No fresh packet: the old latch must still be revoked.
+        captureActive = false;
+        stateFlags &= ~NAV_CRUISE_BRAKING;
+        tick();
+        EXPECT_FALSE(markerGuidanceApplyHeadingOverride(&heading));
+        posControl.actualState.yaw = 17000;
+        sample();
+        ASSERT_TRUE(markerGuidanceApplyHeadingOverride(&heading));
+        EXPECT_EQ(17000, heading);
+    }
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, PositionAndAltitudeSticksDoNotReleaseMarkerYawByThemselves)
+{
+    for (bool altitude : {false, true}) {
+        SetUp();
+        posControl.actualState.yaw = 9000;
+        acquire();
+        posControl.flags.isAdjustingAltitude = altitude;
+        posControl.flags.isAdjustingPosition = !altitude;
+        tick();
+        int32_t heading = 17000;
+        ASSERT_TRUE(markerGuidanceApplyHeadingOverride(&heading));
+        EXPECT_EQ(9000, heading);
+        EXPECT_EQ(altitude, markerGuidanceOwnsPositionTarget());
+    }
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, PositionEstimateRecoveryRequiresNewHeadingSample)
+{
+    selectLanding();
+    posControl.actualState.yaw = 9000;
+    acquire();
+    posControl.flags.estPosStatus = EST_NONE;
+    tick();
+    posControl.actualState.yaw = 17000;
+    posControl.flags.estPosStatus = EST_TRUSTED;
+    tick();
+    int32_t heading = 17000;
+    EXPECT_FALSE(markerGuidanceApplyHeadingOverride(&heading));
+    sample();
+    ASSERT_TRUE(markerGuidanceApplyHeadingOverride(&heading));
+    EXPECT_EQ(17000, heading);
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, RecoveryEndingWhilePilotYawHeldCannotRestoreEitherOldHeading)
+{
+    selectLanding();
+    posControl.actualState.yaw = 9000;
+    acquire();
+    recoveryActive = true;
+    posControl.actualState.yaw = 13000;
+    tick();
+    posControl.flags.isAdjustingHeading = true;
+    posControl.actualState.yaw = 17000;
+    tick();
+    recoveryActive = false;
+    tick();
+    posControl.flags.isAdjustingHeading = false;
+    tick();
+    int32_t heading = 17000;
+    EXPECT_FALSE(markerGuidanceApplyHeadingOverride(&heading));
+    EXPECT_EQ(17000, heading);
+    sample();
+    ASSERT_TRUE(markerGuidanceApplyHeadingOverride(&heading));
+    EXPECT_EQ(17000, heading);
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, TargetLossAndReacquisitionKeepHeadingOwnershipWithoutOldWindReplay)
+{
+    for (bool landing : {false, true}) {
+        SetUp();
+        if (landing) {
+            selectLanding();
+            navVtolHeadingStartMcRth(&retainedHeading, true, true, 20500, nowMs);
+        }
+        posControl.actualState.yaw = 9000;
+        acquire();
+        int32_t heading = 20500;
+        ASSERT_TRUE(markerGuidanceApplyHeadingOverride(&heading));
+        EXPECT_EQ(9000, heading);
+        tick(600);
+        ASSERT_TRUE(markerGuidanceApplyHeadingOverride(&heading));
+        EXPECT_EQ(9000, heading);
+        sample(100, 100, 100, 400);
+        ASSERT_TRUE(markerGuidanceApplyHeadingOverride(&heading));
+        EXPECT_EQ(13000, heading);
+        if (landing) {
+            EXPECT_EQ(13000, retainedHeading.command);
+        }
+    }
+}
+
 TEST_F(MarkerGuidanceRuntimeTest, OldPoshFlightModeFlagCannotOverrideNewRth)
 {
     posControl.actualState.yaw = 9000;

@@ -212,6 +212,13 @@ static bool markerGuidanceAnyTakeoverActive(void)
            posControl.flags.isAdjustingHeading;
 }
 
+static bool markerGuidanceNavigationCaptureActive(navigationFSMStateFlags_t navStateFlags)
+{
+    return STATE(NAV_CRUISE_BRAKING) || navigationVtolTransitionCaptureActive() ||
+        navigationVtolMcProtectionPositionCaptureActive() ||
+        (!markerGuidance.targetAcquiredInContext && navigationVtolMcProtectionPositionCapturePending(navStateFlags));
+}
+
 static markerGuidanceContext_e markerGuidanceSelectContext(navigationFSMStateFlags_t navStateFlags)
 {
     if (!isMcHoverCapableProfileActive()) {
@@ -527,6 +534,13 @@ static void suspendPositionAcquisitionUntilNewSample(void)
     markerGuidance.lastFreshMarkerWasLow = false;
     markerGuidanceResetRetrySettle(&markerGuidance.retrySettle);
     markerGuidanceResetRetrySettle(&markerGuidance.prelandingSettle);
+}
+
+static void suspendHeadingAcquisitionUntilNewSample(void)
+{
+    markerGuidance.headingLatched = false;
+    markerGuidance.rejectedHeadingTargetSequence = markerGuidance.target.sequence;
+    markerGuidance.recoveryHeadingLatched = false;
 }
 
 static void captureLostHoldPosition(void)
@@ -937,8 +951,7 @@ void markerGuidanceUpdate(navigationFSMStateFlags_t navStateFlags)
     if (posControl.flags.isAdjustingHeading) {
         // Do not restore a cached marker heading when the pilot releases yaw.
         // A subsequent marker packet explicitly returns heading ownership to PL.
-        markerGuidance.headingLatched = false;
-        markerGuidance.rejectedHeadingTargetSequence = markerGuidance.target.sequence;
+        suspendHeadingAcquisitionUntilNewSample();
     }
 
     if (selectedContext == MARKER_GUIDANCE_CONTEXT_NONE) {
@@ -948,12 +961,11 @@ void markerGuidanceUpdate(navigationFSMStateFlags_t navStateFlags)
         return;
     }
 
-    if (navigationVtolTransitionCaptureActive()) {
-        // Post-transition braking/alignment owns XY and yaw, including mission LAND.
+    if (markerGuidanceNavigationCaptureActive(navStateFlags)) {
+        // Braking/capture owns XY and yaw, including post-transition mission LAND.
         // A pose from this phase must not be replayed as soon as capture ends.
         suspendPositionAcquisitionUntilNewSample();
-        markerGuidance.headingLatched = false;
-        markerGuidance.rejectedHeadingTargetSequence = markerGuidance.target.sequence;
+        suspendHeadingAcquisitionUntilNewSample();
         markerGuidance.vtolRecoveryPaused = false;
         markerGuidance.recoveryHeadingLatched = false;
         setMarkerGuidanceState(MARKER_GUIDANCE_STANDBY);
@@ -962,6 +974,7 @@ void markerGuidanceUpdate(navigationFSMStateFlags_t navStateFlags)
 
     if (!positionEstimateUsable) {
         suspendPositionAcquisitionUntilNewSample();
+        suspendHeadingAcquisitionUntilNewSample();
         markerGuidance.vtolRecoveryPaused = false;
         markerGuidance.recoveryHeadingLatched = false;
         setMarkerGuidanceState(MARKER_GUIDANCE_STANDBY);
@@ -1007,6 +1020,7 @@ void markerGuidanceUpdate(navigationFSMStateFlags_t navStateFlags)
         // Recovery also owns navigation before the first marker acquisition.
         // Do not let a pose received while tilted start a new XY chase.
         suspendPositionAcquisitionUntilNewSample();
+        suspendHeadingAcquisitionUntilNewSample();
         setMarkerGuidanceState(MARKER_GUIDANCE_STANDBY);
         return;
     }
@@ -1026,7 +1040,7 @@ void markerGuidanceUpdate(navigationFSMStateFlags_t navStateFlags)
             applyLostHoldPosition();
         }
 
-        if (markerGuidanceIsPlMode() && !markerGuidance.recoveryHeadingLatched) {
+        if (markerGuidanceIsPlMode() && !posControl.flags.isAdjustingHeading && !markerGuidance.recoveryHeadingLatched) {
             markerGuidance.recoveryHeadingCd = posControl.actualState.yaw;
             markerGuidance.recoveryHeadingLatched = true;
         }
@@ -1296,7 +1310,7 @@ bool markerGuidanceGetHeadingTarget(int32_t *desiredYawCd)
     // immediately and use exactly the same heading as the heading controller.
     const navigationFSMStateFlags_t navStateFlags = navGetCurrentStateFlags();
     if (!desiredYawCd || !markerGuidanceFeatureEnabled() || areSensorsCalibrating() ||
-        STATE(LANDING_DETECTED) || navigationVtolTransitionCaptureActive() ||
+        STATE(LANDING_DETECTED) || markerGuidanceNavigationCaptureActive(navStateFlags) ||
         posControl.flags.estPosStatus < EST_USABLE ||
         markerGuidanceSelectContext(navStateFlags) != markerGuidance.activeContext ||
         (markerGuidance.activeContext == MARKER_GUIDANCE_CONTEXT_POSHOLD &&
