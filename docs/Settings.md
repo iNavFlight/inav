@@ -3863,7 +3863,7 @@ Length of the final approach [cm]. With the landing circuit (`nav_fw_land_downwi
 
 ### nav_fw_land_approach_speed
 
-Airspeed [cm/s] the landing holds with the throttle, through the Auto Speed controller, from the wind circle to the throttle cut, within `fw_auto_speed_min_speed` and `fw_auto_speed_max_speed`; the wind circle is planned for it. With flaps it can be lower than the cruise speed: a smaller circle, gentler turns and a slower touchdown. Half the headwind along the final is added to it. On the descending legs the throttle may go below `nav_fw_min_thr`, down to idle, to hold it. It needs a valid airspeed (a pitot, or `pitot_hardware` VIRTUAL with a wind estimate) and is never held on ground speed, which downwind would fly the aircraft slower than set; without it, or at 0, the throttle follows the pitch as in the rest of the navigation.
+Airspeed [cm/s] the landing holds with the throttle, through the Auto Speed controller, from the wind circle to the throttle cut, within `fw_auto_speed_min_speed` and `fw_auto_speed_max_speed`; the wind circle is planned for it. Half the headwind along the final is added to it until the final's line, and on the line the aircraft flies this speed itself. With flaps it can be lower than the cruise speed: a smaller circle, gentler turns and a slower touchdown. On the descending legs the throttle may go below `nav_fw_min_thr`, down to idle, to hold it. It needs a valid airspeed (a pitot, or `pitot_hardware` VIRTUAL with a wind estimate) and is never held on ground speed, which downwind would fly the aircraft slower than set; without it, or at 0, the throttle follows the pitch as in the rest of the navigation.
 
 | Default | Min | Max |
 | --- | --- | --- |

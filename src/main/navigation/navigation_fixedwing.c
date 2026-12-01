@@ -660,14 +660,26 @@ uint16_t navGetFwLandApproachSpeed(void)
     return 0;
 }
 
-// held from the wind circle to the throttle cut, with half the headwind on top as pilots add: the gusts in it and the
-// slower groundspeed it leaves
+// On the final's line: the circuit's from the rollout, the classic approach's last leg
+static bool fwLandOnFinalLine(void)
+{
+#ifdef USE_FW_AUTOLAND
+    return posControl.navState == NAV_STATE_FW_LANDING_APPROACH && posControl.fwLandState.landCurrentWp == FW_AUTOLAND_WP_LAND
+        && (!navFwAutolandConfig()->downwindOffset || posControl.fwLandState.lineToGo > 0.0f);
+#else
+    return false;
+#endif
+}
+
+// held from the wind circle to the throttle cut, with half the headwind on top as pilots add until the final's line:
+// in a HITL wind of half its speed the aircraft without it drifted the downwind and base 150 m out, and on the final the
+// extra speed floated a tester's aircraft 50 m past the aim point
 static uint16_t fwLandHeldApproachSpeed(void)
 {
     const bool held = posControl.navState == NAV_STATE_FW_LANDING_CLIMB_TO_LOITER || posControl.navState == NAV_STATE_FW_LANDING_LOITER
         || posControl.navState == NAV_STATE_FW_LANDING_APPROACH;
     const uint16_t speed = held ? navGetFwLandApproachSpeed() : 0;
-    return speed ? speed + lrintf(MAX(navGetFwLandHeadwind(), 0.0f) * FW_LAND_WIND_COMP) : 0;
+    return (speed && !fwLandOnFinalLine()) ? speed + lrintf(MAX(navGetFwLandHeadwind(), 0.0f) * FW_LAND_WIND_COMP) : speed;
 }
 
 static float fwCoordinatedTurnRadiusAt(float speed)
