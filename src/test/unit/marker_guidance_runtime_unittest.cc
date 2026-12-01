@@ -11,6 +11,7 @@ extern "C" {
 #include "navigation/marker_guidance.h"
 #undef _Static_assert
 #include "navigation/navigation_vtol_mc_protection.h"
+#include "navigation/navigation_vtol_heading_logic.h"
 
 navConfig_t navConfig_System;
 navigationPosControl_t posControl;
@@ -25,6 +26,8 @@ static navigationFSMStateFlags_t currentFlags;
 static bool recoveryActive;
 static bool captureActive;
 static bool transitionActive;
+static bool transitionCaptureActive;
+static navVtolHeadingState_t retainedHeading;
 
 timeMs_t millis(void) { return nowMs; }
 bool areSensorsCalibrating(void) { return false; }
@@ -35,6 +38,13 @@ bool navigationVtolMcProtectionGuidanceRecoveryActive(void) { return recoveryAct
 bool navigationVtolMcProtectionPositionCaptureActive(void) { return captureActive; }
 bool navigationVtolMcProtectionPositionCapturePending(uint32_t) { return captureActive; }
 bool mixerATIsActive(void) { return transitionActive; }
+bool navigationVtolTransitionCaptureActive(void) { return transitionCaptureActive; }
+void navigationAcceptMarkerHeading(int32_t headingCd)
+{
+    navVtolHeadingAcceptMarker(&retainedHeading,
+        navVtolHeadingRetained(retainedHeading.owner, NAV_VTOL_MIXERAT_MODE_RTH,
+            ARMING_FLAG(ARMED), STATE(MULTIROTOR), false, false), transitionCaptureActive, headingCd);
+}
 void navigationVtolMcProtectionResetLandingSettle(void) {}
 void setDesiredPosition(const fpVector3_t *position, int32_t yaw, navSetWaypointFlags_t mask)
 {
@@ -89,6 +99,8 @@ protected:
         recoveryActive = false;
         captureActive = false;
         transitionActive = false;
+        transitionCaptureActive = false;
+        retainedHeading = {};
         isMixerTransitionMixing = false;
         debugMode = DEBUG_NONE;
     }
@@ -99,12 +111,13 @@ protected:
         markerGuidanceUpdate(currentFlags);
     }
 
-    void sample(int north = 100, int east = 100, unsigned agl = 100)
+    void sample(int north = 100, int east = 100, unsigned agl = 100, int yawErrorDeciDeg = 0)
     {
         markerGuidanceTargetUpdate_t pose = {};
         pose.offsetNorthCm = north - posControl.actualState.abs.pos.x;
         pose.offsetEastCm = east - posControl.actualState.abs.pos.y;
         pose.markerAglCm = agl;
+        pose.yawErrorDeciDeg = yawErrorDeciDeg;
         pose.captureTimeUs = captureTimeUs;
         captureTimeUs += 100000;
         markerGuidanceMspResponse_t response = {};
@@ -154,6 +167,176 @@ protected:
         return markerGuidanceOverrideNavStatusState(MW_NAV_STATE_LAND_IN_PROGRESS);
     }
 };
+
+TEST_F(MarkerGuidanceRuntimeTest, LandingGateAndControllerUseMarkerHeadingInsteadOfWindOrHome)
+{
+    selectLanding();
+    posControl.actualState.yaw = 20500;
+    ASSERT_TRUE(navVtolHeadingStartMcRth(&retainedHeading, true, true, 20500, nowMs));
+    for (int i = 0; i < 3; i++) {
+        sample(100, 100, 100, -1150);
+    }
+    ASSERT_TRUE(markerGuidanceOwnsPositionTarget());
+    int32_t landingHeading = 0; // SafeHome
+    ASSERT_TRUE(markerGuidanceGetActiveLandingHeading(&landingHeading));
+    EXPECT_EQ(9000, landingHeading);
+    EXPECT_FALSE(markerGuidanceOwnsHeading()); // A query does not claim controller ownership.
+    int32_t controllerHeading = retainedHeading.command;
+    ASSERT_TRUE(markerGuidanceApplyHeadingOverride(&controllerHeading));
+    EXPECT_EQ(landingHeading, controllerHeading);
+    EXPECT_EQ(9000, retainedHeading.command);
+    EXPECT_FALSE(retainedHeading.windAlignment);
+    EXPECT_FALSE(retainedHeading.followTarget);
+
+    tick(2001); // Loss/fallback must not restore the pre-marker wind heading.
+    ASSERT_TRUE(markerGuidanceGetActiveLandingHeading(&landingHeading));
+    ASSERT_TRUE(markerGuidanceApplyHeadingOverride(&controllerHeading));
+    EXPECT_EQ(9000, landingHeading);
+    EXPECT_EQ(9000, controllerHeading);
+    navConfig_System.general.marker_guidance_mode = NAV_MARKER_GUIDANCE_MODE_OFF;
+    tick();
+    EXPECT_FALSE(markerGuidanceApplyHeadingOverride(&controllerHeading));
+    EXPECT_EQ(9000, navVtolHeadingSelect(&retainedHeading, true, 0));
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, PrelandingWaitsForXyBeforeTakingMarkerHeading)
+{
+    flightModeFlags = NAV_RTH_MODE;
+    posControl.navState = NAV_STATE_RTH_LOITER_PRIOR_TO_LANDING;
+    posControl.actualState.yaw = 9000;
+    acquire();
+    int32_t heading = 20500;
+    EXPECT_FALSE(markerGuidanceGetActiveLandingHeading(&heading));
+    EXPECT_FALSE(markerGuidanceApplyHeadingOverride(&heading));
+    EXPECT_EQ(20500, heading);
+    posControl.actualState.abs.pos.x = posControl.actualState.abs.pos.y = 100;
+    sample();
+    ASSERT_TRUE(markerGuidanceGetActiveLandingHeading(&heading));
+    EXPECT_EQ(9000, heading);
+    ASSERT_TRUE(markerGuidanceApplyHeadingOverride(&heading));
+    EXPECT_EQ(9000, heading);
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, LandingGateUsesRecoveryHeadingUntilNewPostRecoveryPose)
+{
+    for (bool mission : {false, true}) {
+        SetUp();
+        selectLanding(mission);
+        posControl.actualState.yaw = 9000;
+        acquire();
+        posControl.actualState.yaw = 13000;
+        recoveryActive = true;
+        int32_t heading = 20500;
+        EXPECT_FALSE(markerGuidanceGetActiveLandingHeading(&heading)); // Before recovery update.
+        tick();
+        ASSERT_TRUE(markerGuidanceGetActiveLandingHeading(&heading));
+        EXPECT_EQ(13000, heading);
+        ASSERT_TRUE(markerGuidanceApplyHeadingOverride(&heading));
+        EXPECT_EQ(13000, heading);
+        recoveryActive = false;
+        tick();
+        ASSERT_TRUE(markerGuidanceGetActiveLandingHeading(&heading));
+        EXPECT_EQ(13000, heading);
+        sample(100, 100, 100, -400);
+        ASSERT_TRUE(markerGuidanceGetActiveLandingHeading(&heading));
+        EXPECT_EQ(9000, heading);
+    }
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, TransitionCaptureBlocksMissionLandingUntilNewPose)
+{
+    selectLanding(true);
+    posControl.actualState.yaw = 9000;
+    acquire();
+    transitionCaptureActive = true;
+    int32_t heading = 20500;
+    EXPECT_FALSE(markerGuidanceGetActiveLandingHeading(&heading));
+    tick(600); // Even a stale target must release XY and yaw to capture.
+    EXPECT_FALSE(markerGuidanceOwnsPositionTarget());
+    sample();
+    EXPECT_FALSE(markerGuidanceApplyHeadingOverride(&heading));
+    transitionCaptureActive = false;
+    tick();
+    EXPECT_FALSE(markerGuidanceGetActiveLandingHeading(&heading));
+    EXPECT_FALSE(markerGuidanceOwnsPositionTarget());
+    sample();
+    EXPECT_TRUE(markerGuidanceOwnsPositionTarget());
+    ASSERT_TRUE(markerGuidanceGetActiveLandingHeading(&heading));
+    EXPECT_EQ(9000, heading);
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, HeadingQueryRejectsModeExitBeforeNextMarkerUpdate)
+{
+    for (int interruption = 0; interruption < 7; interruption++) {
+        SetUp();
+        selectLanding();
+        posControl.actualState.yaw = 9000;
+        acquire();
+        switch (interruption) {
+        case 0: armingFlags = 0; break;
+        case 1: flightModeFlags |= FAILSAFE_MODE; break;
+        case 2: stateFlags = AIRPLANE; break;
+        case 3: navConfig_System.general.marker_guidance_mode = NAV_MARKER_GUIDANCE_MODE_OFF; break;
+        case 4: posControl.flags.isAdjustingHeading = true; break;
+        case 5: currentFlags = NAV_CTL_EMERG; posControl.navState = NAV_STATE_EMERGENCY_LANDING_IN_PROGRESS; break;
+        case 6: currentFlags = static_cast<navigationFSMStateFlags_t>(NAV_CTL_POS | NAV_CTL_ALT | NAV_CTL_YAW);
+                posControl.navState = NAV_STATE_POSHOLD_3D_IN_PROGRESS; flightModeFlags = NAV_POSHOLD_MODE; break;
+        }
+        int32_t heading = 20500;
+        EXPECT_FALSE(markerGuidanceGetActiveLandingHeading(&heading));
+        EXPECT_FALSE(markerGuidanceApplyHeadingOverride(&heading));
+        EXPECT_EQ(20500, heading);
+    }
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, LandingYawTakeoverRequiresNewPoseBeforeMarkerReturns)
+{
+    selectLanding();
+    posControl.actualState.yaw = 9000;
+    acquire();
+    posControl.flags.isAdjustingHeading = true;
+    tick();
+    posControl.actualState.yaw = 13000;
+    posControl.flags.isAdjustingHeading = false;
+    tick();
+    int32_t heading = 13000;
+    EXPECT_FALSE(markerGuidanceGetActiveLandingHeading(&heading));
+    EXPECT_EQ(13000, heading);
+    sample(100, 100, 100, -400);
+    ASSERT_TRUE(markerGuidanceGetActiveLandingHeading(&heading));
+    EXPECT_EQ(9000, heading);
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, OldPoshFlightModeFlagCannotOverrideNewRth)
+{
+    posControl.actualState.yaw = 9000;
+    acquire();
+    posControl.navState = NAV_STATE_RTH_HEAD_HOME;
+    currentFlags = static_cast<navigationFSMStateFlags_t>(NAV_CTL_POS | NAV_CTL_ALT | NAV_CTL_YAW | NAV_AUTO_RTH);
+    // switchNavigationFlightModes runs after the FSM, so NAV_POSHOLD_MODE can still be set.
+    int32_t heading = 20500;
+    EXPECT_FALSE(markerGuidanceGetHeadingTarget(&heading));
+    EXPECT_EQ(20500, heading);
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, NewNavigationProcedureCannotReplayPreviousLandingHeading)
+{
+    selectLanding();
+    posControl.actualState.yaw = 9000;
+    acquire();
+    markerGuidanceReset(); // The navigation ownership boundary, before the next PL tick.
+    posControl.actualState.yaw = 20500;
+    tick();
+    int32_t heading = 20500;
+    EXPECT_FALSE(markerGuidanceGetActiveLandingHeading(&heading));
+    EXPECT_EQ(20500, heading);
+    sample();
+    EXPECT_FALSE(markerGuidanceGetActiveLandingHeading(&heading));
+    sample();
+    sample();
+    ASSERT_TRUE(markerGuidanceGetActiveLandingHeading(&heading));
+    EXPECT_EQ(20500, heading);
+}
 
 TEST_F(MarkerGuidanceRuntimeTest, LocalVelocityRequiresActivePlOwnership)
 {

@@ -63,6 +63,7 @@
 #include "navigation/navigation_waypoint_logic.h"
 #include "navigation/navigation_vtol_mc_protection.h"
 #include "navigation/navigation_vtol_mission_logic.h"
+#include "navigation/navigation_vtol_heading_logic.h"
 #include "navigation/rth_trackback.h"
 
 #ifdef USE_TERRAIN
@@ -354,7 +355,7 @@ typedef struct navMixerATMissionTransition_s {
 
 typedef struct navMixerATMissionCapture_s {
     bool active;
-    vtolMcProtectionSettleState_t settle;
+    bool advanceWaypoint;
 } navMixerATMissionCapture_t;
 
 typedef enum {
@@ -368,7 +369,6 @@ typedef struct navMixerATRthCapture_s {
     vtolMcProtectionSettleState_t settle;
     vtolMcProtectionSettleState_t earlyTransitionTrigger;
     fpVector3_t holdPos;
-    int32_t heading;
 } navMixerATRthCapture_t;
 
 typedef enum {
@@ -399,6 +399,11 @@ static bool navRthLandingMcSelected;
 static navMixerATMissionTransition_t navMixerATMissionTransition;
 static navMixerATMissionCapture_t navMixerATMissionCapture;
 static navMixerATRthCapture_t navMixerATRthCapture;
+static navVtolHeadingState_t navPostSwitchHeading;
+static struct {
+    bool valid;
+    int32_t heading;
+} navTransitionWind;
 #else
 static navigationFSMState_t navMixerATPendingState = NAV_STATE_IDLE;
 #endif
@@ -501,9 +506,12 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_MIXERAT_IN_PROGRESS(nav
 static navigationFSMEvent_t navOnEnteringState_NAV_STATE_MIXERAT_ABORT(navigationFSMState_t previousState);
 #ifdef USE_AUTO_TRANSITION
 static navigationFSMEvent_t navOnEnteringState_NAV_STATE_MIXERAT_MISSION_CAPTURE(navigationFSMState_t previousState);
-static bool updateRthVTOLTransitionCapture(void);
+static bool updateVTOLTransitionCapture(void);
+static bool postSwitchHeadingIsActive(void);
+static bool updatePostSwitchHeadingRecovery(const fpVector3_t *destination);
 static bool beginRthFwToMcLandingTransitionIfDue(const fpVector3_t *homePos);
 #endif
+static int32_t rthLandingHeading(void);
 #ifdef USE_AUTO_TRANSITION
 static bool beginNavigationFwToMcProtectionTransition(void);
 #endif
@@ -1257,6 +1265,7 @@ static const navigationFSMStateDescriptor_t navFSM[NAV_STATE_COUNT] = {
         .onEvent = {
             [NAV_FSM_EVENT_TIMEOUT]                        = NAV_STATE_MIXERAT_MISSION_CAPTURE,
             [NAV_FSM_EVENT_MIXERAT_MISSION_RESUME]         = NAV_STATE_WAYPOINT_IN_PROGRESS,
+            [NAV_FSM_EVENT_MIXERAT_MISSION_ADVANCE]        = NAV_STATE_WAYPOINT_NEXT,
             [NAV_FSM_EVENT_SWITCH_TO_IDLE]                 = NAV_STATE_IDLE,
             [NAV_FSM_EVENT_SWITCH_TO_ALTHOLD]              = NAV_STATE_ALTHOLD_INITIALIZE,
             [NAV_FSM_EVENT_SWITCH_TO_POSHOLD_3D]           = NAV_STATE_POSHOLD_3D_INITIALIZE,
@@ -1468,8 +1477,9 @@ static navigationFSMStateFlags_t navGetStateFlags(navigationFSMState_t state)
 #ifdef USE_AUTO_TRANSITION
     const bool mixerATState = (state == NAV_STATE_MIXERAT_INITIALIZE || state == NAV_STATE_MIXERAT_IN_PROGRESS);
 
-    if (state == NAV_STATE_RTH_HEAD_HOME && navMixerATRthCapture.stage != NAV_MIXERAT_RTH_CAPTURE_IDLE) {
-        // Let altitude protection recognize braking/alignment as a hold. RTH
+    if ((state == NAV_STATE_RTH_HEAD_HOME || state == NAV_STATE_WAYPOINT_IN_PROGRESS) &&
+        navMixerATRthCapture.stage != NAV_MIXERAT_RTH_CAPTURE_IDLE) {
+        // Let altitude protection recognize braking/alignment as a hold. NAV
         // still owns XY, so the generic POSH capture cannot replace its target.
         stateFlags |= NAV_CTL_HOLD;
     }
@@ -1810,6 +1820,12 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_RTH_INITIALIZE(navigati
     // If we have valid position sensor or configured to ignore it's loss at initial stage - continue
     if ((posControl.flags.estPosStatus >= EST_USABLE) || navConfig()->general.flags.rth_climb_ignore_emerg) {
         // Prepare controllers
+#ifdef USE_AUTO_TRANSITION
+        if (navVtolHeadingStartMcRth(&navPostSwitchHeading, ARMING_FLAG(ARMED),
+                navigationVtolMcProtectionIsVtolMcMode(), posControl.actualState.yaw, millis())) {
+            navTransitionWind.valid = false;
+        }
+#endif
 #ifdef USE_GEOZONE
         geozoneResetRTH();
         geozoneSetupRTH();
@@ -1978,12 +1994,12 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_RTH_HEAD_HOME(navigatio
     if (posControl.flags.estPosStatus < EST_USABLE) {
         navMixerATRthCapture.earlyTransitionTrigger = (vtolMcProtectionSettleState_t){0};
     }
-    if (navMixerATRthCapture.stage != NAV_MIXERAT_RTH_CAPTURE_IDLE) {
+    if (navMixerATRthCapture.stage != NAV_MIXERAT_RTH_CAPTURE_IDLE && !navPostSwitchHeading.recovering) {
         if (checkForPositionSensorTimeout()) {
             return NAV_FSM_EVENT_SWITCH_TO_EMERGENCY_LANDING;
         }
 
-        if (updateRthVTOLTransitionCapture()) {
+        if (updateVTOLTransitionCapture()) {
             return NAV_FSM_EVENT_NONE;
         }
     }
@@ -2035,6 +2051,11 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_RTH_HEAD_HOME(navigatio
             calculateAndSetActiveWaypointToLocalPosition(geozoneGetCurrentRthAvoidWaypoint());
             return NAV_FSM_EVENT_NONE;
         } else if (geozone.avoidInRTHInProgress) {
+#ifdef USE_AUTO_TRANSITION
+            if (updatePostSwitchHeadingRecovery(geozoneGetCurrentRthAvoidWaypoint())) {
+                return NAV_FSM_EVENT_NONE;
+            }
+#endif
             if (isWaypointReached(geozoneGetCurrentRthAvoidWaypoint(), &posControl.activeWaypoint.bearing)) {
                 if (geoZoneIsLastRthWaypoint()) {
                     // Already at Home?
@@ -2063,6 +2084,9 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_RTH_HEAD_HOME(navigatio
 #ifdef USE_AUTO_TRANSITION
             if (beginRthFwToMcLandingTransitionIfDue(tmpHomePos)) {
                 return NAV_FSM_EVENT_SWITCH_TO_MIXERAT;
+            }
+            if (updatePostSwitchHeadingRecovery(tmpHomePos)) {
+                return NAV_FSM_EVENT_NONE;
             }
 #endif
 
@@ -2131,7 +2155,7 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_RTH_LOITER_PRIOR_TO_LAN
 
     const bool landingAllowed = navigationRTHAllowsLanding();
     const fpVector3_t *landingTargetPos = rthGetHomeTargetPosition(RTH_HOME_ENROUTE_FINAL);
-    int32_t landingHeadingCd = posControl.rthState.homePosition.heading;
+    int32_t landingHeadingCd = rthLandingHeading();
     bool markerPrelandingReady = true;
 #ifdef USE_MARKER_GUIDANCE
     fpVector3_t markerLandingTargetPos = *landingTargetPos;
@@ -2257,6 +2281,12 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_RTH_LANDING(navigationF
     if (posControl.flags.estHeadingStatus == EST_NONE || checkForPositionSensorTimeout() || (FLIGHT_MODE(NAV_RTH_MODE) && !validateRTHSanityChecker())) {
         return NAV_FSM_EVENT_SWITCH_TO_EMERGENCY_LANDING;
     }
+
+#ifdef USE_AUTO_TRANSITION
+    if (navMixerATRthCapture.stage != NAV_MIXERAT_RTH_CAPTURE_IDLE && updateVTOLTransitionCapture()) {
+        return NAV_FSM_EVENT_NONE;
+    }
+#endif
 
     if (mixerATIsActive()) {
         // A preempted transition may already have switched profiles and still
@@ -2681,8 +2711,9 @@ static void clearMissionVTOLTransitionState(void)
     navMixerATMissionTransition.retryHeadingReachedTimeMs = 0;
     navMixerATMissionTransition.transitionHoldPos = navGetCurrentActualPositionAndVelocity()->pos;
     navMixerATMissionCapture.active = false;
-    navMixerATMissionCapture.settle.stableSinceMs = 0;
-    navMixerATMissionCapture.settle.elapsedMs = 0;
+    navMixerATMissionCapture.advanceWaypoint = false;
+    navPostSwitchHeading.recovering = NAV_VTOL_HEADING_RECOVERY_NONE;
+    navPostSwitchHeading.yawFailure = (vtolMcProtectionSettleState_t){0};
     navMixerATRthCapture.stage = NAV_MIXERAT_RTH_CAPTURE_IDLE;
     navMixerATRthCapture.settle.stableSinceMs = 0;
     navMixerATRthCapture.settle.elapsedMs = 0;
@@ -2690,11 +2721,96 @@ static void clearMissionVTOLTransitionState(void)
     navMixerATRthCapture.earlyTransitionTrigger.elapsedMs = 0;
 }
 
-static void startMissionVTOLTransitionCapture(void)
+static navVtolMixerATMode_e postSwitchHeadingMode(navigationFSMState_t state)
+{
+    switch (state) {
+    case NAV_STATE_RTH_INITIALIZE:
+    case NAV_STATE_RTH_CLIMB_TO_SAFE_ALT:
+    case NAV_STATE_RTH_TRACKBACK:
+    case NAV_STATE_RTH_HEAD_HOME:
+    case NAV_STATE_RTH_LOITER_PRIOR_TO_LANDING:
+    case NAV_STATE_RTH_LOITER_ABOVE_HOME:
+    case NAV_STATE_RTH_LANDING:
+        return NAV_VTOL_MIXERAT_MODE_RTH;
+    case NAV_STATE_WAYPOINT_RTH_LAND:
+        return posControl.flags.forcedLandingActivated ? NAV_VTOL_MIXERAT_MODE_LAND : NAV_VTOL_MIXERAT_MODE_WAYPOINT;
+    case NAV_STATE_WAYPOINT_INITIALIZE:
+    case NAV_STATE_WAYPOINT_PRE_ACTION:
+    case NAV_STATE_WAYPOINT_IN_PROGRESS:
+    case NAV_STATE_WAYPOINT_REACHED:
+    case NAV_STATE_WAYPOINT_HOLD_TIME:
+    case NAV_STATE_WAYPOINT_NEXT:
+    case NAV_STATE_WAYPOINT_FINISHED:
+    case NAV_STATE_MIXERAT_MISSION_CAPTURE:
+        return NAV_VTOL_MIXERAT_MODE_WAYPOINT;
+    default:
+        return NAV_VTOL_MIXERAT_MODE_NONE;
+    }
+}
+
+static bool postSwitchHeadingIsActive(void)
+{
+    return navVtolHeadingRetained(navPostSwitchHeading.owner, postSwitchHeadingMode(posControl.navState),
+        ARMING_FLAG(ARMED), STATE(MULTIROTOR), false,
+        navPostSwitchHeading.owner == NAV_VTOL_MIXERAT_MODE_WAYPOINT && wpHeadingControl.mode != NAV_WP_HEAD_MODE_NONE);
+}
+
+bool navigationVtolTransitionCaptureActive(void)
+{
+    return navMixerATRthCapture.stage != NAV_MIXERAT_RTH_CAPTURE_IDLE;
+}
+
+static bool postSwitchPilotYawActive(void)
+{
+#ifdef USE_GEOZONE
+    if (geozone.sticksLocked) {
+        return false;
+    }
+#endif
+    return !FLIGHT_MODE(FAILSAFE_MODE) && ABS(rcCommand[YAW]) > rcControlsConfig()->pos_hold_deadband;
+}
+
+static bool postSwitchPilotInputActive(void)
+{
+#ifdef USE_GEOZONE
+    if (geozone.sticksLocked) {
+        return false;
+    }
+#endif
+    return !FLIGHT_MODE(FAILSAFE_MODE) &&
+        (postSwitchPilotYawActive() || posControl.flags.isAdjustingPosition || posControl.flags.isAdjustingAltitude);
+}
+
+static void startPostSwitchCapture(navVtolMixerATMode_e owner)
+{
+    navMixerATRthCapture.stage = NAV_MIXERAT_RTH_CAPTURE_STOP;
+    navMixerATRthCapture.settle = (vtolMcProtectionSettleState_t){0};
+    navMixerATRthCapture.holdPos = navGetCurrentActualPositionAndVelocity()->pos;
+    navPostSwitchHeading.owner = owner;
+    navPostSwitchHeading.command = posControl.actualState.yaw;
+    navPostSwitchHeading.target = posControl.actualState.yaw;
+    navPostSwitchHeading.lastUpdateMs = millis();
+    navPostSwitchHeading.windAlignment = navTransitionWind.valid;
+    if (navTransitionWind.valid) {
+        navPostSwitchHeading.target = navTransitionWind.heading;
+    }
+    navTransitionWind.valid = false;
+    navPostSwitchHeading.followTarget = false;
+    navPostSwitchHeading.recovering = NAV_VTOL_HEADING_RECOVERY_NONE;
+    navPostSwitchHeading.landing = false;
+    navPostSwitchHeading.yawFailure = (vtolMcProtectionSettleState_t){0};
+    if (owner == NAV_VTOL_MIXERAT_MODE_WAYPOINT && wpHeadingControl.mode != NAV_WP_HEAD_MODE_NONE) {
+        navPostSwitchHeading.owner = NAV_VTOL_MIXERAT_MODE_NONE;
+        navPostSwitchHeading.target = navPostSwitchHeading.command;
+        navPostSwitchHeading.windAlignment = false;
+    }
+}
+
+static void startMissionVTOLTransitionCapture(bool advanceWaypoint)
 {
     navMixerATMissionCapture.active = true;
-    navMixerATMissionCapture.settle.stableSinceMs = 0;
-    navMixerATMissionCapture.settle.elapsedMs = 0;
+    navMixerATMissionCapture.advanceWaypoint = advanceWaypoint;
+    startPostSwitchCapture(NAV_VTOL_MIXERAT_MODE_WAYPOINT);
 }
 
 static uint16_t missionVTOLTransitionHorizontalSettleLimitCmS(void)
@@ -2711,7 +2827,8 @@ static bool vtolTransitionCaptureIsReady(vtolMcProtectionSettleState_t *settle)
     const bool horizontalVelocityUsable = posControl.flags.estVelStatus == EST_TRUSTED;
     const bool verticalVelocityUsable = posControl.flags.estAltStatus >= EST_USABLE;
     const uint16_t maxAbsAttitudeDeciDeg = MAX(ABS(attitude.values.roll), ABS(attitude.values.pitch));
-    const bool conditionsMet = vtolMcProtectionSettleConditionsMetWithFallback(
+    const bool conditionsMet = fabsf(imuMeasuredRotationBF.z) <= DEGREES_TO_RADIANS(NAV_VTOL_WIND_HEADING_RATE_DEG_S) &&
+        vtolMcProtectionSettleConditionsMetWithFallback(
         horizontalVelocityUsable,
         verticalVelocityUsable,
         posControl.actualState.velXY,
@@ -2730,11 +2847,7 @@ static bool vtolTransitionCaptureIsReady(vtolMcProtectionSettleState_t *settle)
 
 static void startRthVTOLTransitionCapture(void)
 {
-    navMixerATRthCapture.stage = NAV_MIXERAT_RTH_CAPTURE_STOP;
-    navMixerATRthCapture.settle.stableSinceMs = 0;
-    navMixerATRthCapture.settle.elapsedMs = 0;
-    navMixerATRthCapture.holdPos = navGetCurrentActualPositionAndVelocity()->pos;
-    navMixerATRthCapture.heading = posControl.actualState.yaw;
+    startPostSwitchCapture(NAV_VTOL_MIXERAT_MODE_RTH);
     initializeRTHSanityChecker();
 
     // Once RTH has selected MC for the landing approach, do not let the normal
@@ -2790,7 +2903,7 @@ static bool beginRthFwToMcLandingTransitionIfDue(const fpVector3_t *homePos)
     return true;
 }
 
-static bool updateRthVTOLTransitionCapture(void)
+static bool updateVTOLTransitionCapture(void)
 {
     const fpVector3_t actualPos = navGetCurrentActualPositionAndVelocity()->pos;
 
@@ -2799,28 +2912,48 @@ static bool updateRthVTOLTransitionCapture(void)
         return false;
     }
 
-    if (navMixerATRthCapture.stage == NAV_MIXERAT_RTH_CAPTURE_ALIGN &&
+    const bool pilotInput = postSwitchPilotInputActive();
+    const bool mustResettle = pilotInput || navigationVtolMcProtectionShouldFreezeAltitudeIntegrator() ||
+        (navMixerATRthCapture.stage == NAV_MIXERAT_RTH_CAPTURE_ALIGN &&
+         ABS(wrap_18000(navPostSwitchHeading.command - posControl.actualState.yaw)) > NAV_VTOL_WIND_HEADING_MAX_LEAD_CD) ||
+        ((navPostSwitchHeading.windAlignment || navPostSwitchHeading.recovering) &&
+         posControl.flags.estVelStatus != EST_TRUSTED) ||
+        (posControl.flags.estAltStatus >= EST_USABLE &&
+         fabsf(navGetCurrentActualPositionAndVelocity()->vel.z) > vtolMcProtectionVerticalSettleSpeedCmS(navConfig()->general.land_minalt_vspd)) ||
         vtolMcProtectionLandingDescentNeedsResettle(
             true, true,
             posControl.flags.estVelStatus == EST_TRUSTED,
             posControl.actualState.velXY,
             MAX(ABS(attitude.values.roll), ABS(attitude.values.pitch)),
             missionVTOLTransitionHorizontalSettleLimitCmS(),
-            vtolMcProtectionSettleAttitudeLimitDeciDeg(navConfig()->mc.max_bank_angle))) {
+            vtolMcProtectionSettleAttitudeLimitDeciDeg(navConfig()->mc.max_bank_angle));
+    if (pilotInput) {
+        // Accepted pilot input cancels the wind turn, not the pilot's control.
+        navTransitionWind.valid = false;
+        navVtolHeadingPilotOverride(&navPostSwitchHeading, posControl.actualState.yaw);
+    }
+    if (navigationVtolMcProtectionIsRecoveringAttitude()) {
+        navVtolHeadingPauseForAttitudeRecovery(&navPostSwitchHeading, posControl.actualState.yaw);
+    }
+    if (navMixerATRthCapture.stage == NAV_MIXERAT_RTH_CAPTURE_ALIGN && mustResettle) {
         // A gust during alignment requires braking again before another turn.
         navMixerATRthCapture.stage = NAV_MIXERAT_RTH_CAPTURE_STOP;
         navMixerATRthCapture.settle = (vtolMcProtectionSettleState_t){0};
-        navMixerATRthCapture.heading = posControl.actualState.yaw;
+        navPostSwitchHeading.command = posControl.actualState.yaw;
     }
 
     if (navMixerATRthCapture.stage == NAV_MIXERAT_RTH_CAPTURE_STOP) {
         // Remove the remaining fixed-wing velocity without pulling back toward
         // Home. Keep altitude and the post-switch heading while MC settles.
         setDesiredPosition(&actualPos,
-            navMixerATRthCapture.heading,
+            navPostSwitchHeading.command,
             NAV_POS_UPDATE_XY | NAV_POS_UPDATE_Z | NAV_POS_UPDATE_HEADING);
         updateClimbRateToAltitudeController(0, 0, ROC_TO_ALT_CURRENT);
 
+        if (mustResettle) {
+            navMixerATRthCapture.settle = (vtolMcProtectionSettleState_t){0};
+            return true;
+        }
         if (!vtolTransitionCaptureIsReady(&navMixerATRthCapture.settle)) {
             return true;
         }
@@ -2829,23 +2962,25 @@ static bool updateRthVTOLTransitionCapture(void)
         navMixerATRthCapture.settle.stableSinceMs = 0;
         navMixerATRthCapture.settle.elapsedMs = 0;
         navMixerATRthCapture.holdPos = actualPos;
+        if (pidProfile()->heading_hold_rate_limit == 0) {
+            navPostSwitchHeading.target = navPostSwitchHeading.command;
+            navPostSwitchHeading.windAlignment = false;
+        }
+        navPostSwitchHeading.lastUpdateMs = millis();
     }
 
-    // Re-evaluate against the real position: drift during the turn must not
-    // authorize an approach using a heading that now points away from Home.
-    const fpVector3_t *homePos = rthGetHomeTargetPosition(RTH_HOME_ENROUTE_FINAL);
-    navMixerATRthCapture.heading = vtolMcProtectionRthPostSwitchHeading(
-        calculateDistanceToDestination(homePos),
-        vtolMcProtectionLandingCaptureRadiusCm(navConfig()->general.waypoint_radius),
-        calculateBearingToDestination(homePos),
-        posControl.rthState.homePosition.heading);
+    const timeMs_t now = millis();
+    navPostSwitchHeading.command = navVtolHeadingStep(navPostSwitchHeading.command,
+        navPostSwitchHeading.target, posControl.actualState.yaw,
+        now - navPostSwitchHeading.lastUpdateMs, pidProfile()->heading_hold_rate_limit);
+    navPostSwitchHeading.lastUpdateMs = now;
     setDesiredPosition(&navMixerATRthCapture.holdPos,
-        navMixerATRthCapture.heading,
+        navPostSwitchHeading.command,
         NAV_POS_UPDATE_XY | NAV_POS_UPDATE_HEADING);
     updateClimbRateToAltitudeController(0, 0, ROC_TO_ALT_CURRENT);
 
-    const bool headingReached = ABS(wrap_18000(navMixerATRthCapture.heading - posControl.actualState.yaw)) <=
-        VTOL_MC_RTH_APPROACH_HEADING_TOLERANCE_CD;
+    const bool headingReached = navPostSwitchHeading.command == navPostSwitchHeading.target &&
+        ABS(wrap_18000(navPostSwitchHeading.target - posControl.actualState.yaw)) <= VTOL_MC_RTH_APPROACH_HEADING_TOLERANCE_CD;
     if (!headingReached) {
         navMixerATRthCapture.settle.stableSinceMs = 0;
         navMixerATRthCapture.settle.elapsedMs = 0;
@@ -2857,8 +2992,96 @@ static bool updateRthVTOLTransitionCapture(void)
     }
 
     navMixerATRthCapture.stage = NAV_MIXERAT_RTH_CAPTURE_IDLE;
-    posControl.activeWaypoint.bearing = calculateBearingToDestination(&posControl.rthState.homePosition.pos);
-    initializeRTHSanityChecker();
+    if (navPostSwitchHeading.owner == NAV_VTOL_MIXERAT_MODE_RTH && !navPostSwitchHeading.recovering) {
+        posControl.activeWaypoint.bearing = calculateBearingToDestination(&posControl.rthState.homePosition.pos);
+        initializeRTHSanityChecker();
+    }
+    return false;
+}
+
+static bool updatePostSwitchHeadingRecovery(const fpVector3_t *destination)
+{
+    if (!postSwitchHeadingIsActive()) {
+        if (navPostSwitchHeading.recovering) {
+            navMixerATRthCapture.stage = NAV_MIXERAT_RTH_CAPTURE_IDLE;
+            navVtolHeadingUpdateOwnership(&navPostSwitchHeading, NAV_VTOL_MIXERAT_MODE_NONE,
+                false, false, false, false, false);
+        }
+        return false;
+    }
+
+#ifdef USE_MARKER_GUIDANCE
+    int32_t markerHeading;
+    if (markerGuidanceGetHeadingTarget(&markerHeading)) {
+        // A landing marker is an explicit heading owner, not a failed wind hold.
+        navigationAcceptMarkerHeading(markerHeading);
+        return false;
+    }
+#endif
+
+    const bool pilotInput = postSwitchPilotInputActive();
+    if (pilotInput) {
+        // Do not resume a pending automatic turn when the sticks are released.
+        navVtolHeadingPilotOverride(&navPostSwitchHeading, posControl.actualState.yaw);
+        if (navPostSwitchHeading.recovering) {
+            return updateVTOLTransitionCapture();
+        }
+        return false;
+    }
+
+    const bool allowed = navVtolHeadingRecoveryAllowed(true, false, navPostSwitchHeading.landing,
+        posControl.flags.estPosStatus >= EST_USABLE && posControl.flags.estHeadingStatus != EST_NONE,
+        calculateDistanceToDestination(destination), navConfig()->general.waypoint_radius);
+    const int32_t bearing = allowed ? calculateBearingToDestination(destination) : navPostSwitchHeading.command;
+    const int32_t bearingError = wrap_18000(bearing - posControl.actualState.yaw);
+    const bool protectionActive = navigationVtolMcProtectionIsNavActive();
+    const bool yawFailure = vtolMcProtectionUpdateSettleState(&navPostSwitchHeading.yawFailure,
+        allowed && protectionActive && !navPostSwitchHeading.recovering &&
+        ABS(wrap_18000(navPostSwitchHeading.command - posControl.actualState.yaw)) > VTOL_MC_RTH_APPROACH_HEADING_TOLERANCE_CD,
+        vtolMcProtectionSettleTimeMs(posControl.flags.estVelStatus == EST_TRUSTED), millis());
+
+    if (!navPostSwitchHeading.recovering && navVtolHeadingRecoveryRequired(allowed, protectionActive,
+            navigationVtolMcProtectionIsRecoveringAttitude(), yawFailure,
+            navPostSwitchHeading.followTarget, navPostSwitchHeading.followTarget ? bearingError :
+                wrap_18000(bearing - navPostSwitchHeading.command))) {
+        navPostSwitchHeading.recovering = NAV_VTOL_HEADING_RECOVERY_ALIGN;
+        navPostSwitchHeading.windAlignment = false;
+        navPostSwitchHeading.command = posControl.actualState.yaw;
+        navMixerATRthCapture.stage = NAV_MIXERAT_RTH_CAPTURE_STOP;
+        navMixerATRthCapture.settle = (vtolMcProtectionSettleState_t){0};
+        if (navPostSwitchHeading.owner == NAV_VTOL_MIXERAT_MODE_RTH) {
+            initializeRTHSanityChecker();
+        }
+    }
+
+    if (navPostSwitchHeading.recovering) {
+        // destination is the real route target, never the temporary braking/hold position.
+        const bool alignToTarget = navPostSwitchHeading.recovering == NAV_VTOL_HEADING_RECOVERY_ALIGN && allowed;
+        navPostSwitchHeading.target = alignToTarget ? bearing : navPostSwitchHeading.command;
+        if (updateVTOLTransitionCapture()) {
+            return true;
+        }
+        navPostSwitchHeading.recovering = NAV_VTOL_HEADING_RECOVERY_NONE;
+        navPostSwitchHeading.followTarget |= alignToTarget;
+        navPostSwitchHeading.yawFailure = (vtolMcProtectionSettleState_t){0};
+        // HOLD_TIME normally inherits its XY target without writing it again.
+        // Restore the real waypoint here so the temporary stop cannot replace it.
+        setDesiredPosition(destination, navPostSwitchHeading.command,
+            NAV_POS_UPDATE_XY | NAV_POS_UPDATE_Z | NAV_POS_UPDATE_HEADING);
+        // Braking drift must not make the resumed leg look like a missed waypoint.
+        posControl.activeWaypoint.bearing = calculateBearingToDestination(destination);
+        if (navPostSwitchHeading.owner == NAV_VTOL_MIXERAT_MODE_RTH) {
+            initializeRTHSanityChecker();
+        }
+    }
+
+    if (navPostSwitchHeading.followTarget && allowed) {
+        const timeMs_t now = millis();
+        navPostSwitchHeading.command = navVtolHeadingStep(navPostSwitchHeading.command, bearing,
+            posControl.actualState.yaw, now - navPostSwitchHeading.lastUpdateMs, pidProfile()->heading_hold_rate_limit);
+        navPostSwitchHeading.lastUpdateMs = now;
+    }
+    setDesiredPosition(NULL, navPostSwitchHeading.command, NAV_POS_UPDATE_HEADING);
     return false;
 }
 
@@ -2982,10 +3205,16 @@ static mixerProfileATRequest_e navMixerATNavigationOwnedRequest(void)
 static void abortMixerATForNavigationPreemption(const navigationFSMEvent_t event)
 {
     const navVtolMixerATMode_e requestedMode = navMixerATModeForEvent(event);
+    // A held RTH/WP switch keeps emitting requests after hot-switch. Ignored
+    // FSM events must not clear capture while the motor output fade finishes.
+    // Commanded LAND is accepted across states outside the normal event table.
+    const bool modeChangeAccepted = event == NAV_FSM_EVENT_SWITCH_TO_LANDING ||
+        (event != NAV_FSM_EVENT_NONE && navFSM[posControl.navState].onEvent[event] != NAV_STATE_UNDEFINED);
     if (!navVtolMixerATModeRequestShouldPreempt(
             mixerATIsActive(),
             navMixerATOwnerMode(),
-            requestedMode)) {
+            requestedMode,
+            modeChangeAccepted)) {
         return;
     }
 
@@ -3373,6 +3602,9 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_WAYPOINT_PRE_ACTION(nav
 
         case NAV_WP_ACTION_SET_POI:
             if (STATE(MULTIROTOR)) {
+#ifdef USE_AUTO_TRANSITION
+                navPostSwitchHeading.owner = NAV_VTOL_MIXERAT_MODE_NONE;
+#endif
                 wpHeadingControl.mode = NAV_WP_HEAD_MODE_POI;
                 mapWaypointToLocalPosition(&wpHeadingControl.poi_pos,
                                            &posControl.waypointList[posControl.activeWaypointIndex], GEO_ALT_RELATIVE);
@@ -3381,6 +3613,9 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_WAYPOINT_PRE_ACTION(nav
 
         case NAV_WP_ACTION_SET_HEAD:
             if (STATE(MULTIROTOR)) {
+#ifdef USE_AUTO_TRANSITION
+                navPostSwitchHeading.owner = NAV_VTOL_MIXERAT_MODE_NONE;
+#endif
                 if (posControl.waypointList[posControl.activeWaypointIndex].p1 < 0 ||
                     posControl.waypointList[posControl.activeWaypointIndex].p1 > 359) {
                     wpHeadingControl.mode = NAV_WP_HEAD_MODE_NONE;
@@ -3415,6 +3650,11 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_WAYPOINT_IN_PROGRESS(na
             case NAV_WP_ACTION_HOLD_TIME:
             case NAV_WP_ACTION_WAYPOINT:
             case NAV_WP_ACTION_LAND: {
+#ifdef USE_AUTO_TRANSITION
+                if (updatePostSwitchHeadingRecovery(&posControl.activeWaypoint.pos)) {
+                    return NAV_FSM_EVENT_NONE;
+                }
+#endif
                 const bool waypointReached = isWaypointReached(&posControl.activeWaypoint.pos, &posControl.activeWaypoint.bearing);
                 const bool forceAltitudeFromWaypointStart = navMissionShouldForceFirstGeoWaypointAltitudeFromStart(
                     STATE(MULTIROTOR),
@@ -3592,6 +3832,9 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_WAYPOINT_HOLD_TIME(navi
 #ifdef USE_AUTO_TRANSITION
     if (beginNavigationFwToMcProtectionTransition()) {
         return NAV_FSM_EVENT_SWITCH_TO_MIXERAT;
+    }
+    if (updatePostSwitchHeadingRecovery(&posControl.activeWaypoint.pos)) {
+        return NAV_FSM_EVENT_NONE;
     }
 #endif
 
@@ -3792,6 +4035,21 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_MIXERAT_INITIALIZE(navi
     setDesiredPosition(&navGetCurrentActualPositionAndVelocity()->pos, posControl.actualState.yaw, NAV_POS_UPDATE_Z);
 #endif
     navMixerATPendingState = previousState;
+#ifdef USE_AUTO_TRANSITION
+    navPostSwitchHeading.owner = NAV_VTOL_MIXERAT_MODE_NONE;
+    navTransitionWind.valid = false;
+#ifdef USE_WIND_ESTIMATOR
+    if (STATE(AIRPLANE)) {
+        float north, east;
+        const bool valid = getEstimatedWindSnapshot(&north, &east);
+        navTransitionWind.valid = navVtolWindHeadingUsable(valid, north, east);
+        if (navTransitionWind.valid) {
+            // Freeze the decision in FW, before transition changes the airframe attitude.
+            navTransitionWind.heading = wrap_36000(RADIANS_TO_CENTIDEGREES(atan2_approx(-east, -north)));
+        }
+    }
+#endif
+#endif
     return NAV_FSM_EVENT_SUCCESS;
 }
 
@@ -3895,7 +4153,9 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_MIXERAT_IN_PROGRESS(nav
 
         navigationFSMEvent_t nextEvent = NAV_FSM_EVENT_SWITCH_TO_IDLE;
         bool startMissionCapture = false;
+        bool advanceAfterCapture = false;
         bool startRthCapture = false;
+        bool startLandingCapture = false;
         bool rebaseMissionWaypoint = false;
         if (transitionAborted) {
             nextEvent = getTransitionFailEvent(required_action);
@@ -3946,6 +4206,7 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_MIXERAT_IN_PROGRESS(nav
                     break;
                 case NAV_STATE_WAYPOINT_RTH_LAND:
                     nextEvent = NAV_FSM_EVENT_SWITCH_TO_LANDING;
+                    startLandingCapture = STATE(MULTIROTOR);
                     break;
                 case NAV_STATE_WAYPOINT_PRE_ACTION:
                     if (missionTransitionWasActive) {
@@ -3955,14 +4216,14 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_MIXERAT_IN_PROGRESS(nav
                             required_action == MIXERAT_REQUEST_MISSION_TO_MC,
                             STATE(MULTIROTOR),
                             advanceMissionWaypoint);
+                        advanceAfterCapture = startMissionCapture && advanceMissionWaypoint;
                         rebaseMissionWaypoint = navMissionTransitionShouldRebaseWaypointBeforeResume(
                             missionTransitionWasActive,
                             !transitionAborted,
                             advanceMissionWaypoint,
                             startMissionCapture);
-                        nextEvent = advanceMissionWaypoint ?
-                            NAV_FSM_EVENT_MIXERAT_MISSION_ADVANCE :
-                            (startMissionCapture ? NAV_FSM_EVENT_MIXERAT_MISSION_CAPTURE : NAV_FSM_EVENT_MIXERAT_MISSION_RESUME);
+                        nextEvent = startMissionCapture ? NAV_FSM_EVENT_MIXERAT_MISSION_CAPTURE :
+                            (advanceMissionWaypoint ? NAV_FSM_EVENT_MIXERAT_MISSION_ADVANCE : NAV_FSM_EVENT_MIXERAT_MISSION_RESUME);
                     }
                     break;
                 default:
@@ -3977,9 +4238,12 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_MIXERAT_IN_PROGRESS(nav
         navMixerATRequestOverride = MIXERAT_REQUEST_NONE;
         clearMissionVTOLTransitionState();
         if (startMissionCapture) {
-            startMissionVTOLTransitionCapture();
+            startMissionVTOLTransitionCapture(advanceAfterCapture);
         } else if (startRthCapture) {
             startRthVTOLTransitionCapture();
+        } else if (startLandingCapture) {
+            startPostSwitchCapture(posControl.flags.forcedLandingActivated ?
+                NAV_VTOL_MIXERAT_MODE_LAND : NAV_VTOL_MIXERAT_MODE_WAYPOINT);
         } else if (rebaseMissionWaypoint) {
             rebaseMissionWaypointAfterTransition();
         }
@@ -4062,22 +4326,19 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_MIXERAT_MISSION_CAPTURE
         return NAV_FSM_EVENT_SWITCH_TO_EMERGENCY_LANDING;
     }
 
-    if (!navMixerATMissionCapture.active || !STATE(MULTIROTOR)) {
+    if (!navMixerATMissionCapture.active || !STATE(MULTIROTOR) || !ARMING_FLAG(ARMED)) {
         return NAV_FSM_EVENT_MIXERAT_MISSION_RESUME;
     }
 
-    // Keep the target at the real vehicle position until its fixed-wing
-    // momentum has decayed. This damps velocity without rubber-banding to the
-    // transition waypoint.
-    setDesiredPosition(&navGetCurrentActualPositionAndVelocity()->pos,
-        posControl.actualState.yaw,
-        NAV_POS_UPDATE_XY | NAV_POS_UPDATE_Z | NAV_POS_UPDATE_HEADING);
-
-    if (!vtolTransitionCaptureIsReady(&navMixerATMissionCapture.settle)) {
+    if (updateVTOLTransitionCapture()) {
         return NAV_FSM_EVENT_NONE;
     }
 
     navMixerATMissionCapture.active = false;
+    if (navMixerATMissionCapture.advanceWaypoint) {
+        navMixerATMissionCapture.advanceWaypoint = false;
+        return NAV_FSM_EVENT_MIXERAT_MISSION_ADVANCE;
+    }
     rebaseMissionWaypointAfterTransition();
     return NAV_FSM_EVENT_MIXERAT_MISSION_RESUME;
 }
@@ -4388,6 +4649,30 @@ static navigationFSMState_t navSetNewFSMState(navigationFSMState_t newState)
     previousState = posControl.navState;
     if (posControl.navState != newState) {
 #ifdef USE_AUTO_TRANSITION
+#ifdef USE_MARKER_GUIDANCE
+        if (postSwitchHeadingMode(previousState) != postSwitchHeadingMode(newState)) {
+            // The FSM can enter a new RTH before the next PL update. Do not let
+            // the previous landing's latch override the newly captured heading.
+            markerGuidanceReset();
+        }
+#endif
+        const bool returningToLanding = newState == NAV_STATE_WAYPOINT_RTH_LAND &&
+            previousState == NAV_STATE_MIXERAT_IN_PROGRESS && navMixerATPendingState == NAV_STATE_WAYPOINT_RTH_LAND;
+        const bool captureHandoff = previousState == NAV_STATE_MIXERAT_IN_PROGRESS &&
+            navMixerATRthCapture.stage != NAV_MIXERAT_RTH_CAPTURE_IDLE &&
+            (newState == NAV_STATE_RTH_HEAD_HOME || newState == NAV_STATE_MIXERAT_MISSION_CAPTURE || returningToLanding);
+        const bool explicitHeading = postSwitchHeadingMode(newState) == NAV_VTOL_MIXERAT_MODE_WAYPOINT &&
+            wpHeadingControl.mode != NAV_WP_HEAD_MODE_NONE;
+        const bool landing = newState == NAV_STATE_RTH_LOITER_PRIOR_TO_LANDING || newState == NAV_STATE_RTH_LOITER_ABOVE_HOME ||
+            newState == NAV_STATE_RTH_LANDING || newState == NAV_STATE_WAYPOINT_RTH_LAND;
+        if (captureHandoff) {
+            navVtolHeadingCaptureHandoff(&navPostSwitchHeading, postSwitchHeadingMode(newState),
+                ARMING_FLAG(ARMED), STATE(MULTIROTOR), explicitHeading, landing);
+        } else {
+            navVtolHeadingUpdateOwnership(&navPostSwitchHeading, postSwitchHeadingMode(newState),
+                ARMING_FLAG(ARMED), STATE(MULTIROTOR), newState == NAV_STATE_MIXERAT_INITIALIZE,
+                explicitHeading, landing);
+        }
         navVtolMixerATMode_e nextTransitionOwner = NAV_VTOL_MIXERAT_MODE_NONE;
         if (newState == NAV_STATE_MIXERAT_INITIALIZE) {
             // onEntry has not recorded navMixerATPendingState yet.
@@ -4405,9 +4690,10 @@ static navigationFSMState_t navSetNewFSMState(navigationFSMState_t newState)
             (navGetStateFlags(newState) & NAV_AUTO_RTH) != 0,
             nextTransitionOwner);
         navMixerATRthCapture.earlyTransitionTrigger = (vtolMcProtectionSettleState_t){0};
-        if (newState != NAV_STATE_RTH_HEAD_HOME) {
+        if (newState != NAV_STATE_RTH_HEAD_HOME && newState != NAV_STATE_MIXERAT_MISSION_CAPTURE && !returningToLanding) {
             navMixerATRthCapture.stage = NAV_MIXERAT_RTH_CAPTURE_IDLE;
             navMixerATRthCapture.settle = (vtolMcProtectionSettleState_t){0};
+            navPostSwitchHeading.recovering = NAV_VTOL_HEADING_RECOVERY_NONE;
         }
 #endif
         posControl.navState = newState;
@@ -4433,6 +4719,21 @@ static void navProcessFSMEvents(navigationFSMEvent_t injectedEvent)
         // Commanded LAND is a deliberate cross-state transition: it must preempt
         // arbitrary navigation states, including RTH, without duplicating a
         // landing edge in every FSM state.
+#ifdef USE_AUTO_TRANSITION
+        if (posControl.navState == NAV_STATE_WAYPOINT_RTH_LAND &&
+            posControl.flags.forcedLandingActivated && navPostSwitchHeading.owner != NAV_VTOL_MIXERAT_MODE_LAND) {
+#ifdef USE_MARKER_GUIDANCE
+            markerGuidanceReset();
+#endif
+            // Mission LAND and commanded LAND share an FSM state. A new LAND
+            // command must still release the mission's stop/turn at its old target.
+            navVtolHeadingUpdateOwnership(&navPostSwitchHeading, NAV_VTOL_MIXERAT_MODE_NONE,
+                false, false, false, false, false);
+            navMixerATRthCapture.stage = NAV_MIXERAT_RTH_CAPTURE_IDLE;
+            navMixerATRthCapture.settle = (vtolMcProtectionSettleState_t){0};
+            navTransitionWind.valid = false;
+        }
+#endif
         previousState = navSetNewFSMState(NAV_STATE_WAYPOINT_RTH_LAND);
     } else if (injectedEvent != NAV_FSM_EVENT_NONE && navFSM[posControl.navState].onEvent[injectedEvent] != NAV_STATE_UNDEFINED) {
         /* Update state */
@@ -4461,14 +4762,22 @@ static void navProcessFSMEvents(navigationFSMEvent_t injectedEvent)
 #ifdef USE_AUTO_TRANSITION
     if (!ARMING_FLAG(ARMED)) {
         navRthLandingMcSelected = false;
+        navTransitionWind.valid = false;
+    }
+    if (!ARMING_FLAG(ARMED) || !STATE(MULTIROTOR)) {
+        navVtolHeadingUpdateOwnership(&navPostSwitchHeading, NAV_VTOL_MIXERAT_MODE_NONE,
+            false, false, false, false, false);
+        navMixerATRthCapture.stage = NAV_MIXERAT_RTH_CAPTURE_IDLE;
+        navMixerATRthCapture.settle = (vtolMcProtectionSettleState_t){0};
+        navMixerATMissionCapture.active = false;
+        navMixerATMissionCapture.advanceWaypoint = false;
     }
 
     if (navMixerATMissionCapture.active && posControl.navState != NAV_STATE_MIXERAT_MISSION_CAPTURE) {
         // A mode/failsafe change interrupted capture. Never leak it into a
         // later mission or navigation session.
         navMixerATMissionCapture.active = false;
-        navMixerATMissionCapture.settle.stableSinceMs = 0;
-        navMixerATMissionCapture.settle.elapsedMs = 0;
+        navMixerATMissionCapture.advanceWaypoint = false;
     }
 #endif
 
@@ -5342,6 +5651,45 @@ void setDesiredPosition(const fpVector3_t * pos, int32_t yaw, navSetWaypointFlag
     else if ((useMask & NAV_POS_UPDATE_BEARING_TAIL_FIRST) != 0) {
         posControl.desiredState.yaw = wrap_36000(calculateBearingToDestination(pos) - 18000);
     }
+#ifdef USE_AUTO_TRANSITION
+    const bool retainedHeadingActive = postSwitchHeadingIsActive();
+    if (retainedHeadingActive && postSwitchPilotYawActive()) {
+        navVtolHeadingPilotOverride(&navPostSwitchHeading, posControl.actualState.yaw);
+        navTransitionWind.valid = false;
+    }
+    posControl.desiredState.yaw = navVtolHeadingSelect(&navPostSwitchHeading, retainedHeadingActive, posControl.desiredState.yaw);
+#endif
+#ifdef USE_MARKER_GUIDANCE
+    int32_t markerHeading;
+    if (markerGuidanceGetHeadingTarget(&markerHeading)) {
+        posControl.desiredState.yaw = markerHeading;
+        navigationAcceptMarkerHeading(markerHeading);
+    }
+#endif
+}
+
+#ifdef USE_MARKER_GUIDANCE
+void navigationAcceptMarkerHeading(int32_t headingCd)
+{
+#ifdef USE_AUTO_TRANSITION
+    if (navVtolHeadingAcceptMarker(&navPostSwitchHeading, postSwitchHeadingIsActive(),
+            navigationVtolTransitionCaptureActive(), headingCd)) {
+        // If PL later releases control, do not resurrect the pre-marker wind heading.
+        navTransitionWind.valid = false;
+    }
+#else
+    UNUSED(headingCd);
+#endif
+}
+#endif
+
+static int32_t rthLandingHeading(void)
+{
+#ifdef USE_AUTO_TRANSITION
+    return navVtolHeadingSelect(&navPostSwitchHeading, postSwitchHeadingIsActive(), posControl.rthState.homePosition.heading);
+#else
+    return posControl.rthState.homePosition.heading;
+#endif
 }
 
 void calculateFarAwayPos(fpVector3_t *farAwayPos, const fpVector3_t *start,  int32_t bearing, int32_t distance)

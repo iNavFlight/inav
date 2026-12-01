@@ -117,6 +117,7 @@ void markerGuidanceReset(void);
 void markerGuidanceUpdate(navigationFSMStateFlags_t navStateFlags);
 void markerGuidanceUpdateDebug(void);
 bool markerGuidanceApplyHeadingOverride(int32_t *desiredYawCd);
+bool markerGuidanceGetHeadingTarget(int32_t *headingCdOut);
 bool markerGuidanceOwnsHeading(void);
 bool markerGuidanceOwnsPositionTarget(void);
 float markerGuidanceGetPositionResponseScale(void);

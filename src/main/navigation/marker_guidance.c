@@ -948,6 +948,18 @@ void markerGuidanceUpdate(navigationFSMStateFlags_t navStateFlags)
         return;
     }
 
+    if (navigationVtolTransitionCaptureActive()) {
+        // Post-transition braking/alignment owns XY and yaw, including mission LAND.
+        // A pose from this phase must not be replayed as soon as capture ends.
+        suspendPositionAcquisitionUntilNewSample();
+        markerGuidance.headingLatched = false;
+        markerGuidance.rejectedHeadingTargetSequence = markerGuidance.target.sequence;
+        markerGuidance.vtolRecoveryPaused = false;
+        markerGuidance.recoveryHeadingLatched = false;
+        setMarkerGuidanceState(MARKER_GUIDANCE_STANDBY);
+        return;
+    }
+
     if (!positionEstimateUsable) {
         suspendPositionAcquisitionUntilNewSample();
         markerGuidance.vtolRecoveryPaused = false;
@@ -1278,10 +1290,22 @@ void markerGuidanceUpdate(navigationFSMStateFlags_t navStateFlags)
     }
 }
 
-bool markerGuidanceApplyHeadingOverride(int32_t *desiredYawCd)
+bool markerGuidanceGetHeadingTarget(int32_t *desiredYawCd)
 {
+    // FSM landing checks run before markerGuidanceUpdate: reject stale context
+    // immediately and use exactly the same heading as the heading controller.
+    const navigationFSMStateFlags_t navStateFlags = navGetCurrentStateFlags();
+    if (!desiredYawCd || !markerGuidanceFeatureEnabled() || areSensorsCalibrating() ||
+        STATE(LANDING_DETECTED) || navigationVtolTransitionCaptureActive() ||
+        posControl.flags.estPosStatus < EST_USABLE ||
+        markerGuidanceSelectContext(navStateFlags) != markerGuidance.activeContext ||
+        (markerGuidance.activeContext == MARKER_GUIDANCE_CONTEXT_POSHOLD &&
+         (navStateFlags & (NAV_AUTO_RTH | NAV_AUTO_WP | NAV_MIXERAT | NAV_CTL_EMERG))) ||
+        (navigationVtolMcProtectionGuidanceRecoveryActive() && !markerGuidance.vtolRecoveryPaused)) {
+        return false;
+    }
     if (markerGuidance.vtolRecoveryPaused && markerGuidance.recoveryHeadingLatched) {
-        markerGuidance.headingOverrideApplied = markerGuidanceSelectHeadingOverride(
+        return markerGuidanceSelectHeadingOverride(
             markerGuidanceIsPlMode(),
             markerGuidance.activeContext,
             ARMING_FLAG(ARMED),
@@ -1294,7 +1318,6 @@ bool markerGuidanceApplyHeadingOverride(int32_t *desiredYawCd)
             true,
             markerGuidance.recoveryHeadingCd,
             desiredYawCd);
-        return markerGuidance.headingOverrideApplied;
     }
 
     const timeMs_t nowMs = millis();
@@ -1302,7 +1325,7 @@ bool markerGuidanceApplyHeadingOverride(int32_t *desiredYawCd)
         markerGuidanceHeadingSampleAllowed(markerGuidance.target.sequence, markerGuidance.rejectedHeadingTargetSequence) &&
         (!markerGuidanceIsRthPrelandingContext() || markerGuidanceRthPrelandingXyReady(nowMs));
 
-    markerGuidance.headingOverrideApplied = markerGuidanceSelectHeadingOverride(
+    return markerGuidanceSelectHeadingOverride(
         markerGuidanceIsPlMode(),
         markerGuidance.activeContext,
         ARMING_FLAG(ARMED),
@@ -1315,7 +1338,14 @@ bool markerGuidanceApplyHeadingOverride(int32_t *desiredYawCd)
         markerGuidance.headingLatched,
         markerGuidance.latchedHeadingCd,
         desiredYawCd);
+}
 
+bool markerGuidanceApplyHeadingOverride(int32_t *desiredYawCd)
+{
+    markerGuidance.headingOverrideApplied = markerGuidanceGetHeadingTarget(desiredYawCd);
+    if (markerGuidance.headingOverrideApplied) {
+        navigationAcceptMarkerHeading(*desiredYawCd);
+    }
     return markerGuidance.headingOverrideApplied;
 }
 
@@ -1449,16 +1479,11 @@ uint8_t markerGuidanceConsumePositionControllerRetargetAxes(void)
 
 bool markerGuidanceGetActiveLandingHeading(int32_t *headingCdOut)
 {
-    if (!headingCdOut ||
-        !markerGuidanceIsPlMode() ||
-        markerGuidance.activeContext != MARKER_GUIDANCE_CONTEXT_LAND ||
-        !markerGuidance.headingLatched ||
-        posControl.flags.isAdjustingHeading) {
+    if (markerGuidance.activeContext != MARKER_GUIDANCE_CONTEXT_LAND) {
         return false;
     }
 
-    *headingCdOut = markerGuidance.latchedHeadingCd;
-    return true;
+    return markerGuidanceGetHeadingTarget(headingCdOut);
 }
 
 bool markerGuidanceRthPrelandingReady(void)

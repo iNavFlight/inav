@@ -889,9 +889,15 @@ bool navCanSetHome(void);
  */
 bool navigationRTHAllowsLanding(void);
 bool isWaypointMissionRTHActive(void);
+#ifdef USE_MARKER_GUIDANCE
+void navigationAcceptMarkerHeading(int32_t headingCd);
+#endif
 #ifdef USE_AUTO_TRANSITION
 navVtolTransitionOsdState_e navigationVtolTransitionOsdState(void);
 bool hasUsableTransitionAirspeed(float *airspeedCmS);
+bool navigationVtolTransitionCaptureActive(void);
+#else
+static inline bool navigationVtolTransitionCaptureActive(void) { return false; }
 #endif
 
 bool rthClimbStageActiveAndComplete(void);

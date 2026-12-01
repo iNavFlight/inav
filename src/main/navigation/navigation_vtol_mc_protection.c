@@ -385,6 +385,13 @@ bool navigationVtolMcProtectionGuidanceRecoveryActive(void)
             navigationVtolMcProtectionBailoutLimitDeciDeg()));
 }
 
+bool navigationVtolMcProtectionIsRecoveringAttitude(void)
+{
+    // Soft altitude capture is also used during normal braking; it is not a bailout.
+    return navigationVtolMcProtectionIsNavActive() &&
+        (vtolMcProtection.bailoutActive || navigationVtolMcProtectionBailoutEntryCondition());
+}
+
 static int16_t navigationVtolMcProtectionBailoutTargetThrottle(const int16_t requestedThrottle, const vtolMcProtectionThrottleBounds_t *bounds, const int16_t hoverThrottle)
 {
     int16_t targetThrottle = constrain(hoverThrottle, bounds->min, bounds->max);

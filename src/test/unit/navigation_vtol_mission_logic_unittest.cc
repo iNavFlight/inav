@@ -398,9 +398,9 @@ TEST(NavigationVtolMissionLogicTest, McToFwHoldWaypointRebasesWithoutMultirotorC
         false));
 }
 
-TEST(NavigationVtolMissionLogicTest, WaypointAdvanceAndAbortedTransitionSkipResumeHandling)
+TEST(NavigationVtolMissionLogicTest, AcceptedWaypointCapturesBeforeAdvanceButAbortDoesNotCapture)
 {
-    EXPECT_FALSE(navMissionTransitionShouldCaptureBeforeWaypointResume(
+    EXPECT_TRUE(navMissionTransitionShouldCaptureBeforeWaypointResume(
         true,
         true,
         true,
@@ -455,7 +455,7 @@ TEST(NavigationVtolMissionLogicTest, MixerATOwnerKeepsMatchingNavigationMode)
     EXPECT_FALSE(navVtolMixerATModeRequestShouldPreempt(
         true,
         NAV_VTOL_MIXERAT_MODE_RTH,
-        NAV_VTOL_MIXERAT_MODE_RTH));
+        NAV_VTOL_MIXERAT_MODE_RTH, true));
 }
 
 TEST(NavigationVtolMissionLogicTest, DifferentNavigationModePreemptsMixerAT)
@@ -463,19 +463,19 @@ TEST(NavigationVtolMissionLogicTest, DifferentNavigationModePreemptsMixerAT)
     EXPECT_TRUE(navVtolMixerATModeRequestShouldPreempt(
         true,
         NAV_VTOL_MIXERAT_MODE_WAYPOINT,
-        NAV_VTOL_MIXERAT_MODE_RTH));
+        NAV_VTOL_MIXERAT_MODE_RTH, true));
     EXPECT_TRUE(navVtolMixerATModeRequestShouldPreempt(
         true,
         NAV_VTOL_MIXERAT_MODE_RTH,
-        NAV_VTOL_MIXERAT_MODE_LAND));
+        NAV_VTOL_MIXERAT_MODE_LAND, true));
     EXPECT_TRUE(navVtolMixerATModeRequestShouldPreempt(
         true,
         NAV_VTOL_MIXERAT_MODE_LAND,
-        NAV_VTOL_MIXERAT_MODE_POSHOLD));
+        NAV_VTOL_MIXERAT_MODE_POSHOLD, true));
     EXPECT_TRUE(navVtolMixerATModeRequestShouldPreempt(
         true,
         NAV_VTOL_MIXERAT_MODE_WAYPOINT,
-        NAV_VTOL_MIXERAT_MODE_EMERGENCY_LANDING));
+        NAV_VTOL_MIXERAT_MODE_EMERGENCY_LANDING, true));
 }
 
 TEST(NavigationVtolMissionLogicTest, NavigationModePreemptsUnownedManualMixerAT)
@@ -483,7 +483,7 @@ TEST(NavigationVtolMissionLogicTest, NavigationModePreemptsUnownedManualMixerAT)
     EXPECT_TRUE(navVtolMixerATModeRequestShouldPreempt(
         true,
         NAV_VTOL_MIXERAT_MODE_NONE,
-        NAV_VTOL_MIXERAT_MODE_RTH));
+        NAV_VTOL_MIXERAT_MODE_RTH, true));
 }
 
 TEST(NavigationVtolMissionLogicTest, InactiveMixerATNeverOwnsOrPreemptsNavigation)
@@ -495,11 +495,60 @@ TEST(NavigationVtolMissionLogicTest, InactiveMixerATNeverOwnsOrPreemptsNavigatio
     EXPECT_FALSE(navVtolMixerATModeRequestShouldPreempt(
         false,
         NAV_VTOL_MIXERAT_MODE_WAYPOINT,
-        NAV_VTOL_MIXERAT_MODE_LAND));
+        NAV_VTOL_MIXERAT_MODE_LAND, true));
     EXPECT_FALSE(navVtolMixerATModeRequestShouldPreempt(
         true,
         NAV_VTOL_MIXERAT_MODE_WAYPOINT,
-        NAV_VTOL_MIXERAT_MODE_NONE));
+        NAV_VTOL_MIXERAT_MODE_NONE, true));
+}
+
+TEST(NavigationVtolMissionLogicTest, RepeatedModeRequestPreservesPostSwitchCaptureDuringFade)
+{
+    // Mixer fade is active, but NAV has left MIXERAT_IN_PROGRESS and therefore
+    // has no transition owner. RTH_HEAD_HOME / MISSION_CAPTURE ignore the held
+    // RTH / WP request; that must not abort the fade or clear capture.
+    for (const auto requested : {NAV_VTOL_MIXERAT_MODE_RTH, NAV_VTOL_MIXERAT_MODE_WAYPOINT}) {
+        for (const bool fadeActive : {false, true}) {
+            EXPECT_FALSE(navVtolMixerATModeRequestShouldPreempt(
+                fadeActive, NAV_VTOL_MIXERAT_MODE_NONE, requested, false));
+        }
+    }
+}
+
+TEST(NavigationVtolMissionLogicTest, RealModeChangeStillPreemptsPostSwitchFade)
+{
+    // This includes global commanded LAND, which is accepted even without
+    // a corresponding edge in the current state's normal event table.
+    for (const auto requested : {NAV_VTOL_MIXERAT_MODE_POSHOLD, NAV_VTOL_MIXERAT_MODE_LAND,
+            NAV_VTOL_MIXERAT_MODE_EMERGENCY_LANDING, NAV_VTOL_MIXERAT_MODE_RTH,
+            NAV_VTOL_MIXERAT_MODE_WAYPOINT}) {
+        EXPECT_TRUE(navVtolMixerATModeRequestShouldPreempt(
+            true, NAV_VTOL_MIXERAT_MODE_NONE, requested, true));
+        EXPECT_FALSE(navVtolMixerATModeRequestShouldPreempt(
+            false, NAV_VTOL_MIXERAT_MODE_NONE, requested, true));
+    }
+}
+
+TEST(NavigationVtolMissionLogicTest, RejectedModeChangeCannotAbortCurrentProcedure)
+{
+    for (const auto owner : {NAV_VTOL_MIXERAT_MODE_NONE, NAV_VTOL_MIXERAT_MODE_RTH,
+            NAV_VTOL_MIXERAT_MODE_WAYPOINT, NAV_VTOL_MIXERAT_MODE_LAND}) {
+        for (const auto requested : {NAV_VTOL_MIXERAT_MODE_RTH, NAV_VTOL_MIXERAT_MODE_WAYPOINT,
+                NAV_VTOL_MIXERAT_MODE_POSHOLD, NAV_VTOL_MIXERAT_MODE_EMERGENCY_LANDING}) {
+            EXPECT_FALSE(navVtolMixerATModeRequestShouldPreempt(true, owner, requested, false));
+        }
+    }
+}
+
+TEST(NavigationVtolMissionLogicTest, ManualExitKeepsExistingFsmAbortPath)
+{
+    // IDLE/ALTHOLD use their existing FSM entry/abort handlers, not a synthetic
+    // navigation-mode preemption. Do not change that path during capture/fade.
+    for (const auto owner : {NAV_VTOL_MIXERAT_MODE_NONE, NAV_VTOL_MIXERAT_MODE_RTH,
+            NAV_VTOL_MIXERAT_MODE_WAYPOINT}) {
+        EXPECT_FALSE(navVtolMixerATModeRequestShouldPreempt(
+            true, owner, NAV_VTOL_MIXERAT_MODE_NONE, true));
+    }
 }
 
 TEST(NavigationVtolMissionLogicTest, MultirotorWaypointHoldsForEnforcedAltitudeInsideRadius)
