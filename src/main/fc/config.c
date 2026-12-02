@@ -158,10 +158,6 @@ PG_RESET_TEMPLATE(adcChannelConfig_t, adcChannelConfig,
     }
 );
 
-#define SAVESTATE_NONE 0
-#define SAVESTATE_SAVEONLY 1
-#define SAVESTATE_SAVEANDNOTIFY 2
-
 static uint8_t saveState = SAVESTATE_NONE;
 
 void validateNavConfig(void)
@@ -440,9 +436,6 @@ void ensureEEPROMContainsValidData(void)
  */
 void saveConfigAndNotify(void)
 {
-#ifdef USE_OSD
-    osdStartedSaveProcess();
-#endif
     saveState = SAVESTATE_SAVEANDNOTIFY;
 }
 
@@ -462,13 +455,12 @@ void processDelayedSave(void)
 {
     if (saveState == SAVESTATE_SAVEANDNOTIFY) {
         processSaveConfigAndNotify();
-        saveState = SAVESTATE_NONE;
     } else if (saveState == SAVESTATE_SAVEONLY) {
         suspendRxSignal();
         writeEEPROM();
         resumeRxSignal();
-        saveState = SAVESTATE_NONE;
     }
+    saveState = SAVESTATE_NONE;
 }
 
 uint8_t getConfigProfile(void)

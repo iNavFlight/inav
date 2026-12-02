@@ -49,7 +49,7 @@ typedef enum {
     ARMING_DISABLED_DSHOT_BEEPER                    = (1 << 29),
     ARMING_DISABLED_LANDING_DETECTED                = (1 << 30),
 
-    ARMING_DISABLED_ALL_FLAGS                       = (ARMING_DISABLED_GEOZONE | ARMING_DISABLED_FAILSAFE_SYSTEM | ARMING_DISABLED_NOT_LEVEL | 
+    ARMING_DISABLED_ALL_FLAGS                       = (ARMING_DISABLED_GEOZONE | ARMING_DISABLED_FAILSAFE_SYSTEM | ARMING_DISABLED_NOT_LEVEL |
                                                        ARMING_DISABLED_SENSORS_CALIBRATING | ARMING_DISABLED_SYSTEM_OVERLOADED | ARMING_DISABLED_NAVIGATION_UNSAFE |
                                                        ARMING_DISABLED_COMPASS_NOT_CALIBRATED | ARMING_DISABLED_ACCELEROMETER_NOT_CALIBRATED |
                                                        ARMING_DISABLED_ARM_SWITCH | ARMING_DISABLED_HARDWARE_FAILURE | ARMING_DISABLED_BOXFAILSAFE |
@@ -176,11 +176,17 @@ typedef enum {
 
 flightModeForTelemetry_e getFlightModeForTelemetry(void);
 
+typedef enum {
+    SAVESTATE_NONE,
+    SAVESTATE_SAVEONLY,
+    SAVESTATE_SAVEANDNOTIFY,
+} configSaveState_e;
+
 #ifdef USE_SIMULATOR
 
 #define SIMULATOR_MSP_VERSION_2  2     // Simulator MSP version
-#define SIMULATOR_MSP_VERSION_3  3 
-#define HITL_SIM_MAX_RC_INPUTS 8 
+#define SIMULATOR_MSP_VERSION_3  3
+#define HITL_SIM_MAX_RC_INPUTS 8
 #define SIMULATOR_BARO_TEMP    25    // °C
 #define SIMULATOR_FULL_BATTERY 126   // Volts*10
 #define SIMULATOR_HAS_OPTION(flag) ((simulatorData.flags & flag) != 0)
