@@ -525,9 +525,21 @@ static float applyFwRollInSmoothing(float rollTargetCd, timeDelta_t deltaMicros,
 // Hard roll ceiling [deg]: max_angle_inclination_rll is a stick-feel limit and must not become a nav bank
 static float getFwBankCeilingDeg(void)
 {
-    const float bankRad = DEGREES_TO_RADIANS((float)navConfig()->fw.max_bank_angle);
-    const float reserveDeg = RADIANS_TO_DEGREES(atan2_approx(NAV_FW_BANK_RESERVE_FACTOR * sin_approx(bankRad), cos_approx(bankRad)));
-    return MIN(reserveDeg, (float)pidProfile()->max_angle_inclination[FD_ROLL] / 10.0f);
+    static float ceilingDeg;
+    static int16_t cachedInclination;
+    static uint8_t cachedBank;
+
+    const uint8_t bank = navConfig()->fw.max_bank_angle;
+    const int16_t inclination = pidProfile()->max_angle_inclination[FD_ROLL];
+    // Called every PID loop: redo the trig only when a setting changes
+    if (bank != cachedBank || inclination != cachedInclination) {
+        const float bankRad = DEGREES_TO_RADIANS((float)bank);
+        const float reserveDeg = RADIANS_TO_DEGREES(atan2_approx(NAV_FW_BANK_RESERVE_FACTOR * sin_approx(bankRad), cos_approx(bankRad)));
+        ceilingDeg = MIN(reserveDeg, (float)inclination / 10.0f);
+        cachedBank = bank;
+        cachedInclination = inclination;
+    }
+    return ceilingDeg;
 }
 
 // Output bank ceiling [deg]: hard ceiling reduced by the energy guard
