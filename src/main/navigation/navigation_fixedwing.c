@@ -87,6 +87,7 @@
 #define NAV_FW_ARC_AWAY_TIMEOUT_FACTOR 1.5f     // half away-circle traverse times, before the away arc is abandoned
 #define NAV_FW_ARC_SHARP_TURN_CD     15000      // [centideg] beyond this the tangents explode toward the reversal -> capture only
 #define NAV_FW_ARC_ENTRY_PAST_CM     1000.0f    // [cm] turn-in point this far behind still flies the arc: a corner engaged slightly late
+#define NAV_FW_ARC_ENTRY_PAST_R      0.2f       // ... but never more than this fraction of the radius, where the arc law saturates
 #define NAV_FW_BANK_RESERVE_FACTOR   1.3f       // lateral-accel reserve over nav_fw_bank_angle for wind correction on arcs/loiter
 
 // FW energy/altitude bank guard thresholds (conservative; observable via DEBUG_FW_TURN)
@@ -429,6 +430,7 @@ void resetFixedWingPositionController(void)
     // transition, e.g. RTH -> CRUISE) seed from the last applied command so the level-off/turn change
     // is eased; after a pilot-flown phase seed neutral so a roll-out in progress is not re-commanded.
     fwRollSmoothSeedCd = ((micros() - fwLastNavRollCmdTimeUs) < MAX_POSITION_UPDATE_INTERVAL_US) ? fwLastNavRollCmdCd : 0.0f;
+    fwLastNavRollCmdCd = fwRollSmoothSeedCd;    // the arc engage and the handback blend from it: a stale bank must not seed them
     fwRollSmoothReseed = true;
 
     pt1FilterSetCutoff(&fwCrossTrackErrorRateFilterState, NAV_FW_CROSSTRACK_RATE_CUTOFF_HZ);
@@ -972,13 +974,16 @@ static void fwArcPlanCornerTurn(const fwArcCtx_t *c, bool capped)
             cy = p1y;
         }
         // Turn-in tangency well behind us: the arc law would start far outside the circle and saturate the bank
-        if (fwAlongLegCm(cx, cy, p1x, p1y, d1x, d1y) >= -NAV_FW_ARC_ENTRY_PAST_CM) {
+        if (fwAlongLegCm(cx, cy, p1x, p1y, d1x, d1y) >= -MIN(NAV_FW_ARC_ENTRY_PAST_CM, NAV_FW_ARC_ENTRY_PAST_R * plan.r)) {
             fwArcEngageRampIn(&plan, dirTmp, cx, cy, c->legBearing, c->lastNavRollCmdCd);
             return;
         }
+        if (!navConfig()->fw.wp_tracking_accuracy) {
+            return;     // no leg line to capture without tracking: the heading controller flies straight at the waypoint
+        }
     }
 
-    // Capped, near-reversal or past the turn-in point: no valid tangent circle - fly the bounded capture directly
+    // Capped, near-reversal or turn-in point well behind: no reachable tangent circle - fly the bounded capture directly
     fwTurn.arc.engaged = true;
     fwTurn.arc.bankCmd = c->lastNavRollCmdCd;   // blend from the current command: no engage step
     fwTurn.arc.rampMs = 0.0f;

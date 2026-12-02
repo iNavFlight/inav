@@ -155,6 +155,7 @@ static float ref_offLegCm(float px, float py, float qx, float qy, float legRad)
     return (px - qx) * (-sin_approx(legRad)) + (py - qy) * cos_approx(legRad);
 }
 
+// New helper, replaced nothing: same sum as the inline along-track terms in the coordinator
 static float ref_alongLegCm(float px, float py, float qx, float qy, float legRad)
 {
     return (px - qx) * cos_approx(legRad) + (py - qy) * sin_approx(legRad);
@@ -429,6 +430,6 @@ TEST(NavFwTurnMathUnittest, CornerEntryTangency)
     EXPECT_GT(ahead, 0.0f);
     EXPECT_NEAR(ahead, lead, 20.0f);
 
-    // Near-parallel legs take the tangent-at-entry fallback: exactly zero, which must still engage the arc
+    // Near-parallel fallback (outside the planner's 30..150 deg range): exactly zero, which must still engage
     EXPECT_GE(cornerEntryAlongCm(px, py, 22500, px - 5000.0f, py + 9000.0f, 22700, r), 0.0f);
 }
