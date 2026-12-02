@@ -951,18 +951,10 @@ static void fwArcPlanCornerTurn(const fwArcCtx_t *c, bool capped)
     fwPlanTurn(c->v, &plan);
     const float omegaNomCds = DEGREES_TO_CENTIDEGREES(RADIANS_TO_DEGREES(c->v / plan.r));   // v/R == g*tan(phi)/v
     const float psiTmp = 0.5f * omegaNomCds * (plan.tEaseMs / 1000.0f);
-    if (capped || ABS(c->hdgErrToLeg) > NAV_FW_ARC_SHARP_TURN_CD) {
-        // Capped or near-reversal: no valid tangent circle - fly the bounded capture directly
-        fwTurn.arc.engaged = true;
-        fwTurn.arc.bankCmd = c->lastNavRollCmdCd;   // blend from the current command: no engage step
-        fwTurn.arc.rampMs = 0.0f;
-        fwTurn.arc.rampStartCd = 0.0f;
-        fwTurn.arc.r = plan.r;                      // capture ignores it, but the away timeout is sized from it
-        fwTurn.arc.dir = (c->hdgErrToLeg > 0) ? 1 : -1;
-        fwTurn.arc.phiNomCd = plan.phiNomCd;
-        fwTurn.arc.tEaseMs = plan.tEaseMs;
-        fwArcCaptureToLeg(c->legBearing);
-    } else if (2.0f * psiTmp < (float)ABS(c->hdgErrToLeg)) {   // enough turn left for a steady arc between the ease ramps
+    if (!capped && ABS(c->hdgErrToLeg) <= NAV_FW_ARC_SHARP_TURN_CD) {
+        if (!(2.0f * psiTmp < (float)ABS(c->hdgErrToLeg))) {   // too little turn for a steady arc between the ease ramps
+            return;
+        }
         const int8_t dirTmp = (c->hdgErrToLeg > 0) ? 1 : -1;
         // Centre = intersection of both legs shifted R inside (inscribed circle), so the exit lands ON the out-leg
         const float cogRad = CENTIDEGREES_TO_RADIANS((float)c->cog);
@@ -978,8 +970,23 @@ static void fwArcPlanCornerTurn(const fwArcCtx_t *c, bool capped)
             cx = p1x;
             cy = p1y;
         }
-        fwArcEngageRampIn(&plan, dirTmp, cx, cy, c->legBearing, c->lastNavRollCmdCd);
+        // Turn-in tangency already behind us: the arc law would start far outside the circle and saturate the bank
+        if (fwAlongLegCm(cx, cy, p1x, p1y, d1x, d1y) >= 0.0f) {
+            fwArcEngageRampIn(&plan, dirTmp, cx, cy, c->legBearing, c->lastNavRollCmdCd);
+            return;
+        }
     }
+
+    // Capped, near-reversal or past the turn-in point: no valid tangent circle - fly the bounded capture directly
+    fwTurn.arc.engaged = true;
+    fwTurn.arc.bankCmd = c->lastNavRollCmdCd;   // blend from the current command: no engage step
+    fwTurn.arc.rampMs = 0.0f;
+    fwTurn.arc.rampStartCd = 0.0f;
+    fwTurn.arc.r = plan.r;                      // capture ignores it, but the away timeout is sized from it
+    fwTurn.arc.dir = (c->hdgErrToLeg > 0) ? 1 : -1;
+    fwTurn.arc.phiNomCd = plan.phiNomCd;
+    fwTurn.arc.tEaseMs = plan.tEaseMs;
+    fwArcCaptureToLeg(c->legBearing);
 }
 
 static void fwArcPlanNewLeg(const fwArcCtx_t *c, bool capped)
