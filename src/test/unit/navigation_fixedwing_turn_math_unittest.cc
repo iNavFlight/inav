@@ -155,6 +155,12 @@ static float ref_offLegCm(float px, float py, float qx, float qy, float legRad)
     return (px - qx) * (-sin_approx(legRad)) + (py - qy) * cos_approx(legRad);
 }
 
+// New helper, replaced nothing: same sum as the inline along-track terms in the coordinator
+static float ref_alongLegCm(float px, float py, float qx, float qy, float legRad)
+{
+    return (px - qx) * cos_approx(legRad) + (py - qy) * sin_approx(legRad);
+}
+
 // P17 @784, 935, 1008
 static float ref_rollInLeadCm(float v, float tMs)
 {
@@ -375,4 +381,55 @@ TEST(NavFwTurnMathUnittest, RollInLead)
             EXPECT_BITS_EQ(fwRollInLeadCm(v, t), ref_rollInLeadCm(v, t));
         }
     }
+}
+
+TEST(NavFwTurnMathUnittest, AlongLeg)
+{
+    const float px = 12345.0f, py = -6789.0f;
+    const float qx = -2200.0f, qy = 33300.0f;
+    for (int32_t cd = 0; cd < 36000; cd += 37) {
+        float ux, uy;
+        fwBearingUnit(cd, &ux, &uy);
+        const float legRad = CENTIDEGREES_TO_RADIANS((float)cd);
+        EXPECT_BITS_EQ(fwAlongLegCm(px, py, qx, qy, ux, uy), ref_alongLegCm(px, py, qx, qy, legRad));
+    }
+}
+
+// Corner-turn planner chain: along-course distance from the aircraft to the inscribed circle's turn-in tangency
+static float cornerEntryAlongCm(float px, float py, int32_t cog, float wpx, float wpy, int32_t leg, float r)
+{
+    const float dir = (wrap_18000(leg - cog) > 0) ? 1.0f : -1.0f;
+    float d1x, d1y, d2x, d2y, p1x, p1y, p2x, p2y, cx, cy;
+    fwBearingUnit(cog, &d1x, &d1y);
+    fwBearingUnit(leg, &d2x, &d2y);
+    fwPerpOffset(px, py, r, CENTIDEGREES_TO_RADIANS((float)cog), dir, &p1x, &p1y);
+    fwPerpOffset(wpx, wpy, r, CENTIDEGREES_TO_RADIANS((float)leg), dir, &p2x, &p2y);
+    if (!fwLineIntersect(p1x, p1y, d1x, d1y, p2x, p2y, d2x, d2y, 0.087f, &cx, &cy)) {
+        cx = p1x;
+        cy = p1y;
+    }
+    return fwAlongLegCm(cx, cy, p1x, p1y, d1x, d1y);
+}
+
+TEST(NavFwTurnMathUnittest, CornerEntryTangency)
+{
+    // WP mode entered 103 deg off the leg, the leg starting at the aircraft: tangency 1.26 R behind
+    const float r = 7580.0f;
+    const float px = 22396.0f, py = -13081.0f;
+    float ux, uy;
+    fwBearingUnit(16440, &ux, &uy);
+    const float behind = cornerEntryAlongCm(px, py, 6150, px + 30000.0f * ux, py + 30000.0f * uy, 16440, r);
+    EXPECT_LT(behind, 0.0f);
+    EXPECT_NEAR(behind, -r * tanf(DEGREES_TO_RADIANS(102.9f / 2.0f)), 50.0f);
+
+    // Regular FLY_BY corner, 90 deg left: on the inbound leg, switched at roll-in lead + R*tan(45 deg) before the WP
+    const float r2 = 4000.0f;
+    const float lead = fwRollInLeadCm(2000.0f, 950.0f);
+    const float wp0x = 50000.0f, wp0y = 20000.0f;
+    const float ahead = cornerEntryAlongCm(wp0x - (lead + r2), wp0y, 0, wp0x, wp0y - 40000.0f, 27000, r2);
+    EXPECT_GT(ahead, 0.0f);
+    EXPECT_NEAR(ahead, lead, 20.0f);
+
+    // Near-parallel fallback (outside the planner's 30..150 deg range): exactly zero, which must still engage
+    EXPECT_GE(cornerEntryAlongCm(px, py, 22500, px - 5000.0f, py + 9000.0f, 22700, r), 0.0f);
 }
