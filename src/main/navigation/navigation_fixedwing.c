@@ -86,6 +86,7 @@
 #define NAV_FW_ARC_EXIT_BANK_CD      1000.0f    // [centideg] ... and below this bank; the residual hands over into the tracker
 #define NAV_FW_ARC_AWAY_TIMEOUT_FACTOR 1.5f     // half away-circle traverse times, before the away arc is abandoned
 #define NAV_FW_ARC_SHARP_TURN_CD     15000      // [centideg] beyond this the tangents explode toward the reversal -> capture only
+#define NAV_FW_BANK_RESERVE_FACTOR   1.3f       // lateral-accel reserve over nav_fw_bank_angle for wind correction on arcs/loiter
 
 // FW energy/altitude bank guard thresholds (conservative; observable via DEBUG_FW_TURN)
 #define NAV_FW_GUARD_PHI_FLOOR_DEG       15.0f    // minimum effective bank limit
@@ -521,13 +522,15 @@ static float applyFwRollInSmoothing(float rollTargetCd, timeDelta_t deltaMicros,
     return out;
 }
 
-// Hard roll ceiling [deg]: the global angle-mode limit (max_angle_inclination_rll)
+// Hard roll ceiling [deg]: max_angle_inclination_rll is a stick-feel limit and must not become a nav bank
 static float getFwBankCeilingDeg(void)
 {
-    return (float)pidProfile()->max_angle_inclination[FD_ROLL] / 10.0f;
+    const float bankRad = DEGREES_TO_RADIANS((float)navConfig()->fw.max_bank_angle);
+    const float reserveDeg = RADIANS_TO_DEGREES(atan2_approx(NAV_FW_BANK_RESERVE_FACTOR * sin_approx(bankRad), cos_approx(bankRad)));
+    return MIN(reserveDeg, (float)pidProfile()->max_angle_inclination[FD_ROLL] / 10.0f);
 }
 
-// Output bank ceiling [deg]: hard ceiling reduced by the energy guard; nav_fw_bank_angle is only the planning target
+// Output bank ceiling [deg]: hard ceiling reduced by the energy guard
 static float getFwEffectiveBankLimit(void)
 {
     const float ceiling = getFwBankCeilingDeg();
