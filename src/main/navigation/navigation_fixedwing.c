@@ -86,6 +86,7 @@
 #define NAV_FW_ARC_EXIT_BANK_CD      1000.0f    // [centideg] ... and below this bank; the residual hands over into the tracker
 #define NAV_FW_ARC_AWAY_TIMEOUT_FACTOR 1.5f     // half away-circle traverse times, before the away arc is abandoned
 #define NAV_FW_ARC_SHARP_TURN_CD     15000      // [centideg] beyond this the tangents explode toward the reversal -> capture only
+#define NAV_FW_ARC_ENTRY_PAST_CM     1000.0f    // [cm] turn-in point this far behind still flies the arc: a corner engaged slightly late
 #define NAV_FW_BANK_RESERVE_FACTOR   1.3f       // lateral-accel reserve over nav_fw_bank_angle for wind correction on arcs/loiter
 
 // FW energy/altitude bank guard thresholds (conservative; observable via DEBUG_FW_TURN)
@@ -970,8 +971,8 @@ static void fwArcPlanCornerTurn(const fwArcCtx_t *c, bool capped)
             cx = p1x;
             cy = p1y;
         }
-        // Turn-in tangency already behind us: the arc law would start far outside the circle and saturate the bank
-        if (fwAlongLegCm(cx, cy, p1x, p1y, d1x, d1y) >= 0.0f) {
+        // Turn-in tangency well behind us: the arc law would start far outside the circle and saturate the bank
+        if (fwAlongLegCm(cx, cy, p1x, p1y, d1x, d1y) >= -NAV_FW_ARC_ENTRY_PAST_CM) {
             fwArcEngageRampIn(&plan, dirTmp, cx, cy, c->legBearing, c->lastNavRollCmdCd);
             return;
         }
