@@ -61,6 +61,7 @@
 #include "navigation/navigation_vtol_mc_protection.h"
 #include "navigation/navigation_vtol_mission_logic.h"
 #include "navigation/navigation_vtol_heading_logic.h"
+#include "navigation/navigation_vtol_weathervane_logic.h"
 #include "navigation/rth_trackback.h"
 
 #ifdef USE_TERRAIN
@@ -6482,6 +6483,101 @@ static void processNavigationRCAdjustments(void)
     posControl.flags.isAdjustingHeading = (navStateFlags & NAV_RC_YAW) && adjustHeadingFromRCInput();
 }
 
+#ifdef USE_AUTO_TRANSITION
+static void updateVtolWeathervaneDiagnostic(void)
+{
+    static vtolWeathervaneState_t diagnostic;
+    if (debugMode != DEBUG_VTOL_WEATHERVANE) {
+        if (diagnostic.initialized) {
+            diagnostic = (vtolWeathervaneState_t){0};
+        }
+        return;
+    }
+
+    const navigationFSMStateFlags_t flags = navGetStateFlags(posControl.navState);
+    vtolWeathervaneInput_t input = {0};
+    uint32_t observationStatus = 0;
+    navVtolMixerATMode_e owner = postSwitchHeadingMode(posControl.navState);
+    if (flags & NAV_MIXERAT) {
+        owner = navMixerATOwnerMode();
+    }
+    if (posControl.navState == NAV_STATE_POSHOLD_3D_INITIALIZE || posControl.navState == NAV_STATE_POSHOLD_3D_IN_PROGRESS) {
+        owner = NAV_VTOL_MIXERAT_MODE_POSHOLD;
+    }
+    if (ARMING_FLAG(ARMED) && navigationVtolMcProtectionIsVtolMcMode() &&
+        (owner == NAV_VTOL_MIXERAT_MODE_POSHOLD || owner == NAV_VTOL_MIXERAT_MODE_RTH || owner == NAV_VTOL_MIXERAT_MODE_WAYPOINT)) {
+        input.session = owner;
+    }
+    // Suspending XY for an internal transition must not erase a pilot's cancellation.
+    if ((flags & (NAV_CTL_POS | NAV_CTL_ALT)) != (NAV_CTL_POS | NAV_CTL_ALT) || (flags & NAV_CTL_EMERG)) {
+        input.blockers |= VTOL_WV_BLOCK_CONTEXT;
+    }
+    if ((flags & NAV_MIXERAT) || mixerATOutputsAreSettling()) {
+        input.blockers |= VTOL_WV_BLOCK_TRANSITION;
+    }
+    const bool rthCapture = navMixerATRthCapture.stage != NAV_MIXERAT_RTH_CAPTURE_IDLE;
+    const bool missionCapture = navMixerATMissionCapture.active;
+    const bool protectionCapture = navigationVtolMcProtectionIsCapturingPosition();
+    if (rthCapture || missionCapture || protectionCapture) {
+        input.blockers |= VTOL_WV_BLOCK_CAPTURE;
+    }
+    observationStatus |= vtolWeathervaneCaptureStatus(rthCapture, missionCapture, protectionCapture);
+    if (navigationVtolMcProtectionIsRecoveringAttitude() || navPostSwitchHeading.recovering) {
+        input.blockers |= VTOL_WV_BLOCK_RECOVERY;
+    }
+    if ((owner == NAV_VTOL_MIXERAT_MODE_WAYPOINT && wpHeadingControl.mode != NAV_WP_HEAD_MODE_NONE) ||
+        (postSwitchHeadingIsActive() && navPostSwitchHeading.followTarget)) {
+        input.blockers |= VTOL_WV_BLOCK_HEADING_OWNER;
+    }
+    // Ordinary RTH loiter/descent is precisely where a diagnostic candidate is useful.
+    // Touchdown/forced landing still takes precedence; no yaw target is changed here.
+    if (STATE(LANDING_DETECTED) || posControl.flags.forcedLandingActivated) {
+        input.blockers |= VTOL_WV_BLOCK_LANDING;
+    }
+    // Only accepted pilot inputs count; stale RX values during failsafe must not cancel diagnostics.
+    input.pilotYawAccepted = !FLIGHT_MODE(FAILSAFE_MODE) && (posControl.flags.isAdjustingHeading ||
+        (postSwitchHeadingIsActive() && postSwitchPilotYawActive()));
+    if (!FLIGHT_MODE(FAILSAFE_MODE) && posControl.flags.isAdjustingPosition) {
+        input.blockers |= VTOL_WV_BLOCK_PILOT;
+    }
+    if (posControl.flags.estPosStatus != EST_TRUSTED || posControl.flags.estVelStatus != EST_TRUSTED ||
+        posControl.flags.estAltStatus != EST_TRUSTED || posControl.flags.estHeadingStatus != EST_TRUSTED) {
+        input.blockers |= VTOL_WV_BLOCK_ESTIMATE;
+    }
+    for (unsigned axis = 0; axis < 2; axis++) {
+        input.desiredTilt[axis] = posControl.rcAdjustment[axis];
+        input.actualVelocity[axis] = navGetCurrentActualPositionAndVelocity()->vel.v[axis];
+        input.desiredVelocity[axis] = posControl.desiredState.vel.v[axis];
+    }
+#ifdef USE_MR_BRAKING_MODE
+    input.horizontalLimit = vtolMcProtectionHorizontalSettleSpeedCmS(navConfig()->mc.braking_disengage_speed);
+#else
+    input.horizontalLimit = vtolMcProtectionHorizontalSettleSpeedCmS(0);
+#endif
+    input.yawRateLimit = pidProfile()->heading_hold_rate_limit;
+    const uint32_t forceStatus = vtolWeathervaneForceStatus(isImuReady() && accIsCalibrationComplete(),
+        accIsClipped(), imuMeasuredAccelBF.v);
+    input.lateralForceValid = forceStatus == 0;
+    input.lateralForce = imuMeasuredAccelBF.y;
+    observationStatus |= forceStatus;
+#ifdef USE_WIND_ESTIMATOR
+    float windNorth, windEast;
+    const bool windValid = getEstimatedWindSnapshot(&windNorth, &windEast);
+    observationStatus |= vtolWeathervaneWindStatus(true, windValid, windNorth, windEast);
+#endif
+    const vtolWeathervaneOutput_t output = vtolWeathervaneUpdate(&diagnostic, &input, millis());
+    // Deliberately no writes to navigation targets, PID state, RC commands or wind estimates.
+    DEBUG_SET(DEBUG_VTOL_WEATHERVANE, 0, vtolWeathervaneDebugFlags(&output, observationStatus));
+    DEBUG_SET(DEBUG_VTOL_WEATHERVANE, 1, posControl.rcAdjustment[ROLL]);
+    DEBUG_SET(DEBUG_VTOL_WEATHERVANE, 2, posControl.rcAdjustment[PITCH]);
+    DEBUG_SET(DEBUG_VTOL_WEATHERVANE, 3, lrintf(output.raw[0] * 100));
+    DEBUG_SET(DEBUG_VTOL_WEATHERVANE, 4, lrintf(output.filtered[0] * 100));
+    DEBUG_SET(DEBUG_VTOL_WEATHERVANE, 5, lrintf(output.rawForce));
+    DEBUG_SET(DEBUG_VTOL_WEATHERVANE, 6, lrintf(output.filteredForce));
+    DEBUG_SET(DEBUG_VTOL_WEATHERVANE, 7, output.activeMs);
+}
+#endif
+
 /*-----------------------------------------------------------
  * A main function to call position controllers at loop rate
  *-----------------------------------------------------------*/
@@ -6521,6 +6617,10 @@ void applyWaypointNavigationAndAltitudeHold(void)
         // Reset RTH trackback
         resetRthTrackBack();
 
+#ifdef USE_AUTO_TRANSITION
+        updateVtolWeathervaneDiagnostic();
+#endif
+
 #ifdef USE_GEOZONE
         posControl.flags.sendToActive = false;
 #endif
@@ -6549,6 +6649,10 @@ void applyWaypointNavigationAndAltitudeHold(void)
         applyMulticopterNavigationController(navStateFlags, currentTimeUs);
     }
     applyAutoSpeedThrottleDemand(&rcCommand[THROTTLE], currentTimeUs);
+
+#ifdef USE_AUTO_TRANSITION
+    updateVtolWeathervaneDiagnostic();
+#endif
 
     /* Consume position data */
     if (posControl.flags.horizontalPositionDataConsumed)

@@ -1692,6 +1692,17 @@ bool NOINLINE mixerATIsActive(void)
     return mixerProfileAT.phase != MIXERAT_PHASE_IDLE;
 }
 
+bool mixerATOutputsAreSettling(void)
+{
+#ifdef USE_AUTO_TRANSITION
+    // Abort can finish the state machine before output handoff/recovery finishes.
+    return mixerATIsActive() || isMixerTransitionMixing || mixerProfileAT.tailSitterAuthorityRecovering ||
+        mixerProfileAT.servoHandoffMask != 0 || mixerProfileAT.postSwitchFadeMotorMask != 0;
+#else
+    return mixerATIsActive() || isMixerTransitionMixing;
+#endif
+}
+
 #ifdef USE_AUTO_TRANSITION
 bool mixerATManualFwToMcProtectionIsLatched(void)
 {
