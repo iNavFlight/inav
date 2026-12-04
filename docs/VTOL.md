@@ -1379,7 +1379,180 @@ Useful debug modes:
 
 - `set debug_mode = VTOL_TRANSITION`: transition phase, transition direction, progress, motor scaling, servo transition progress, and profile-switch smoothing state.
 - `set debug_mode = VTOL_MC_PROTECT`: VTOL MC protection flags, safe throttle min/max, protected throttle, speed, attitude, and command-shaping/settle progress.
+- `set debug_mode = VTOL_WEATHERVANE`: diagnostic-only tilt-based weathervaning candidates; does **not** command yaw or change any flight control.
 - `set debug_mode = LANDING`: normal landing detector path and landing candidate state.
+
+### Weathervaning diagnostics (no automatic yaw control)
+
+Select `debug_mode = VTOL_WEATHERVANE` and record Blackbox. No other setting is
+needed. This observer requires a build with `USE_AUTO_TRANSITION`; it is not
+available on small-flash builds without that feature. Before flight, check task
+load and unchanged outputs on the bench with diagnostics off/on. Hardware timing
+has not been validated by the host tests. This mode does not modify heading targets, motor/servo commands, PID
+integrators, throttle, the wind estimator or virtual airspeed. It does not enable
+weathervaning on ordinary copters. The existing transition, capture and retained
+heading behaviour remains unchanged.
+
+The calculation observes the MC navigation roll/pitch demands, rather than
+assuming every measured lean is wind. Like the feedback principle described in
+[ArduPilot's weathervaning documentation](https://ardupilot.org/plane/docs/quadplane-weathervaning.html),
+it proposes turning into the compensating navigation lean; it does not first
+identify an absolute wind bearing. This is not a port of ArduPilot's controller:
+INAV ownership, horizontal-motion screening, rate cap and time-based filtering
+remain specific to this diagnostic.
+
+It requires trusted position, horizontal velocity, altitude and heading, an armed
+VTOL MC profile, and POSH/RTH/WP XY and altitude control. Both measured and demanded
+horizontal speeds must be at or below `nav_mc_braking_disengage_speed` (75 cm/s
+when zero or without braking support). This coarse translation/braking screen
+does not distinguish slow position corrections from wind. There is no gyro-rate,
+tilt-tracking, vertical-speed or small-tilt calmness requirement: those would
+suppress the candidate while the aircraft is compensating for wind. Explicit
+attitude recovery remains a blocker.
+
+Transition mixing and pending output handoff/recovery (also after abort),
+stop/capture/alignment, attitude recovery, explicit mission
+SET_HEAD/SET_POI and retained-heading recovery's follow-target policy block the
+candidate. Detected touchdown and forced landing block it too, but ordinary
+RTH pre-landing loiter and descent do not. Landing-settle waiting and soft altitude
+hold alone are not treated as XY capture; the underlying protections are unchanged.
+Accepted XY stick adjustments restart
+activation. Altitude-only stick adjustments do not block the candidate while XY
+navigation retains control. Accepted yaw input
+cancels it until the actual navigation owner changes or navigation/MC mode exits;
+releasing yaw does not restart it. Ignored mode-switch requests do not reset it.
+Failsafe ignores stale stick values, as navigation normally does. Disarm and
+changing debug mode clear the diagnostic state.
+
+The diagnostic uses a 1-degree tilt deadband and unity gain (1 deg/s per degree
+outside it), capped by `heading_hold_rate_limit`. It computes both hypothetical
+nose and side yaw rates without selecting either for flight. Only the nose rate
+is currently recorded in debug fields; the side fields were replaced by the
+independent force observation described below. Side selection is
+ambiguous near zero roll demand and its raw candidate is zero there. Neither
+candidate is an absolute wind bearing. Positive rates mean increasing compass
+heading (clockwise viewed from above), not a direct RC/PID yaw command. Trim, asymmetric thrust, navigation error
+and acceleration can resemble wind; tailsitter axis/sign interpretation still
+needs validation in logs. Do not tune a flight controller from these rates alone.
+
+A time-based PT1 filter has a 1-second time constant. Filtered candidates are
+published after a 2-second activation delay with the context/motion gates met,
+not after two seconds of calm attitude. Each blocker or an update gap over 250 ms
+clears the filter and activation timer. The first valid sample after a reset
+does not credit the preceding interval. A zero raw candidate or a direction
+reversal clears that axis's previous filter value, avoiding a stale opposite-sign
+diagnostic after the desired lean changes. No additional gyro filter is applied.
+The previous settle timer, gyro interruption budget and calmness gates have been
+removed, not layered underneath this observer. These fixed diagnostic assumptions
+introduce no new persistent parameters and must be reviewed before active use.
+
+An additional observer records aligned IMU body-Y specific force in cm/s^2,
+before earth-frame rotation or gravity subtraction. It uses the existing
+accelerometer filtering plus a diagnostic-only 500 ms PT1 time constant. It is
+not a wind bearing, wind speed or yaw-rate command. Positive body Y corresponds
+to the positive-roll compensation direction in the checked 4+1 logs; this is not
+a validated yaw policy for tailsitters or tilted/canted thrust axes. Board
+alignment must be correct, and asymmetric thrust, own-motion drag, rotation and
+vibration can also produce this signal. The observer does not compensate these
+effects or subtract a learned offset.
+
+Force agreement is NOT an eligibility gate and force is never added to the tilt
+candidate. Missing/not-ready/calibrating or clipped acceleration, nonfinite
+components, or body-Y magnitude above 32767 cm/s^2 invalidate only this observation.
+The magnitude bound protects the diagnostic representation, not wind quality.
+Invalid force clears its own filter; reacquisition starts from the new sample.
+All existing context/motion blockers and update gaps clear both observers.
+During the 2-second activation delay, force is recorded but the filtered yaw
+candidate remains suppressed. Force filtering retains normal lag across zero;
+unlike the hypothetical yaw command, its history is not erased on a sign reversal.
+It uses the IMU's available readiness checks, not a new sensor freshness monitor;
+finite values or an unflagged stuck sensor are not proof of a trustworthy wind
+measurement. With marker guidance compiled in, the live PL heading target also
+blocks the candidate, including retained heading during tag loss and recovery.
+The diagnostic queries ownership without applying an override or modifying PL state.
+
+| Channel | Meaning |
+| --- | --- |
+| `debug[0]` | Blocker/status bitmask below; bits 12..22 are observation status, NOT extra eligibility gates |
+| `debug[1]` | Navigation roll demand, 0.1 degree (may be stale outside XY control) |
+| `debug[2]` | Navigation pitch demand, 0.1 degree (may be stale outside XY control) |
+| `debug[3]` | Raw hypothetical nose yaw rate, 0.01 deg/s |
+| `debug[4]` | Filtered/activated nose yaw rate, 0.01 deg/s |
+| `debug[5]` | Body-Y specific force before the extra diagnostic PT1, cm/s^2; zero if unavailable |
+| `debug[6]` | Body-Y specific force after the 500 ms PT1, cm/s^2; zero if unavailable |
+| `debug[7]` | Continuous eligible-context time, ms, capped at 2000; NOT a calmness score |
+
+Blocker bits: `0` ineligible context/disarmed/not VTOL MC; `1` transition;
+`2` capture; `3` recovery; `4` explicit heading owner; `5` touchdown/forced landing;
+`6` pilot adjustment or latched yaw cancellation; `7` untrusted/nonfinite input
+or invalid diagnostic limits; `8` measured/demanded horizontal motion; `9` reserved
+(old tilt/tracking/rate gate removed); `10` activation delay; `11` update gap.
+Observation status bits (zero-based):
+
+| Bit | Meaning |
+| --- | --- |
+| `12` | Force observation unavailable, including suppression by context/motion blockers |
+| `13` | Current FW wind-estimator snapshot is qualified and horizontal components are finite |
+| `14` | IMU not ready or accelerometer calibration incomplete |
+| `15` | Accelerometer clipping flagged by the existing sensor path |
+| `16` | At least one aligned accelerometer component is nonfinite |
+| `17` | Finite body-Y force exceeds the diagnostic representation bound |
+| `18` | RTH transition capture is non-idle |
+| `19` | Mission transition capture is active |
+| `20` | VTOL protection position capture is active |
+| `21` | Wind estimator is compiled into this build |
+| `22` | PL applied the current cycle's heading target (also sets the existing heading-owner blocker, bit 4) |
+
+These statuses are recomputed each update, not latched. Multiple capture sources
+or sensor faults may coexist; all are recorded. They are composed separately from
+the observer's blockers and never add gates to the tilt candidate or flight control.
+Use `(debug[0] & 0x0FFF) == 0` for tilt-candidate eligibility, not `debug[0] == 0`.
+For example, bit 12 plus capture bits without sensor fault bits means that a
+context blocker suppressed the observation, not that the accelerometer failed.
+A valid zero force has bit 12 clear.
+
+Wind validity uses `getEstimatedWindSnapshot()`: the existing estimator validity,
+a real GPS fix and valid horizontal/vertical GPS velocity, excluding estimated
+GPS fixes. There is no new age limit. Bit 13 refers to the current estimator
+snapshot, not to the heading frozen before a previous transition. It does not
+prove accuracy or a strong enough vector to select a heading; a valid zero vector
+can have it set. Bit 21 clear means no estimator; bit 21 set with bit 13 clear
+means no qualified finite snapshot. Blackbox `wind[]` is recorded separately in
+slow frames, so its sampling time need not exactly match this status.
+The meaning of channels 5/6 differs from earlier experimental WEATHERVANE builds;
+do not decode them as side yaw rates. No Blackbox field count or MSP format changes.
+Raw rates are zero under blockers other than activation delay.
+Standard Blackbox attitude, gyro and navigation velocity
+fields provide the complementary inputs.
+
+A favourable candidate sign in an old log does not prove that applying it would
+stabilize the aircraft: yaw changes the subsequent roll/pitch demands, motor
+authority and trajectory. Historical logs without capture/recovery/ownership
+flags can only support an observable-state replay, not an exact reproduction of
+eligibility. Persistent trim, navigation corrections and low-speed acceleration
+can still produce a misleading candidate. Do not interpret an eligible status as
+verified wind direction or a flight-ready recovery command.
+
+PL integration reads `markerGuidanceOwnsHeading()` after the marker update and
+navigation controllers. The applied-heading flag is cleared/recomputed in that
+same cycle, not retained as a stale indication. The diagnostic does not call
+`markerGuidanceGetHeadingTarget()`: that query can expire target confirmation
+during prelanding. Tag loss does not release the
+diagnostic heading-owner block while PL retains its heading. Recovery/capture
+and pilot cancellation retain their existing priority. The PL guidance-recovery
+signal, including landing recovery before first acquisition, also blocks the
+observer without treating ordinary landing-settle waiting as recovery.
+A real mode exit, disarm,
+failsafe or PL disable is evaluated by the existing PL ownership rules; no old
+marker target is restored by this observer. Marker packets alone, containment
+mode and a released heading do not falsely claim heading ownership. PL control
+and its target-loss/reacquisition behaviour are unchanged.
+
+`MARKER_GUIDANCE` retains its existing numeric debug ID in the PL branch;
+`VTOL_WEATHERVANE` is appended after it. When moving firmware between the VTOL-only
+and PL branches, select `debug_mode` by name again rather than relying on its
+stored numeric ID. These remain separate debug modes; the diagnostic does not
+replace or overwrite `MARKER_GUIDANCE` fields while that mode is selected.
 
 `VTOL_TRANSITION` debug channels:
 

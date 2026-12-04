@@ -12,6 +12,7 @@ extern "C" {
 #undef _Static_assert
 #include "navigation/navigation_vtol_mc_protection.h"
 #include "navigation/navigation_vtol_heading_logic.h"
+#include "navigation/navigation_vtol_weathervane_logic.h"
 
 navConfig_t navConfig_System;
 navigationPosControl_t posControl;
@@ -72,6 +73,8 @@ TEST(MarkerGuidanceProtocolTest, CommandDoesNotAliasUpstreamCompassOrEscCommands
 class MarkerGuidanceRuntimeTest : public ::testing::Test {
 protected:
     uint64_t captureTimeUs;
+    vtolWeathervaneState_t weathervane = {};
+    uint32_t weathervaneFlags = 0;
     void SetUp() override
     {
         markerGuidanceReset();
@@ -103,6 +106,8 @@ protected:
         retainedHeading = {};
         isMixerTransitionMixing = false;
         debugMode = DEBUG_NONE;
+        weathervane = {};
+        weathervaneFlags = 0;
     }
 
     void tick(unsigned elapsed = 20)
@@ -166,7 +171,200 @@ protected:
     {
         return markerGuidanceOverrideNavStatusState(MW_NAV_STATE_LAND_IN_PROGRESS);
     }
+
+    vtolWeathervaneOutput_t observeHeading(uint8_t session = 1, bool pilotYaw = false, uint16_t blockers = 0)
+    {
+        // Match navigation.c ordering: marker update, heading controller, then read-only observer.
+        if (currentFlags & NAV_CTL_YAW) {
+            markerGuidanceApplyHeadingOverride(&posControl.desiredState.yaw);
+        }
+        const auto desiredBefore = posControl.desiredState;
+        const auto retainedBefore = retainedHeading;
+        vtolWeathervaneInput_t input = {};
+        input.session = session;
+        input.pilotYawAccepted = pilotYaw;
+        input.blockers = blockers;
+        input.horizontalLimit = 75;
+        input.yawRateLimit = 15;
+        input.desiredTilt[0] = 60;
+        const bool markerOwns = markerGuidanceOwnsHeading();
+        if (markerOwns) {
+            input.blockers |= VTOL_WV_BLOCK_HEADING_OWNER;
+        }
+        if (navigationVtolMcProtectionGuidanceRecoveryActive()) {
+            input.blockers |= VTOL_WV_BLOCK_RECOVERY;
+        }
+        auto output = vtolWeathervaneUpdate(&weathervane, &input, nowMs);
+        weathervaneFlags = vtolWeathervaneDebugFlags(&output, markerOwns ? VTOL_WV_STATUS_MARKER_HEADING : 0);
+        EXPECT_EQ(posControl.desiredState.yaw, desiredBefore.yaw);
+        EXPECT_FLOAT_EQ(posControl.desiredState.pos.x, desiredBefore.pos.x);
+        EXPECT_FLOAT_EQ(posControl.desiredState.pos.y, desiredBefore.pos.y);
+        EXPECT_EQ(retainedHeading.command, retainedBefore.command);
+        EXPECT_EQ(retainedHeading.target, retainedBefore.target);
+        return output;
+    }
 };
+
+TEST_F(MarkerGuidanceRuntimeTest, WeathervaneRespectsMarkerHeadingThroughLossFallbackAndReacquisition)
+{
+    for (unsigned context = 0; context < 3; context++) {
+        SetUp();
+        if (context) {
+            selectLanding(context == 2);
+        }
+        posControl.actualState.yaw = 9000;
+        acquire();
+        EXPECT_FALSE(markerGuidanceOwnsHeading());
+        for (unsigned lossMs : {0U, 600U, 2000U}) {
+            tick(lossMs);
+            const auto output = observeHeading();
+            EXPECT_TRUE(output.blockers & VTOL_WV_BLOCK_HEADING_OWNER);
+            EXPECT_TRUE(weathervaneFlags & VTOL_WV_STATUS_MARKER_HEADING);
+            EXPECT_EQ(output.activeMs, 0);
+            EXPECT_EQ(output.filtered[0], 0);
+            EXPECT_TRUE(markerGuidanceOwnsHeading());
+        }
+        sample(100, 100, 100, 400);
+        EXPECT_TRUE(observeHeading().blockers & VTOL_WV_BLOCK_HEADING_OWNER);
+        int32_t heading = 0;
+        ASSERT_TRUE(markerGuidanceGetHeadingTarget(&heading));
+        EXPECT_EQ(13000, heading);
+    }
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, WeathervaneDoesNotRestoreHeadingAfterPilotCancellationOrModeExit)
+{
+    acquire();
+    EXPECT_TRUE(observeHeading().blockers & VTOL_WV_BLOCK_HEADING_OWNER);
+    posControl.flags.isAdjustingHeading = true;
+    tick();
+    auto output = observeHeading(1, true);
+    EXPECT_TRUE(output.blockers & VTOL_WV_BLOCK_PILOT);
+    EXPECT_FALSE(weathervaneFlags & VTOL_WV_STATUS_MARKER_HEADING);
+    posControl.flags.isAdjustingHeading = false;
+    tick();
+    EXPECT_TRUE(observeHeading().blockers & VTOL_WV_BLOCK_PILOT);
+    sample(); // PL may reacquire, but cannot undo the diagnostic's pilot cancellation.
+    output = observeHeading();
+    EXPECT_TRUE(output.blockers & VTOL_WV_BLOCK_HEADING_OWNER);
+    EXPECT_TRUE(output.blockers & VTOL_WV_BLOCK_PILOT);
+    flightModeFlags = NAV_ALTHOLD_MODE;
+    currentFlags = NAV_CTL_ALT;
+    posControl.navState = NAV_STATE_ALTHOLD_IN_PROGRESS;
+    tick();
+    output = observeHeading(0);
+    EXPECT_FALSE(weathervaneFlags & VTOL_WV_STATUS_MARKER_HEADING);
+    EXPECT_FALSE(weathervane.pilotCancelled);
+    EXPECT_TRUE(output.blockers & VTOL_WV_BLOCK_CONTEXT);
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, WeathervaneRetainsRecoveryHeadingUntilNewPostRecoverySample)
+{
+    selectLanding();
+    posControl.actualState.yaw = 9000;
+    acquire();
+    recoveryActive = true;
+    posControl.actualState.yaw = 13000;
+    tick();
+    auto output = observeHeading(2, false, VTOL_WV_BLOCK_RECOVERY);
+    EXPECT_TRUE(output.blockers & VTOL_WV_BLOCK_RECOVERY);
+    EXPECT_TRUE(output.blockers & VTOL_WV_BLOCK_HEADING_OWNER);
+    sample(100, 100, 100, 400); // A pose during recovery cannot become the released heading.
+    recoveryActive = false;
+    tick();
+    EXPECT_TRUE(observeHeading(2).blockers & VTOL_WV_BLOCK_HEADING_OWNER);
+    int32_t heading;
+    ASSERT_TRUE(markerGuidanceGetHeadingTarget(&heading));
+    EXPECT_EQ(13000, heading);
+    sample(100, 100, 100, 400);
+    EXPECT_TRUE(observeHeading(2).blockers & VTOL_WV_BLOCK_HEADING_OWNER);
+    ASSERT_TRUE(markerGuidanceGetHeadingTarget(&heading));
+    EXPECT_EQ(17000, heading);
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, WeathervaneCaptureRequiresFreshPlReacquisitionWithoutOldFilter)
+{
+    acquire();
+    transitionCaptureActive = true;
+    tick();
+    auto output = observeHeading(1, false, VTOL_WV_BLOCK_CAPTURE);
+    EXPECT_TRUE(output.blockers & VTOL_WV_BLOCK_CAPTURE);
+    EXPECT_FALSE(weathervaneFlags & VTOL_WV_STATUS_MARKER_HEADING);
+    transitionCaptureActive = false;
+    tick();
+    output = observeHeading();
+    EXPECT_FALSE(weathervaneFlags & VTOL_WV_STATUS_MARKER_HEADING);
+    EXPECT_EQ(output.activeMs, 0);
+    EXPECT_EQ(output.filtered[0], 0);
+    sample();
+    EXPECT_TRUE(observeHeading().blockers & VTOL_WV_BLOCK_HEADING_OWNER);
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, WeathervanePlReleaseDoesNotLatchMarkerStatusOrReuseOldActivation)
+{
+    for (unsigned reason = 0; reason < 4; reason++) {
+        SetUp();
+        acquire();
+        EXPECT_TRUE(observeHeading().blockers & VTOL_WV_BLOCK_HEADING_OWNER);
+        switch (reason) {
+        case 0: navConfig_System.general.marker_guidance_mode = NAV_MARKER_GUIDANCE_MODE_OFF; break;
+        case 1: flightModeFlags |= FAILSAFE_MODE; break;
+        case 2: armingFlags = 0; break;
+        case 3: stateFlags = FIXED_WING_LEGACY; break;
+        }
+        tick();
+        const auto output = observeHeading(reason < 2 ? 1 : 0);
+        EXPECT_FALSE(weathervaneFlags & VTOL_WV_STATUS_MARKER_HEADING);
+        EXPECT_EQ(output.activeMs, 0);
+        EXPECT_EQ(output.filtered[0], 0);
+    }
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, WeathervaneDoesNotClaimMarkerHeadingForContainmentOrUnconfirmedPose)
+{
+    sample();
+    observeHeading();
+    EXPECT_FALSE(weathervaneFlags & VTOL_WV_STATUS_MARKER_HEADING);
+    navConfig_System.general.marker_guidance_mode = NAV_MARKER_GUIDANCE_MODE_CONTAINMENT;
+    tick();
+    sample();
+    sample();
+    EXPECT_EQ(observeHeading().blockers, VTOL_WV_BLOCK_ACTIVATION);
+    EXPECT_FALSE(weathervaneFlags & VTOL_WV_STATUS_MARKER_HEADING);
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, WeathervaneBlocksGuidanceRecoveryBeforeFirstMarker)
+{
+    recoveryActive = true;
+    tick();
+    EXPECT_EQ(observeHeading().blockers, VTOL_WV_BLOCK_RECOVERY);
+    EXPECT_FALSE(weathervaneFlags & VTOL_WV_STATUS_MARKER_HEADING);
+    sample();
+    EXPECT_TRUE(observeHeading().blockers & VTOL_WV_BLOCK_RECOVERY);
+    recoveryActive = false;
+    tick();
+    EXPECT_EQ(observeHeading().activeMs, 0);
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, MarkerDebugDoesNotOverwriteWeathervaneChannels)
+{
+    acquire();
+    ASSERT_NE(DEBUG_VTOL_WEATHERVANE, DEBUG_MARKER_GUIDANCE);
+    debugMode = DEBUG_VTOL_WEATHERVANE;
+    for (unsigned i = 0; i < DEBUG32_VALUE_COUNT; i++) {
+        debug[i] = 123456 + i;
+    }
+    markerGuidanceUpdateDebug();
+    for (unsigned i = 0; i < DEBUG32_VALUE_COUNT; i++) {
+        EXPECT_EQ(debug[i], 123456 + i);
+    }
+    EXPECT_TRUE(observeHeading().blockers & VTOL_WV_BLOCK_HEADING_OWNER);
+    EXPECT_TRUE(markerGuidanceOwnsHeading());
+    debugMode = DEBUG_MARKER_GUIDANCE;
+    markerGuidanceUpdateDebug();
+    EXPECT_NE(debug[0], 123456);
+    EXPECT_TRUE(observeHeading().blockers & VTOL_WV_BLOCK_HEADING_OWNER);
+}
 
 TEST_F(MarkerGuidanceRuntimeTest, LandingGateAndControllerUseMarkerHeadingInsteadOfWindOrHome)
 {

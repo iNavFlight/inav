@@ -239,7 +239,8 @@ static const char *debugModeNames[DEBUG_COUNT] = {
     "ESC",
     "FW_TURN",
     "MAG",
-    "MARKER_GUIDANCE"
+    "MARKER_GUIDANCE",
+    "VTOL_WEATHERVANE"
 };
 
 /* Sensor names (used in lookup tables for *_hardware settings and in status

@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <cstring>
 
 extern "C" {
 #include "target/common.h"
@@ -15,6 +16,7 @@ extern "C" {
 #include "flight/imu.h"
 #include "flight/pid.h"
 #include "navigation/navigation.h"
+#include "navigation/navigation_vtol_weathervane_logic.h"
 #define _Static_assert static_assert
 #include "navigation/navigation_private.h"
 #undef _Static_assert
@@ -239,6 +241,66 @@ TEST_F(MixerTransitionOutputsTest, AbortRecoversMcAuthorityButDirectSwitchClears
     EXPECT_FALSE(mixerProfileAT.tailSitterAuthorityRecovering);
     EXPECT_FLOAT_EQ(1.0f, mixerATGetTailSitterMcAuthorityScale());
     EXPECT_FALSE(carryoverAtLoad);
+}
+
+TEST_F(MixerTransitionOutputsTest, WeathervaneWaitsForActualPostAbortAuthorityRecovery)
+{
+    tailSitter();
+    mixerProfilesMutable(1)->mixer_config.vtolTransitionScaleRampTimeMs = 4000;
+    sourceMc();
+    mixerATUpdateState(MIXERAT_REQUEST_MANUAL_TO_FW);
+    now += 350;
+    mixerATUpdateOutputs();
+    ASSERT_LT(mixerATGetTailSitterMcAuthorityScale(), 1.0f);
+    mixerATUpdateState(MIXERAT_REQUEST_ABORT);
+    ASSERT_FALSE(mixerATIsActive());
+    ASSERT_TRUE(mixerATOutputsAreSettling());
+
+    vtolWeathervaneState_t observer = {};
+    vtolWeathervaneInput_t input = {};
+    input.session = 1;
+    input.desiredTilt[0] = 60;
+    input.horizontalLimit = 75;
+    input.yawRateLimit = 15;
+    for (unsigned elapsed = 100; elapsed < 4000; elapsed += 100) {
+        now += 100;
+        mixerATUpdateOutputs();
+        ASSERT_TRUE(mixerATOutputsAreSettling());
+        input.blockers = mixerATOutputsAreSettling() ? VTOL_WV_BLOCK_TRANSITION : 0;
+        const auto output = vtolWeathervaneUpdate(&observer, &input, now);
+        EXPECT_EQ(output.blockers, VTOL_WV_BLOCK_TRANSITION);
+        EXPECT_EQ(output.filtered[0], 0);
+        EXPECT_EQ(output.activeMs, 0);
+    }
+    now += 100;
+    mixerATUpdateOutputs();
+    ASSERT_FALSE(mixerATOutputsAreSettling());
+    input.blockers = 0;
+    EXPECT_EQ(vtolWeathervaneUpdate(&observer, &input, now).activeMs, 0);
+}
+
+TEST_F(MixerTransitionOutputsTest, OutputSettlingQueryIncludesHandoffAndDoesNotMutateMixer)
+{
+    ASSERT_FALSE(mixerATOutputsAreSettling());
+    mixerProfileAT.servoHandoffMask = 1;
+    mixerProfileAT.servoHandoffDurationMs = 4000;
+    mixerProfileAT.servoHandoffStartTime = now;
+    mixerProfileAT_t before;
+    std::memcpy(&before, &mixerProfileAT, sizeof(before));
+    ASSERT_TRUE(mixerATOutputsAreSettling());
+    EXPECT_EQ(std::memcmp(&before, &mixerProfileAT, sizeof(before)), 0);
+    // Only the existing mixer owner expires handoff; querying diagnostics cannot advance it.
+    now += 5000;
+    EXPECT_TRUE(mixerATOutputsAreSettling());
+    EXPECT_EQ(std::memcmp(&before, &mixerProfileAT, sizeof(before)), 0);
+    mixerProfileAT.servoHandoffMask = 0;
+    mixerProfileAT.postSwitchFadeMotorMask = 1;
+    EXPECT_TRUE(mixerATOutputsAreSettling());
+    mixerProfileAT.postSwitchFadeMotorMask = 0;
+    isMixerTransitionMixing = true;
+    EXPECT_TRUE(mixerATOutputsAreSettling());
+    isMixerTransitionMixing = false;
+    EXPECT_FALSE(mixerATOutputsAreSettling());
 }
 
 TEST_F(MixerTransitionOutputsTest, DirectSwitchClearsMotorFadeAndServoHandoff)

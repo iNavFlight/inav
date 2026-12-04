@@ -38,6 +38,7 @@ int16_t navigationVtolMcProtectionLimitCompensatedThrottle(int16_t throttle);
 bool navigationVtolMcProtectionShouldFreezeAltitudeIntegrator(void);
 bool navigationVtolMcProtectionGuidanceRecoveryActive(void);
 bool navigationVtolMcProtectionIsRecoveringAttitude(void);
+bool navigationVtolMcProtectionIsCapturingPosition(void);
 int16_t navigationVtolMcProtectionApplyBailoutThrottle(int16_t requestedThrottle, const vtolMcProtectionThrottleBounds_t *bounds, int16_t hoverThrottle);
 
 bool navigationVtolMcProtectionApplyCapture(uint32_t navStateFlags);
@@ -69,6 +70,7 @@ static inline bool navigationVtolMcProtectionShouldFreezeAltitudeIntegrator(void
 static inline int16_t navigationVtolMcProtectionLimitCompensatedThrottle(int16_t throttle) { return throttle; }
 static inline bool navigationVtolMcProtectionGuidanceRecoveryActive(void) { return false; }
 static inline bool navigationVtolMcProtectionIsRecoveringAttitude(void) { return false; }
+static inline bool navigationVtolMcProtectionIsCapturingPosition(void) { return false; }
 static inline int16_t navigationVtolMcProtectionApplyBailoutThrottle(int16_t requestedThrottle, const vtolMcProtectionThrottleBounds_t *bounds, int16_t hoverThrottle)
 {
     (void)bounds;

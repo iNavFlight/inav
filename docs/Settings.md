@@ -804,6 +804,7 @@ Defines debug values exposed in debug variables (developer / debugging setting)
 | FW_TURN |  |
 | MAG |  |
 | MARKER_GUIDANCE |  |
+| VTOL_WEATHERVANE |  |
 
 ---
 

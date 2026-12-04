@@ -186,6 +186,7 @@ extern mixerProfileAT_t mixerProfileAT;
 bool checkMixerATRequired(mixerProfileATRequest_e required_action);
 bool mixerATUpdateState(mixerProfileATRequest_e required_action);
 bool mixerATIsActive(void);
+bool mixerATOutputsAreSettling(void);
 bool mixerATWasAborted(void);
 bool mixerATWasAbortedByAirspeedTimeout(void);
 float mixerATGetPusherScale(void);
