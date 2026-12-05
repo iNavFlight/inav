@@ -724,7 +724,7 @@ bool blackboxMayEditConfig(void)
     return blackboxState <= BLACKBOX_STATE_STOPPED;
 }
 
-static bool blackboxIsOnlyLoggingIntraframes(void)
+RP2350_FAST_CODE static bool blackboxIsOnlyLoggingIntraframes(void)
 {
     return blackboxConfig()->rate_num == 1 && blackboxConfig()->rate_denom == blackboxIFrameInterval;
 }
@@ -905,7 +905,7 @@ static void blackboxBuildConditionCache(void)
     }
 }
 
-static bool testBlackboxCondition(FlightLogFieldCondition condition)
+RP2350_FAST_CODE static bool testBlackboxCondition(FlightLogFieldCondition condition)
 {
     const uint64_t position = ((uint64_t)1) << condition;
     return (blackboxConditionCache & position) != 0;
@@ -956,7 +956,7 @@ static void blackboxSetState(BlackboxState newState)
 #endif
 }
 
-static void writeIntraframe(void)
+RP2350_FAST_CODE static void writeIntraframe(void)
 {
     blackboxMainState_t *blackboxCurrent = blackboxHistory[0];
 
@@ -1197,7 +1197,7 @@ static void blackboxWriteArrayUsingAveragePredictor32(int arrOffsetInHistory, in
     }
 }
 
-static void writeInterframe(void)
+RP2350_FAST_CODE static void writeInterframe(void)
 {
     blackboxMainState_t *blackboxCurrent = blackboxHistory[0];
     blackboxMainState_t *blackboxLast = blackboxHistory[1];
@@ -1495,7 +1495,7 @@ static void writeSlowFrame(void)
 /**
  * Load rarely-changing values from the FC into the given structure
  */
-static void loadSlowState(blackboxSlowState_t *slow)
+RP2350_FAST_CODE static void loadSlowState(blackboxSlowState_t *slow)
 {
 #ifdef USE_AUTO_TRANSITION
     boxBitmask_t reportedRcModeFlags = rcModeActivationMask;
@@ -1601,7 +1601,7 @@ static void loadSlowState(blackboxSlowState_t *slow)
  * If allowPeriodicWrite is true, the frame is also logged if it has been more than blackboxSInterval logging iterations
  * since the field was last logged.
  */
-static bool writeSlowFrameIfNeeded(bool allowPeriodicWrite)
+RP2350_FAST_CODE static bool writeSlowFrameIfNeeded(bool allowPeriodicWrite)
 {
     // Write the slow frame peridocially so it can be recovered if we ever lose sync
     bool shouldWrite = allowPeriodicWrite && blackboxSlowFrameIterationTimer >= blackboxSInterval;
@@ -1761,7 +1761,7 @@ static void writeGPSHomeFrame(void)
     gpsHistory.GPS_home[1] = GPS_home.lon;
 }
 
-static void writeGPSFrame(timeUs_t currentTimeUs)
+RP2350_FAST_CODE static void writeGPSFrame(timeUs_t currentTimeUs)
 {
     blackboxWrite('G');
 
@@ -1797,7 +1797,7 @@ static void writeGPSFrame(timeUs_t currentTimeUs)
 /**
  * Fill the current state of the blackbox using values read from the flight controller
  */
-static void loadMainState(timeUs_t currentTimeUs)
+RP2350_FAST_CODE static void loadMainState(timeUs_t currentTimeUs)
 {
     blackboxMainState_t *blackboxCurrent = blackboxHistory[0];
 
@@ -2239,7 +2239,7 @@ void blackboxLogEvent(FlightLogEvent event, flightLogEventData_t *data)
 }
 
 /* If an arming beep has played since it was last logged, write the time of the arming beep to the log as a synchronization point */
-static void blackboxCheckAndLogArmingBeep(void)
+RP2350_FAST_CODE static void blackboxCheckAndLogArmingBeep(void)
 {
     // Use != so that we can still detect a change if the counter wraps
     if (getArmingBeepTimeMicros() != blackboxLastArmingBeep) {
@@ -2251,7 +2251,7 @@ static void blackboxCheckAndLogArmingBeep(void)
 }
 
 /* monitor the flight mode event status and trigger an event record if the state changes */
-static void blackboxCheckAndLogFlightMode(void)
+RP2350_FAST_CODE static void blackboxCheckAndLogFlightMode(void)
 {
     // Use != so that we can still detect a change if the counter wraps
     if (memcmp(&rcModeActivationMask, &blackboxLastRcModeFlags, sizeof(blackboxLastRcModeFlags))) {
@@ -2267,7 +2267,7 @@ static void blackboxCheckAndLogFlightMode(void)
  * Use the user's num/denom settings to decide if the P-frame of the given index should be logged, allowing the user to control
  * the portion of logged loop iterations.
  */
-static bool blackboxShouldLogPFrame(uint32_t pFrameIndex)
+RP2350_FAST_CODE static bool blackboxShouldLogPFrame(uint32_t pFrameIndex)
 {
     /* Adding a magic shift of "blackboxConfig()->rate_num - 1" in here creates a better spread of
      * recorded / skipped frames when the I frame's position is considered:
@@ -2275,7 +2275,7 @@ static bool blackboxShouldLogPFrame(uint32_t pFrameIndex)
     return (pFrameIndex + blackboxConfig()->rate_num - 1) % blackboxConfig()->rate_denom < blackboxConfig()->rate_num;
 }
 
-static bool blackboxShouldLogIFrame(void)
+RP2350_FAST_CODE static bool blackboxShouldLogIFrame(void)
 {
     return blackboxPFrameIndex == 0;
 }
@@ -2294,7 +2294,7 @@ static void blackboxAdvanceIterationTimers(void)
 }
 
 // Called once every FC loop in order to log the current state
-static void blackboxLogIteration(timeUs_t currentTimeUs)
+RP2350_FAST_CODE static void blackboxLogIteration(timeUs_t currentTimeUs)
 {
     // Write a keyframe every BLACKBOX_I_INTERVAL frames so we can resynchronise upon missing frames
     if (blackboxShouldLogIFrame()) {
@@ -2350,7 +2350,7 @@ static void blackboxLogIteration(timeUs_t currentTimeUs)
 /**
  * Call each flight loop iteration to perform blackbox logging.
  */
-void blackboxUpdate(timeUs_t currentTimeUs)
+RP2350_FAST_CODE void blackboxUpdate(timeUs_t currentTimeUs)
 {
 #ifdef USE_TERRAIN
     if(blackboxConfig()->device == BLACKBOX_DEVICE_SDCARD){

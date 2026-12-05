@@ -124,7 +124,7 @@ void blackboxOpen(void)
 }
 #endif // UNIT_TEST
 
-void blackboxWrite(uint8_t value)
+RP2350_FAST_CODE void blackboxWrite(uint8_t value)
 {
     switch (blackboxConfig()->device) {
 #ifdef USE_FLASHFS
@@ -198,7 +198,7 @@ int blackboxPrint(const char *s)
  *
  * Intended to be called regularly for the blackbox device to perform housekeeping.
  */
-void blackboxDeviceFlush(void)
+RP2350_FAST_CODE void blackboxDeviceFlush(void)
 {
     switch (blackboxConfig()->device) {
 #ifdef USE_FLASHFS

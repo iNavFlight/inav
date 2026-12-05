@@ -133,14 +133,18 @@ static uint8_t usbVcpRead(serialPort_t *instance)
 static bool usbVcpIsConnected(const serialPort_t *instance)
 {
     (void)instance;
-    return tud_cdc_connected();
+    // tud_cdc_connected() means "host set DTR". Some hosts (e.g. the X-Plane HITL plugin) open the port
+    // with DTR disabled and MSP would never answer them. Without DTR the TinyUSB TX FIFO is overwritable,
+    // so writing with nobody listening does not block.
+    return tud_ready();
 }
 
 static void usbVcpWriteBuf(serialPort_t *instance, const void *data, int count)
 {
     UNUSED(instance);
 
-    if (!usbVcpIsConnected(instance)) {
+    // Do not require DTR here: some hosts (e.g. the X-Plane HITL plugin) open the port with DTR disabled
+    if (!tud_ready()) {
         return;
     }
 
@@ -173,7 +177,8 @@ static bool usbVcpFlush(vcpPort_t *port)
         return true;
     }
 
-    if (!tud_cdc_connected()) {
+    // Do not require DTR here: some hosts (e.g. the X-Plane HITL plugin) open the port with DTR disabled
+    if (!tud_ready()) {
         return false;
     }
 
