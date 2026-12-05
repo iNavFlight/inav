@@ -353,6 +353,11 @@ static const blackboxDeltaFieldDefinition_t blackboxMainFields[] = {
     {"gyroRaw",     0, SIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(SIGNED_VB),   .Ppredict = PREDICT(AVERAGE_2),     .Pencode = ENCODING(SIGNED_VB), FLIGHT_LOG_FIELD_CONDITION_GYRO_RAW},
     {"gyroRaw",     1, SIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(SIGNED_VB),   .Ppredict = PREDICT(AVERAGE_2),     .Pencode = ENCODING(SIGNED_VB), FLIGHT_LOG_FIELD_CONDITION_GYRO_RAW},
     {"gyroRaw",     2, SIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(SIGNED_VB),   .Ppredict = PREDICT(AVERAGE_2),     .Pencode = ENCODING(SIGNED_VB), FLIGHT_LOG_FIELD_CONDITION_GYRO_RAW},
+#ifdef USE_DUAL_GYRO
+    {"gyroRaw2",    0, SIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(SIGNED_VB),   .Ppredict = PREDICT(AVERAGE_2),     .Pencode = ENCODING(SIGNED_VB), FLIGHT_LOG_FIELD_CONDITION_GYRO_SECONDARY},
+    {"gyroRaw2",    1, SIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(SIGNED_VB),   .Ppredict = PREDICT(AVERAGE_2),     .Pencode = ENCODING(SIGNED_VB), FLIGHT_LOG_FIELD_CONDITION_GYRO_SECONDARY},
+    {"gyroRaw2",    2, SIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(SIGNED_VB),   .Ppredict = PREDICT(AVERAGE_2),     .Pencode = ENCODING(SIGNED_VB), FLIGHT_LOG_FIELD_CONDITION_GYRO_SECONDARY},
+#endif
 
     {"gyroPeakRoll",    0, UNSIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB),   .Ppredict = PREDICT(AVERAGE_2),     .Pencode = ENCODING(SIGNED_VB), FLIGHT_LOG_FIELD_CONDITION_GYRO_PEAKS_ROLL},
     {"gyroPeakRoll",    1, UNSIGNED,   .Ipredict = PREDICT(0),       .Iencode = ENCODING(UNSIGNED_VB),   .Ppredict = PREDICT(AVERAGE_2),     .Pencode = ENCODING(SIGNED_VB), FLIGHT_LOG_FIELD_CONDITION_GYRO_PEAKS_ROLL},
@@ -565,6 +570,9 @@ typedef struct blackboxMainState_s {
     int16_t rcCommand[4];
     int16_t gyroADC[XYZ_AXIS_COUNT];
     int16_t gyroRaw[XYZ_AXIS_COUNT];
+#ifdef USE_DUAL_GYRO
+    int16_t gyroRaw2[XYZ_AXIS_COUNT];
+#endif
 
     int16_t gyroPeaksRoll[DYN_NOTCH_PEAK_COUNT];
     int16_t gyroPeaksPitch[DYN_NOTCH_PEAK_COUNT];
@@ -674,7 +682,9 @@ static struct {
 // Cache for FLIGHT_LOG_FIELD_CONDITION_* test results:
 static uint64_t blackboxConditionCache;
 
-STATIC_ASSERT((sizeof(blackboxConditionCache) * 8) >= FLIGHT_LOG_FIELD_CONDITION_LAST, too_many_flight_log_conditions);
+// The cache holds a bit for every condition up to and including LAST, which is NEVER, so
+// it needs LAST + 1 bits. A dual-gyro target takes the 64th
+STATIC_ASSERT((sizeof(blackboxConditionCache) * 8) > FLIGHT_LOG_FIELD_CONDITION_LAST, too_many_flight_log_conditions);
 
 static uint32_t blackboxIFrameInterval;
 static uint32_t blackboxIteration;
@@ -682,6 +692,11 @@ static uint16_t blackboxPFrameIndex;
 static uint16_t blackboxIFrameIndex;
 static uint16_t blackboxSlowFrameIterationTimer;
 static bool blackboxLoggedAnyFrames;
+#ifdef USE_SDCARD
+// Set while closing the current log to open a new one (SD wraparound) instead of stopping.
+// Skips the header start delay, which exists only for serial devices.
+static bool blackboxSplitting;
+#endif
 
 /*
  * We store voltages in I-frames relative to this, which was the voltage when the blackbox was activated.
@@ -805,7 +820,7 @@ static bool testBlackboxConditionUncached(FlightLogFieldCondition condition)
         return feature(FEATURE_VBAT);
 
     case FLIGHT_LOG_FIELD_CONDITION_AMPERAGE:
-        return feature(FEATURE_CURRENT_METER) && batteryMetersConfig()->current.type == CURRENT_SENSOR_ADC;
+        return isAmperageConfigured();
 
     case FLIGHT_LOG_FIELD_CONDITION_SURFACE:
 #ifdef USE_RANGEFINDER
@@ -853,6 +868,13 @@ static bool testBlackboxConditionUncached(FlightLogFieldCondition condition)
     case FLIGHT_LOG_FIELD_CONDITION_GYRO_RAW:
         return blackboxIncludeFlag(BLACKBOX_FEATURE_GYRO_RAW);
 
+#ifdef USE_DUAL_GYRO
+    case FLIGHT_LOG_FIELD_CONDITION_GYRO_SECONDARY:
+        // The setting that asks for the field, not merely a second sensor that is
+        // running: anything else that starts one would put it in the log as well
+        return gyroConfig()->gyro_secondary_enabled && gyro.secondaryInitialized;
+#endif
+
     case FLIGHT_LOG_FIELD_CONDITION_GYRO_PEAKS_ROLL:
         return blackboxIncludeFlag(BLACKBOX_FEATURE_GYRO_PEAKS_ROLL);
 
@@ -889,8 +911,17 @@ static bool testBlackboxCondition(FlightLogFieldCondition condition)
     return (blackboxConditionCache & position) != 0;
 }
 
+// Paused by blackboxDeviceBufferLow(), not by the BLACKBOX mode
+static bool blackboxPausedForDevice;
+uint32_t blackboxDevicePauses;
+uint32_t blackboxDevicePausedIterations;
+
 static void blackboxSetState(BlackboxState newState)
 {
+    if (newState != BLACKBOX_STATE_PAUSED) {
+        blackboxPausedForDevice = false;
+    }
+
     //Perform initial setup required for the new state
     switch (newState) {
     case BLACKBOX_STATE_PREPARE_LOG_FILE:
@@ -913,6 +944,9 @@ static void blackboxSetState(BlackboxState newState)
         break;
     case BLACKBOX_STATE_RUNNING:
         blackboxSlowFrameIterationTimer = blackboxSInterval; //Force a slow frame to be written on the first iteration
+#ifdef USE_SDCARD
+        blackboxSplitting = false;
+#endif
         break;
     case BLACKBOX_STATE_SHUTTING_DOWN:
         xmitState.u.startTime = millis();
@@ -921,6 +955,14 @@ static void blackboxSetState(BlackboxState newState)
         ;
     }
     blackboxState = newState;
+
+#ifdef USE_DUAL_GYRO
+    // The second gyro is read only for the log, so only while frames are being written.
+    // Every other state above STOPPED, the headers, a log paused from the switch, and
+    // the shutdown, writes no main frame, so a reading taken there goes nowhere and the
+    // transaction on the bus is spent for nothing
+    gyroSetSecondaryLogging(newState == BLACKBOX_STATE_RUNNING);
+#endif
 }
 
 static void writeIntraframe(void)
@@ -1031,6 +1073,12 @@ static void writeIntraframe(void)
     if (testBlackboxCondition(FLIGHT_LOG_FIELD_CONDITION_GYRO_RAW)) {
         blackboxWriteSigned16VBArray(blackboxCurrent->gyroRaw, XYZ_AXIS_COUNT);
     }
+
+#ifdef USE_DUAL_GYRO
+    if (testBlackboxCondition(FLIGHT_LOG_FIELD_CONDITION_GYRO_SECONDARY)) {
+        blackboxWriteSigned16VBArray(blackboxCurrent->gyroRaw2, XYZ_AXIS_COUNT);
+    }
+#endif
 
     if (testBlackboxCondition(FLIGHT_LOG_FIELD_CONDITION_GYRO_PEAKS_ROLL)) {
         blackboxWriteUnsignedVB(blackboxCurrent->gyroPeaksRoll[0]);
@@ -1173,7 +1221,8 @@ static void writeInterframe(void)
      */
     blackboxWriteSignedVB((int32_t) (blackboxHistory[0]->time - 2 * blackboxHistory[1]->time + blackboxHistory[2]->time));
 
-    int32_t deltas[8];
+    // Up to 9 optional fields below: vbat, amperage, mag x3, baro, pitot, surface, rssi
+    int32_t deltas[9];
     arraySubInt32(deltas, blackboxCurrent->axisPID_Setpoint, blackboxLast->axisPID_Setpoint, XYZ_AXIS_COUNT);
     blackboxWriteSignedVBArray(deltas, XYZ_AXIS_COUNT);
 
@@ -1305,6 +1354,12 @@ static void writeInterframe(void)
     if (testBlackboxCondition(FLIGHT_LOG_FIELD_CONDITION_GYRO_RAW)) {
         blackboxWriteArrayUsingAveragePredictor16(offsetof(blackboxMainState_t, gyroRaw), XYZ_AXIS_COUNT);
     }
+
+#ifdef USE_DUAL_GYRO
+    if (testBlackboxCondition(FLIGHT_LOG_FIELD_CONDITION_GYRO_SECONDARY)) {
+        blackboxWriteArrayUsingAveragePredictor16(offsetof(blackboxMainState_t, gyroRaw2), XYZ_AXIS_COUNT);
+    }
+#endif
 
     if (testBlackboxCondition(FLIGHT_LOG_FIELD_CONDITION_GYRO_PEAKS_ROLL)) {
         blackboxWriteArrayUsingAveragePredictor16(offsetof(blackboxMainState_t, gyroPeaksRoll), DYN_NOTCH_PEAK_COUNT);
@@ -1633,6 +1688,10 @@ void blackboxStart(void)
         return;
     }
 
+#ifdef USE_SDCARD
+    blackboxSplitting = false;
+#endif
+
     blackboxValidateConfig();
 
     if (!blackboxDeviceOpen()) {
@@ -1676,6 +1735,11 @@ void blackboxStart(void)
  */
 void blackboxFinish(void)
 {
+#ifdef USE_SDCARD
+    // A stop request ends any split in progress; otherwise SHUTTING_DOWN would open a new log again and never stop
+    blackboxSplitting = false;
+#endif
+
     switch (blackboxState) {
     case BLACKBOX_STATE_DISABLED:
     case BLACKBOX_STATE_STOPPED:
@@ -1759,6 +1823,9 @@ static void loadMainState(timeUs_t currentTimeUs)
         blackboxCurrent->gyroADC[i] = lrintf(gyro.gyroADCf[i]);
         blackboxCurrent->accADC[i] = constrain(lrintf(acc.accADCf[i] * acc.dev.acc_1G), -32678, 32767);
         blackboxCurrent->gyroRaw[i] = lrintf(gyro.gyroRaw[i]);
+#ifdef USE_DUAL_GYRO
+        blackboxCurrent->gyroRaw2[i] = lrintf(gyro.gyroRaw2[i]);
+#endif
 
 #ifdef USE_DYNAMIC_FILTERS
         for (uint8_t i = 0; i < DYN_NOTCH_PEAK_COUNT ; i++) {
@@ -2057,7 +2124,7 @@ static bool blackboxWriteSysinfo(void)
         BLACKBOX_PRINT_HEADER_LINE("thr_mid", "%d",                         currentControlProfile->throttle.rcMid8);
         BLACKBOX_PRINT_HEADER_LINE("thr_expo", "%d",                        currentControlProfile->throttle.rcExpo8);
         BLACKBOX_PRINT_HEADER_LINE("tpa_rate", "%d",                        currentControlProfile->throttle.dynPID);
-        BLACKBOX_PRINT_HEADER_LINE("tpa_breakpoint", "%d",                  currentControlProfile->throttle.pa_breakpoint);
+        BLACKBOX_PRINT_HEADER_LINE("tpa_breakpoint", "%d",                  currentControlProfile->throttle.tpa_breakpoint);
         BLACKBOX_PRINT_HEADER_LINE("rates", "%d,%d,%d",                     currentControlProfile->stabilized.rates[ROLL],
                                                                             currentControlProfile->stabilized.rates[PITCH],
                                                                             currentControlProfile->stabilized.rates[YAW]);
@@ -2236,7 +2303,7 @@ static void blackboxAdvanceIterationTimers(void)
 }
 
 // Called once every FC loop in order to log the current state
-static void blackboxLogIteration(timeUs_t currentTimeUs)
+static void blackboxLogIterationFrames(timeUs_t currentTimeUs)
 {
     // Write a keyframe every BLACKBOX_I_INTERVAL frames so we can resynchronise upon missing frames
     if (blackboxShouldLogIFrame()) {
@@ -2289,10 +2356,18 @@ static void blackboxLogIteration(timeUs_t currentTimeUs)
     blackboxDeviceFlush();
 }
 
+// For the pause threshold in blackboxDeviceBufferLow()
+static void blackboxLogIteration(timeUs_t currentTimeUs)
+{
+    blackboxIterationBegin();
+    blackboxLogIterationFrames(currentTimeUs);
+    blackboxIterationEnd();
+}
+
 /**
  * Call each flight loop iteration to perform blackbox logging.
  */
-void blackboxUpdate(timeUs_t currentTimeUs)
+static void blackboxUpdateState(timeUs_t currentTimeUs)
 {
 #ifdef USE_TERRAIN
     if(blackboxConfig()->device == BLACKBOX_DEVICE_SDCARD){
@@ -2302,7 +2377,7 @@ void blackboxUpdate(timeUs_t currentTimeUs)
         }
 
         //incooming request to get access to SD card
-        if(blackboxSDCardAccessStatus.requestToSdCardAccessState && (blackboxState == BLACKBOX_STATE_RUNNING || blackboxState == BLACKBOX_STATE_STOPPED)){
+        if(blackboxSDCardAccessStatus.requestToSdCardAccessState && (blackboxState == BLACKBOX_STATE_RUNNING || blackboxState == BLACKBOX_STATE_PAUSED || blackboxState == BLACKBOX_STATE_STOPPED)){
             //we have to be sure that all writes are already processed and SD card is in idle
             if(afatfs_isIdle()){
                 blackboxSDCardAccessStatus.requestToSdCardAccessState = false;
@@ -2330,7 +2405,11 @@ void blackboxUpdate(timeUs_t currentTimeUs)
          * Once the UART has had time to init, transmit the header in chunks so we don't overflow its transmit
          * buffer, overflow the OpenLog's buffer, or keep the main loop busy for too long.
          */
+#ifdef USE_SDCARD
+        if (blackboxSplitting || millis() > xmitState.u.startTime + 100) {
+#else
         if (millis() > xmitState.u.startTime + 100) {
+#endif
             if (blackboxDeviceReserveBufferSpace(BLACKBOX_TARGET_HEADER_BUDGET_PER_ITERATION) == BLACKBOX_RESERVE_SUCCESS) {
                 for (int i = 0; i < BLACKBOX_TARGET_HEADER_BUDGET_PER_ITERATION && blackboxHeader[xmitState.headerIndex] != '\0'; i++, xmitState.headerIndex++) {
                     blackboxWrite(blackboxHeader[xmitState.headerIndex]);
@@ -2395,8 +2474,14 @@ void blackboxUpdate(timeUs_t currentTimeUs)
         }
         break;
     case BLACKBOX_STATE_PAUSED:
-        // Only allow resume to occur during an I-frame iteration, so that we have an "I" base to work from
-        if (IS_RC_MODE_ACTIVE(BOXBLACKBOX) && blackboxShouldLogIFrame()) {
+        // Switched off during a pause for the device: from here on the pause is the switch's
+        if (blackboxPausedForDevice && blackboxModeActivationConditionPresent && !IS_RC_MODE_ACTIVE(BOXBLACKBOX)) {
+            blackboxPausedForDevice = false;
+        }
+        // Only allow resume to occur during an I-frame iteration, so that we have an "I" base to work from.
+        // The switch too waits for a device that fell behind, or the I frame could be cut
+        if ((blackboxPausedForDevice || IS_RC_MODE_ACTIVE(BOXBLACKBOX))
+            && blackboxDeviceBufferRecovered() && blackboxShouldLogIFrame()) {
             // Write a log entry so the decoder is aware that our large time/iteration skip is intended
             flightLogEvent_loggingResume_t resume;
 
@@ -2407,6 +2492,9 @@ void blackboxUpdate(timeUs_t currentTimeUs)
             blackboxSetState(BLACKBOX_STATE_RUNNING);
 
             blackboxLogIteration(currentTimeUs);
+        } else if (blackboxPausedForDevice || (IS_RC_MODE_ACTIVE(BOXBLACKBOX) && !blackboxDeviceBufferRecovered())) {
+            // Not logged because of the device, also once the switch is back on
+            blackboxDevicePausedIterations++;
         }
         // Keep the logging timers ticking so our log iteration continues to advance
         blackboxAdvanceIterationTimers();
@@ -2414,6 +2502,12 @@ void blackboxUpdate(timeUs_t currentTimeUs)
     case BLACKBOX_STATE_RUNNING:
         // On entry to this state, blackboxIteration, blackboxPFrameIndex and blackboxIFrameIndex are reset to 0
         if (blackboxModeActivationConditionPresent && !IS_RC_MODE_ACTIVE(BOXBLACKBOX)) {
+            blackboxSetState(BLACKBOX_STATE_PAUSED);
+        } else if (blackboxDeviceBufferLow()) {
+            // Skip frames the device would drop halfway; resume on an I frame with LOGGING_RESUME
+            blackboxPausedForDevice = true;
+            blackboxDevicePauses++;
+            blackboxDevicePausedIterations++;
             blackboxSetState(BLACKBOX_STATE_PAUSED);
         } else {
             blackboxLogIteration(currentTimeUs);
@@ -2430,17 +2524,43 @@ void blackboxUpdate(timeUs_t currentTimeUs)
          */
         if (blackboxDeviceEndLog(blackboxLoggedAnyFrames) && (millis() > xmitState.u.startTime + BLACKBOX_SHUTDOWN_TIMEOUT_MILLIS || blackboxDeviceFlushForce())) {
             blackboxDeviceClose();
-            blackboxSetState(BLACKBOX_STATE_STOPPED);
+#ifdef USE_SDCARD
+            if (blackboxSplitting) {
+                blackboxSetState(BLACKBOX_STATE_PREPARE_LOG_FILE);
+            } else
+#endif
+            {
+                blackboxSetState(BLACKBOX_STATE_STOPPED);
+            }
         }
         break;
     default:
         break;
     }
 
+    // SD wraparound: close this log; the new one is opened by BLACKBOX_STATE_PREPARE_LOG_FILE
+#ifdef USE_SDCARD
+    if ((blackboxState == BLACKBOX_STATE_RUNNING || blackboxState == BLACKBOX_STATE_PAUSED) && blackboxDeviceNeedsNewLog()) {
+        blackboxSplitting = true;
+        blackboxSetState(BLACKBOX_STATE_SHUTTING_DOWN);
+    } else
+#endif
     // Did we run out of room on the device? Stop!
     if (isBlackboxDeviceFull()) {
         blackboxSetState(BLACKBOX_STATE_STOPPED);
     }
+}
+
+void blackboxUpdate(timeUs_t currentTimeUs)
+{
+    blackboxUpdateState(currentTimeUs);
+    // Flush this iteration's bytes now, unless the card is lent to terrain: those wait for it
+#ifdef USE_TERRAIN
+    if (blackboxSDCardAccessStatus.blackboxAccessToSDGrantedToOtherDevice) {
+        return;
+    }
+#endif
+    blackboxWriteFlush();
 }
 
 BlackboxState getBlackboxState(void)

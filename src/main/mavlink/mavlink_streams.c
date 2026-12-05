@@ -2,6 +2,7 @@
 
 #include "common/time.h"
 
+#include "mavlink/mavlink_mission.h"
 #include "mavlink/mavlink_modes.h"
 #include "mavlink/mavlink_routing.h"
 #include "mavlink/mavlink_runtime.h"
@@ -140,6 +141,9 @@ bool mavlinkPeriodicMessageFromMessageId(uint16_t messageId, mavlinkPeriodicMess
         case MAVLINK_MSG_ID_SYSTEM_TIME:
             *periodicMessage = MAVLINK_PERIODIC_MESSAGE_SYSTEM_TIME;
             return true;
+        case MAVLINK_MSG_ID_MISSION_CURRENT:
+            *periodicMessage = MAVLINK_PERIODIC_MESSAGE_MISSION_CURRENT;
+            return true;
         default:
             return false;
     }
@@ -195,13 +199,23 @@ static void mavlinkResetMessagesForStream(uint8_t streamNum)
     }
 }
 
+static int32_t mavlinkDefaultIntervalUs(mavlinkPeriodicMessage_e periodicMessage, const uint8_t *streamRates)
+{
+    // MISSION_CURRENT belongs to no data stream: its default is fixed on every port
+    if (periodicMessage == MAVLINK_PERIODIC_MESSAGE_MISSION_CURRENT) {
+        return MAVLINK_MISSION_CURRENT_INTERVAL_MS * 1000;
+    }
+
+    return mavlinkRateToIntervalUs(streamRates[mavlinkPeriodicMessageBaseStream(periodicMessage)]);
+}
+
 int32_t mavlinkMessageBaseIntervalUs(mavlinkPeriodicMessage_e periodicMessage)
 {
     if (!mavActivePort) {
         return -1;
     }
 
-    return mavlinkRateToIntervalUs(mavActivePort->mavRates[mavlinkPeriodicMessageBaseStream(periodicMessage)]);
+    return mavlinkDefaultIntervalUs(periodicMessage, mavActivePort->mavRates);
 }
 
 int32_t mavlinkMessageIntervalUs(mavlinkPeriodicMessage_e periodicMessage)
@@ -306,7 +320,7 @@ void configureMAVLinkStreamRates(uint8_t portIndex)
         const int32_t overrideUs = state->mavMessageOverrideIntervalsUs[messageIndex];
         const int32_t intervalUs = overrideUs != 0
             ? overrideUs
-            : mavlinkRateToIntervalUs(selectedRates[mavlinkPeriodicMessageBaseStream((mavlinkPeriodicMessage_e)messageIndex)]);
+            : mavlinkDefaultIntervalUs((mavlinkPeriodicMessage_e)messageIndex, selectedRates);
         state->mavMessageNextDue[messageIndex] = intervalUs > 0
             ? currentTimeUs + intervalUs + 3000 * messageIndex
             : 0;
@@ -410,6 +424,12 @@ void mavlinkSendExtendedSysState(void)
         landedState);
 
     mavlinkSendMessage();
+}
+
+// Without a battery (e.g. USB power) 0 V / 0 % would make a GCS or radio raise a critical battery alarm
+static bool mavlinkIsBatteryPresent(void)
+{
+    return feature(FEATURE_VBAT) && getBatteryState() != BATTERY_NOT_PRESENT;
 }
 
 void mavlinkSendSystemStatus(void)
@@ -529,9 +549,9 @@ void mavlinkSendSystemStatus(void)
         onboard_control_sensors_enabled,
         onboard_control_sensors_health,
         constrain(averageSystemLoadPercent * 10, 0, 1000),
-        feature(FEATURE_VBAT) ? getBatteryVoltage() * 10 : 0,
+        mavlinkIsBatteryPresent() ? getBatteryVoltage() * 10 : UINT16_MAX,
         isAmperageConfigured() ? getAmperage() : -1,
-        feature(FEATURE_VBAT) ? calculateBatteryPercentage() : 100,
+        mavlinkIsBatteryPresent() ? calculateBatteryPercentage() : -1,
         0,
         0,
         0,
@@ -821,7 +841,7 @@ void mavlinkSendBatteryStatus(void)
     uint16_t batteryVoltagesExt[MAVLINK_MSG_BATTERY_STATUS_FIELD_VOLTAGES_EXT_LEN];
     memset(batteryVoltages, UINT16_MAX, sizeof(batteryVoltages));
     memset(batteryVoltagesExt, 0, sizeof(batteryVoltagesExt));
-    if (feature(FEATURE_VBAT)) {
+    if (mavlinkIsBatteryPresent()) {
         uint8_t batteryCellCount = getBatteryCellCount();
         if (batteryCellCount > 0) {
             for (int cell = 0; cell < batteryCellCount && cell < MAVLINK_MSG_BATTERY_STATUS_FIELD_VOLTAGES_LEN + MAVLINK_MSG_BATTERY_STATUS_FIELD_VOLTAGES_EXT_LEN; cell++) {
@@ -836,9 +856,6 @@ void mavlinkSendBatteryStatus(void)
             batteryVoltages[0] = getBatteryVoltage() * 10;
         }
     }
-    else {
-        batteryVoltages[0] = 0;
-    }
 
     mavlink_msg_battery_status_pack(mavSystemId, mavComponentId, &mavSendMsg,
         0,
@@ -849,7 +866,7 @@ void mavlinkSendBatteryStatus(void)
         isAmperageConfigured() ? getAmperage() : -1,
         isAmperageConfigured() ? getMAhDrawn() : -1,
         isAmperageConfigured() ? getMWhDrawn() * 36 : -1,
-        feature(FEATURE_VBAT) ? calculateBatteryPercentage() : -1,
+        mavlinkIsBatteryPresent() ? calculateBatteryPercentage() : -1,
         0,
         0,
         batteryVoltagesExt,
@@ -1041,7 +1058,7 @@ void mavlinkSendHighLatency2(timeUs_t currentTimeUs)
     uint8_t epv = UINT8_MAX;
     int8_t temperatureAir = 0;
     int8_t climbRate = (int8_t)constrain(lrintf(getEstimatedActualVelocity(Z) / 10.0f), INT8_MIN, INT8_MAX);
-    int8_t battery = feature(FEATURE_VBAT) ? (int8_t)calculateBatteryPercentage() : -1;
+    int8_t battery = mavlinkIsBatteryPresent() ? (int8_t)calculateBatteryPercentage() : -1;
 
 #if defined(USE_GPS)
     if (sensors(SENSOR_GPS)
@@ -1143,6 +1160,9 @@ bool mavlinkSendRequestedMessage(uint16_t messageId)
         case MAVLINK_MSG_ID_HEARTBEAT:
             mavlinkSendHeartbeat();
             return true;
+        case MAVLINK_MSG_ID_MISSION_CURRENT:
+            mavlinkSendMissionCurrent();
+            return true;
         case MAVLINK_MSG_ID_AUTOPILOT_VERSION:
             if (mavlinkGetProtocolVersion() != 1) {
                 mavlinkSendAutopilotVersion();
@@ -1229,7 +1249,7 @@ bool mavlinkHandleIncomingHeartbeat(void)
     // route table is full. A peer that finds no free slot gets no reconnect
     // snapshot at all: the broadcast path is edge-triggered on the arming
     // flags changing, so it stays silent while they hold steady. The table
-    // holds MAVLINK_MAX_ROUTES peers and is not expected to fill in practice.
+    // holds MAVLINK_MAX_ROUTES peers, enough for a GCS plus a few companions.
     mavlinkRouteEntry_t *route = mavlinkFindRoute(mavlinkContext.recvMsg.sysid, mavlinkContext.recvMsg.compid);
     if (route) {
         const timeMs_t nowMs = millis();
@@ -1550,6 +1570,10 @@ void processMAVLinkTelemetry(timeUs_t currentTimeUs)
 
     if (mavlinkMessageTrigger(MAVLINK_PERIODIC_MESSAGE_SYSTEM_TIME, currentTimeUs)) {
         mavlinkSendSystemTime();
+    }
+
+    if (mavlinkMessageTrigger(MAVLINK_PERIODIC_MESSAGE_MISSION_CURRENT, currentTimeUs)) {
+        mavlinkSendMissionCurrent();
     }
 
     if (mavlinkStreamTrigger(MAV_DATA_STREAM_EXTRA3, currentTimeUs)) {

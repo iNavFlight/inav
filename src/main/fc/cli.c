@@ -29,6 +29,7 @@
 bool cliMode = false;
 
 #include "blackbox/blackbox.h"
+#include "blackbox/blackbox_io.h"
 
 #include "build/assert.h"
 #include "build/build_config.h"
@@ -95,7 +96,9 @@ bool cliMode = false;
 #include "io/ledstrip.h"
 #include "io/osd.h"
 #include "io/osd/custom_elements.h"
+#include "io/motor_srxl2.h"
 #include "io/serial.h"
+#include "io/serial_pads.h"
 
 #include "fc/fc_msp_box.h"
 
@@ -235,7 +238,9 @@ static const char *debugModeNames[DEBUG_COUNT] = {
     "VTOL_TRANSITION",
     "VTOL_MC_PROTECT",
     "TERRAIN_NAV",
-    "ESC"
+    "ESC",
+    "FW_TURN",
+    "MAG"
 };
 
 /* Sensor names (used in lookup tables for *_hardware settings and in status
@@ -255,6 +260,16 @@ static const char * const sensorTypeNames[] = {
 static const char * const hardwareSensorStatusNames[] = {
     "NONE", "OK", "UNAVAILABLE", "FAILING"
 };
+
+// Not a hardwareSensorStatus_e value: MSP and blackbox pack that enum into two bits
+static const char *hardwareSensorStatusName(hardwareSensorStatus_e status, bool isCalibrated)
+{
+    if (status == HW_SENSOR_OK && !isCalibrated) {
+        return "UNCALIBRATED";
+    }
+
+    return hardwareSensorStatusNames[status];
+}
 
 static const char * const *sensorHardwareNames[] = {
         gyroNames,
@@ -931,8 +946,71 @@ static void cliSerial(char *cmdline)
         return;
     }
 
+    const uint32_t duplicatedFunctions = serialGetDuplicatedSinglePortFunctions(&portConfig);
+    if (duplicatedFunctions) {
+        cliPrintErrorLinef("Function %d is already assigned to another port", (int)duplicatedFunctions);
+        return;
+    }
+
     memcpy(currentConfig, &portConfig, sizeof(portConfig));
 }
+
+#ifdef USE_SERIAL_PADS
+static void printSerialPads(uint8_t dumpMask, const serialPadConfig_t *config, const serialPadConfig_t *defaultConfig)
+{
+    const char *format = "serialpad %d %d %d";
+    for (int i = 0; i < SERIAL_PAD_UART_COUNT; i++) {
+        if (!serialIsPortAvailable(i)) {
+            continue;
+        }
+        const ioTag_t *pins = config->pin[i];
+        bool equalsDefault = false;
+        if (defaultConfig) {
+            const ioTag_t *defaultPins = defaultConfig->pin[i];
+            equalsDefault = pins[SERIAL_PAD_TX] == defaultPins[SERIAL_PAD_TX] && pins[SERIAL_PAD_RX] == defaultPins[SERIAL_PAD_RX];
+            cliDefaultPrintLinef(dumpMask, equalsDefault, format, i, serialPadFind(defaultPins[SERIAL_PAD_TX]), serialPadFind(defaultPins[SERIAL_PAD_RX]));
+        }
+        cliDumpPrintLinef(dumpMask, equalsDefault, format, i, serialPadFind(pins[SERIAL_PAD_TX]), serialPadFind(pins[SERIAL_PAD_RX]));
+    }
+}
+
+static void cliSerialPad(char *cmdline)
+{
+    if (isEmpty(cmdline)) {
+        printSerialPads(DUMP_MASTER, serialPadConfig(), NULL);
+        for (int i = 0; i < SERIAL_PAD_UART_COUNT; i++) {
+            for (int dir = 0; dir < SERIAL_PAD_DIRECTION_COUNT && serialIsPortAvailable(i); dir++) {
+                if (!serialPadInEffect(i, dir)) {
+                    cliPrintLinef("# port %d %s: not on its pad now", i, dir == SERIAL_PAD_TX ? "TX" : "RX");
+                }
+            }
+        }
+        return;
+    }
+
+    int args[3];
+    const char *ptr = cmdline;
+    for (int i = 0; i < 3; i++) {
+        if (!ptr) {
+            cliShowParseError();
+            return;
+        }
+        args[i] = fastA2I(ptr);
+        ptr = nextArg(ptr);
+    }
+
+    const int identifier = args[0];
+    const int txPad = args[1];
+    const int rxPad = args[2];
+    if (txPad < 0 || txPad > UINT8_MAX || rxPad < 0 || rxPad > UINT8_MAX || (txPad && txPad == rxPad)
+            || !serialPadIsValid(identifier, SERIAL_PAD_TX, txPad) || !serialPadIsValid(identifier, SERIAL_PAD_RX, rxPad)) {
+        cliPrintErrorLinef("No such pad for this port");
+        return;
+    }
+    serialPadSet(identifier, SERIAL_PAD_TX, txPad);
+    serialPadSet(identifier, SERIAL_PAD_RX, rxPad);
+}
+#endif
 
 #ifdef USE_SERIAL_PASSTHROUGH
 
@@ -996,9 +1074,9 @@ static void cliSerialPassthrough(char *cmdline)
                 baud = fastA2I(tok);
                 break;
             case 2:
-                if (strstr(tok, "rx") || strstr(tok, "RX"))
+                if (sl_strstr(tok, "rx") || sl_strstr(tok, "RX"))
                     mode |= MODE_RX;
-                if (strstr(tok, "tx") || strstr(tok, "TX"))
+                if (sl_strstr(tok, "tx") || sl_strstr(tok, "TX"))
                     mode |= MODE_TX;
                 break;
             case 3:
@@ -2048,8 +2126,8 @@ static void cliWaypoints(char *cmdline)
 static void printLed(uint8_t dumpMask, const ledConfig_t *ledConfigs, const ledConfig_t *defaultLedConfigs)
 {
     const char *format = "led %u %s";
-    char ledConfigBuffer[20];
-    char ledConfigDefaultBuffer[20];
+    char ledConfigBuffer[LED_CONFIG_STRING_LENGTH];
+    char ledConfigDefaultBuffer[LED_CONFIG_STRING_LENGTH];
     for (uint32_t i = 0; i < LED_MAX_STRIP_LENGTH; i++) {
         ledConfig_t ledConfig = ledConfigs[i];
         generateLedConfig(&ledConfig, ledConfigBuffer, sizeof(ledConfigBuffer));
@@ -2948,6 +3026,11 @@ static void cliSdInfo(char *cmdline)
         break;
     }
     cliPrintLinefeed();
+
+#ifdef USE_BLACKBOX
+    cliPrintLinef("Blackbox: paused %u times for a full card buffer, %u loop iterations not logged, largest iteration %u bytes",
+        (unsigned)blackboxDevicePauses, (unsigned)blackboxDevicePausedIterations, (unsigned)blackboxLargestIteration);
+#endif
 }
 
 #endif
@@ -4011,7 +4094,7 @@ static void cliSet(char *cmdline)
             cliPrintVar(val, len); // when len is 1 (when * is passed as argument), it will print min/max values as well, for gui
             cliPrintLinefeed();
         }
-    } else if ((eqptr = strstr(cmdline, "=")) != NULL) {
+    } else if ((eqptr = strchr(cmdline, '=')) != NULL) {
         // has equals
 
         char *lastNonSpaceCharacter = eqptr;
@@ -4188,8 +4271,8 @@ static void cliStatus(char *cmdline)
 
     cliPrintLinef("Sensor status: GYRO=%s, ACC=%s, MAG=%s, BARO=%s, RANGEFINDER=%s, OPFLOW=%s, PITOT=%s, GPS=%s",
         hardwareSensorStatusNames[getHwGyroStatus()],
-        hardwareSensorStatusNames[getHwAccelerometerStatus()],
-        hardwareSensorStatusNames[getHwCompassStatus()],
+        hardwareSensorStatusName(getHwAccelerometerStatus(), STATE(ACCELEROMETER_CALIBRATED)),
+        hardwareSensorStatusName(getHwCompassStatus(), STATE(COMPASS_CALIBRATED)),
         hardwareSensorStatusNames[getHwBarometerStatus()],
         hardwareSensorStatusNames[getHwRangefinderStatus()],
         hardwareSensorStatusNames[getHwOpticalFlowStatus()],
@@ -4307,6 +4390,11 @@ static void cliStatus(char *cmdline)
     }
 #endif
 
+#if defined(USE_GEOZONE)
+    if ((armingFlags & ARMING_DISABLED_GEOZONE) && geozoneIsConfigInvalid()) {
+        cliPrintErrorLinef("Geozone vertices do not match the zone definitions, no zone is active");
+    }
+#endif
 
 #else
     cliPrintLinef("Arming disabled flags: 0x%lx", armingFlags & ARMING_DISABLED_ALL_FLAGS);
@@ -4359,9 +4447,9 @@ static void cliStatus(char *cmdline)
         }
         cliPrintLinefeed();
         cliPrintLinef("  SATS: %i", gpsSol.numSat);
-        cliPrintLinef("  HDOP: %f", (double)(gpsSol.hdop / (float)HDOP_SCALE));
-        cliPrintLinef("  EPH : %f m", (double)(gpsSol.eph / 100.0f));
-        cliPrintLinef("  EPV : %f m", (double)(gpsSol.epv / 100.0f));
+        cliPrintLinef("  HDOP: %d.%02d", gpsSol.hdop / HDOP_SCALE, gpsSol.hdop % HDOP_SCALE);
+        cliPrintLinef("  EPH : %d.%02d m", gpsSol.eph / 100, gpsSol.eph % 100);
+        cliPrintLinef("  EPV : %d.%02d m", gpsSol.epv / 100, gpsSol.epv % 100);
         //cliPrintLinef("  GNSS Capabilities: %d", gpsUbloxCapLastUpdate());
         cliPrintLinef("  GNSS Capabilities:");
         cliPrintLine("    GNSS Provider active/default");
@@ -4589,6 +4677,9 @@ static void printConfig(const char *cmdline, bool doDiff)
 
         cliPrintHashLine("Ports");
         printSerial(dumpMask, &serialConfig_Copy, serialConfig());
+#ifdef USE_SERIAL_PADS
+        printSerialPads(dumpMask, &serialPadConfig_Copy, serialPadConfig());
+#endif
 
 #ifdef USE_LED_STRIP
         cliPrintHashLine("LEDs");
@@ -4742,6 +4833,136 @@ static void cliDiff(char *cmdline)
 {
     printConfig(cmdline, true);
 }
+
+#ifdef USE_MOTOR_SRXL2
+static void cliSmartBattery(char *cmdline)
+{
+    const bool raw = strcmp(cmdline, "raw") == 0;
+    if (*cmdline && !raw) {
+        cliPrintErrorLine("Use smartbattery [raw]");
+        return;
+    }
+    for (unsigned motor = 0; motor < srxl2MotorCount(); motor++) {
+        const srxl2SmartBatteryState_t *state = srxl2MotorGetSmartBatteryRaw(motor);
+        cliPrintLinef("Smart Battery ESC %u: dropped_sources=%u", motor, state->droppedSources);
+        for (unsigned slot = 0; slot < SRXL2_SMART_BATTERY_SLOTS; slot++) {
+            const srxl2SmartBatterySource_t *source = &state->source[slot];
+            if (!source->used) {
+                continue;
+            }
+            srxl2SmartBatteryTelemetry_t battery;
+            const bool fresh = srxl2MotorGetSmartBattery(motor, slot, &battery);
+            cliPrintLinef("  slot=%u secondary=%u type_low=%u fresh=%u metadata_available=%u cells=%u count_from_id=%u valid_mask=%x",
+                slot, source->secondaryId, source->batteryId, fresh,
+                battery.metadataAvailable, battery.cellCount, battery.cellCountValid, battery.validCells);
+            if (battery.temperatureValid) {
+                cliPrintLinef("  pack_temperature_dC=%d", battery.temperatureDeciC);
+            } else {
+                cliPrintLine("  pack_temperature=unavailable");
+            }
+            for (unsigned cell = 0; cell < SRXL2_SMART_BATTERY_MAX_CELLS; cell++) {
+                if (battery.validCells & (1u << cell)) {
+                    cliPrintLinef("  cell_%u_mV=%u", cell + 1, battery.cellMv[cell]);
+                }
+            }
+            if (raw) {
+                for (unsigned p = 0; p < SRXL2_SMART_BATTERY_PAGE_COUNT; p++) {
+                    const srxl2SmartBatteryPage_t *page = &source->pages[p];
+                    if (!page->count) {
+                        continue;
+                    }
+                    cliPrintf("  page=%x count=%u age_ms=%u retained_valid=%u raw=",
+                        page->payload[2] >> 4, page->count, (uint32_t)(millis() - page->receivedMs), page->valid);
+                    for (unsigned b = 0; b < sizeof(page->payload); b++) {
+                        cliPrintf("%02x", page->payload[b]);
+                    }
+                    cliPrintLinefeed();
+                }
+            }
+        }
+    }
+}
+
+static void cliEscCalibratePrintResult(srxl2CalResult_e r)
+{
+    switch (r) {
+    case SRXL2_CAL_ACCEPTED:
+        break;
+    case SRXL2_CAL_REJECT_ARMED:
+        cliPrintErrorLinef("Not while armed");
+        break;
+    case SRXL2_CAL_REJECT_NO_PORT:
+        cliPrintErrorLinef("No SRXL2 ESC port. Assign one and set motor_pwm_protocol = SRXL2");
+        break;
+    case SRXL2_CAL_REJECT_BATTERY_PRESENT:
+        cliPrintErrorLinef("Disconnect the battery first. The ESC only reads its");
+        cliPrintErrorLinef("endpoints as it powers up, and full throttle must not be");
+        cliPrintErrorLinef("presented to an ESC that can already act on it.");
+        break;
+    case SRXL2_CAL_REJECT_NO_VOLTAGE_SENSOR:
+        cliPrintErrorLinef("No battery voltage sensing, so the ESC powering up cannot be");
+        cliPrintErrorLinef("detected. Use 'esc_calibrate high' and 'low' by hand instead.");
+        break;
+    }
+}
+
+static void cliEscCalibrate(char *cmdline)
+{
+    static const char * const phaseName[] = {
+        "off", "waiting for battery", "holding high", "holding low",
+        "holding high (manual)", "holding low (manual)"
+    };
+
+    if (isEmpty(cmdline)) {
+        cliPrintLinef("Phase: %s", phaseName[srxl2MotorCalibrationPhase()]);
+        cliPrintLine("");
+        cliPrintLine("Teaches a Spektrum Smart ESC its throttle endpoints. The ESC reads");
+        cliPrintLine("them from the signal present as it powers up, so the sequence is");
+        cliPrintLine("timed from the moment the battery goes in.");
+        cliPrintLine("");
+        cliPrintLine("REMOVE THE PROPELLER. This commands full throttle.");
+        cliPrintLine("");
+        cliPrintLine("  esc_calibrate start    battery DISCONNECTED, then plug it in");
+        cliPrintLine("                         when told. The rest is automatic.");
+        cliPrintLine("  esc_calibrate off      abort");
+        cliPrintLine("");
+        cliPrintLine("By hand, for boards without battery voltage sensing:");
+        cliPrintLine("  esc_calibrate high     then connect the battery");
+        cliPrintLine("  esc_calibrate low      within five seconds of the two short tones");
+        cliPrintLine("");
+        cliPrintLine("Every phase ends by itself. Arming cancels it.");
+        return;
+    }
+
+    if (sl_strcasecmp(cmdline, "start") == 0) {
+        const srxl2CalResult_e r = srxl2MotorCalibrationBegin();
+        cliEscCalibratePrintResult(r);
+        if (r == SRXL2_CAL_ACCEPTED) {
+            cliPrintLine("Propeller off? Full throttle is now on the wire.");
+            cliPrintLine("Connect the battery. The ESC will sound its tones, and the");
+            cliPrintLine("throttle drops to minimum on its own about three seconds later.");
+            cliPrintLine("A long tone means the range was stored.");
+        }
+    } else if (sl_strcasecmp(cmdline, "high") == 0) {
+        const srxl2CalResult_e r = srxl2MotorCalibrationManual(SRXL2_CAL_HIGH_MANUAL);
+        cliEscCalibratePrintResult(r);
+        if (r == SRXL2_CAL_ACCEPTED) {
+            cliPrintLine("Full throttle on the wire. Connect the battery now.");
+        }
+    } else if (sl_strcasecmp(cmdline, "low") == 0) {
+        const srxl2CalResult_e r = srxl2MotorCalibrationManual(SRXL2_CAL_LOW_MANUAL);
+        cliEscCalibratePrintResult(r);
+        if (r == SRXL2_CAL_ACCEPTED) {
+            cliPrintLine("Low throttle on the wire. Listen for the cell count, then a long tone.");
+        }
+    } else if (sl_strcasecmp(cmdline, "off") == 0) {
+        srxl2MotorCalibrationAbort();
+        cliPrintLine("Aborted.");
+    } else {
+        cliShowParseError();
+    }
+}
+#endif
 
 #ifdef USE_USB_MSC
 static void cliMsc(char *cmdline)
@@ -5025,6 +5246,10 @@ const clicmd_t cmdTable[] = {
     CLI_COMMAND_DEF("memory", "view memory usage", NULL, cliMemory),
     CLI_COMMAND_DEF("mmix", "custom motor mixer", NULL, cliMotorMix),
     CLI_COMMAND_DEF("motor",  "get/set motor", "<index> [<value>]", cliMotor),
+#ifdef USE_MOTOR_SRXL2
+    CLI_COMMAND_DEF("esc_calibrate", "teach a Spektrum Smart ESC its throttle range", "[start|high|low|off]", cliEscCalibrate),
+    CLI_COMMAND_DEF("smartbattery", "show Smart Battery cells and pack temperature", "[raw]", cliSmartBattery),
+#endif
 #ifdef USE_USB_MSC
     CLI_COMMAND_DEF("msc", "switch into msc mode", NULL, cliMsc),
 #endif
@@ -5039,6 +5264,9 @@ const clicmd_t cmdTable[] = {
 #endif
     CLI_COMMAND_DEF("save", "save and reboot", NULL, cliSave),
     CLI_COMMAND_DEF("serial", "configure serial ports", NULL, cliSerial),
+#ifdef USE_SERIAL_PADS
+    CLI_COMMAND_DEF("serialpad", "move a UART's TX and RX to output pads", "<port> <tx pad> <rx pad>: pads as the Outputs tab numbers them, 0 for the port's own pin", cliSerialPad),
+#endif
 #ifdef USE_SERIAL_PASSTHROUGH
     CLI_COMMAND_DEF("serialpassthrough", "passthrough serial data to port", "<id> [baud] [mode] [options]: passthrough to serial", cliSerialPassthrough),
 #endif

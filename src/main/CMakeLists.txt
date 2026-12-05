@@ -73,6 +73,8 @@ main_sources(COMMON_SRC
     drivers/1-wire/ds2482.h
 
     drivers/accgyro/accgyro.c
+    drivers/accgyro/accgyro_data_ready.c
+    drivers/accgyro/accgyro_data_ready.h
     drivers/accgyro/accgyro.h
     drivers/accgyro/accgyro_bmi088.c
     drivers/accgyro/accgyro_bmi088.h
@@ -138,6 +140,8 @@ main_sources(COMMON_SRC
     drivers/bus.h
     drivers/bus_busdev_i2c.c
     drivers/bus_busdev_spi.c
+    drivers/bus_spi_data_ready.c
+    drivers/bus_spi_data_ready_dma.c
     drivers/bus_i2c_soft.c
 
     drivers/compass/compass.h
@@ -389,6 +393,10 @@ main_sources(COMMON_SRC
     io/adsb.h
     io/beeper.c
     io/beeper.h
+    io/motor_srxl2.c
+    io/motor_srxl2.h
+    io/srxl2_smart_battery.c
+    io/srxl2_smart_battery.h
     io/servo_sbus.c
     io/servo_sbus.h
     io/frsky_osd.c
@@ -405,6 +413,8 @@ main_sources(COMMON_SRC
     io/piniobox.h
     io/serial.c
     io/serial.h
+    io/serial_pads.c
+    io/serial_pads.h
     io/serial_4way.c
     io/serial_4way.h
     io/serial_4way_avrootloader.c
@@ -627,6 +637,8 @@ main_sources(COMMON_SRC
     navigation/navigation.c
     navigation/navigation.h
     navigation/navigation_fixedwing.c
+    navigation/navigation_fixedwing_turn_math.c
+    navigation/navigation_fixedwing_turn_math.h
     navigation/navigation_fw_launch.c
     navigation/navigation_geo.c
     navigation/navigation_multicopter.c
