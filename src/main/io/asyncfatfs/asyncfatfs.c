@@ -38,7 +38,24 @@
     #define ONLY_EXPOSE_FOR_TESTING static
 #endif
 
+// Room for the log while the card holds one write (up to 250 ms): 16 sectors cover about
+// 85 kB/s, 24 twice that
+#ifndef AFATFS_NUM_CACHE_SECTORS
+#if defined(STM32H7)
+#define AFATFS_NUM_CACHE_SECTORS 32
+#elif defined(STM32F7)
+#define AFATFS_NUM_CACHE_SECTORS 24
+#elif defined(STM32F4) && !defined(USE_SDCARD_SDIO)
+#define AFATFS_NUM_CACHE_SECTORS 24
+#else
 #define AFATFS_NUM_CACHE_SECTORS 8
+#endif
+#endif
+
+// RAM is short on F4, CCM is not, and a card on SPI is written by the CPU, never by DMA
+#if defined(STM32F4) && !defined(USE_SDCARD_SDIO)
+#define AFATFS_CACHE_IN_FASTRAM
+#endif
 
 // FAT filesystems are allowed to differ from these parameters, but we choose not to support those weird filesystems:
 #define AFATFS_SECTOR_SIZE  512
@@ -437,11 +454,7 @@ typedef struct afatfs_t {
     } initState;
 #endif
 
-#ifdef STM32H7
     uint8_t *cache;
-#else
-    uint8_t cache[AFATFS_SECTOR_SIZE * AFATFS_NUM_CACHE_SECTORS];
-#endif
     afatfsCacheBlockDescriptor_t cacheDescriptor[AFATFS_NUM_CACHE_SECTORS];
     uint32_t cacheTimer;
 
@@ -460,6 +473,10 @@ typedef struct afatfs_t {
 
     // The current working directory:
     afatfsFile_t currentDirectory;
+
+    // The file whose createFile operation is using currentDirectory as its walk cursor, or NULL. Concurrent
+    // createFile operations would corrupt each other's walk, so others wait; see afatfs_createFileContinue().
+    afatfsFilePtr_t currentDirectoryWalkOwner;
 
     uint32_t partitionStartSector; // The physical sector that the first partition on the device begins at
 
@@ -487,7 +504,9 @@ typedef struct afatfs_t {
     uint32_t rootDirectorySectors; // Zero on FAT32, for FAT16 the number of sectors that the root directory occupies
 } afatfs_t;
 
-#ifdef STM32H7
+#ifdef AFATFS_CACHE_IN_FASTRAM
+static FASTRAM uint8_t afatfs_cache[AFATFS_SECTOR_SIZE * AFATFS_NUM_CACHE_SECTORS] __attribute__((aligned(32)));
+#else
 static uint8_t afatfs_cache[AFATFS_SECTOR_SIZE * AFATFS_NUM_CACHE_SECTORS] __attribute__((aligned(32)));
 #endif
 
@@ -2468,12 +2487,17 @@ static afatfsOperationStatus_e afatfs_ftruncateContinue(afatfsFilePtr_t file, bo
             status = afatfs_saveDirectoryEntry(file, markDeleted ? AFATFS_SAVE_DIRECTORY_DELETED : AFATFS_SAVE_DIRECTORY_NORMAL);
 
             if (status == AFATFS_OPERATION_SUCCESS) {
+                if (opState->startCluster == 0) {
+                    // Never allocated (e.g. opened but never written); there is no chain, and erasing from
+                    // reserved cluster 0 would corrupt the FAT.
+                    opState->phase = AFATFS_TRUNCATE_FILE_SUCCESS;
+                }
 #ifdef AFATFS_USE_FREEFILE
-                if (opState->endCluster) {
+                else if (opState->endCluster) {
                     opState->phase = AFATFS_TRUNCATE_FILE_ERASE_FAT_CHAIN_CONTIGUOUS;
-                } else
+                }
 #endif
-                {
+                else {
                     opState->phase = AFATFS_TRUNCATE_FILE_ERASE_FAT_CHAIN_NORMAL;
                 }
                 goto doMore;
@@ -2621,6 +2645,11 @@ static void afatfs_createFileContinue(afatfsFile_t *file)
 
     switch (opState->phase) {
         case AFATFS_CREATEFILE_PHASE_INITIAL:
+            // Wait while another createFile owns the currentDirectory cursor (see currentDirectoryWalkOwner)
+            if (afatfs.currentDirectoryWalkOwner != NULL && afatfs.currentDirectoryWalkOwner != file) {
+                break;
+            }
+            afatfs.currentDirectoryWalkOwner = file;
             afatfs_findFirst(&afatfs.currentDirectory, &file->directoryEntryPos);
             opState->phase = AFATFS_CREATEFILE_PHASE_FIND_FILE;
             goto doMore;
@@ -2711,6 +2740,11 @@ static void afatfs_createFileContinue(afatfsFile_t *file)
             }
         break;
         case AFATFS_CREATEFILE_PHASE_SUCCESS:
+            // Release the currentDirectory cursor
+            if (afatfs.currentDirectoryWalkOwner == file) {
+                afatfs.currentDirectoryWalkOwner = NULL;
+            }
+
             if ((file->mode & AFATFS_FILE_MODE_RETAIN_DIRECTORY) != 0) {
                 /*
                  * For this high performance file type, we require the directory entry for the file to be retained
@@ -2771,6 +2805,9 @@ static void afatfs_createFileContinue(afatfsFile_t *file)
             opState->callback(file);
         break;
         case AFATFS_CREATEFILE_PHASE_FAILURE:
+            if (afatfs.currentDirectoryWalkOwner == file) {
+                afatfs.currentDirectoryWalkOwner = NULL;
+            }
             file->type = AFATFS_FILE_TYPE_NONE;
             opState->callback(NULL);
         break;
@@ -2834,6 +2871,102 @@ bool afatfs_funlink(afatfsFilePtr_t file, afatfsCallback_t callback)
 
     return true;
 }
+
+/**
+ * Mark the directory entry at `entryPos` deleted without touching its FAT chain. See asyncfatfs.h.
+ */
+afatfsOperationStatus_e afatfs_deleteDirectoryEntryAt(afatfsDirEntryPointer_t *entryPos)
+{
+    uint8_t *sector;
+    afatfsOperationStatus_e status = afatfs_cacheSector(entryPos->sectorNumberPhysical, &sector, AFATFS_CACHE_READ | AFATFS_CACHE_WRITE, 0);
+
+    if (status == AFATFS_OPERATION_SUCCESS) {
+        fatDirectoryEntry_t *entry = (fatDirectoryEntry_t *) sector + entryPos->entryIndex;
+
+        entry->filename[0] = FAT_DELETED_FILE_MARKER;
+    }
+
+    return status;
+}
+
+/**
+ * Mark the directory entry at `entryPos` deleted and clear its cluster and size. See asyncfatfs.h.
+ */
+afatfsOperationStatus_e afatfs_discardDirectoryEntryAt(afatfsDirEntryPointer_t *entryPos)
+{
+    uint8_t *sector;
+    afatfsOperationStatus_e status = afatfs_cacheSector(entryPos->sectorNumberPhysical, &sector, AFATFS_CACHE_READ | AFATFS_CACHE_WRITE, 0);
+
+    if (status == AFATFS_OPERATION_SUCCESS) {
+        fatDirectoryEntry_t *entry = (fatDirectoryEntry_t *) sector + entryPos->entryIndex;
+
+        entry->filename[0] = FAT_DELETED_FILE_MARKER;
+        entry->firstClusterHigh = 0;
+        entry->firstClusterLow = 0;
+        entry->fileSize = 0;
+    }
+
+    return status;
+}
+
+/**
+ * True while any cache sector is dirty or a flush is in progress. See asyncfatfs.h.
+ */
+bool afatfs_hasPendingWrites(void)
+{
+    return afatfs.cacheDirtyEntries > 0 || afatfs.cacheFlushInProgress;
+}
+
+#ifdef AFATFS_USE_FREEFILE
+
+/**
+ * The cluster the freefile starts at, i.e. the next cluster to be handed out. When afatfs_isFull(), this is the
+ * end of the pre-allocated region or the start of the file blocking the freefile.
+ */
+uint32_t afatfs_freeFileFirstCluster(void)
+{
+    return afatfs.freeFile.firstCluster;
+}
+
+/**
+ * Size in bytes of one supercluster, the unit afatfs_appendSupercluster() hands out.
+ */
+uint32_t afatfs_freeFileSuperClusterSize(void)
+{
+    return afatfs_superClusterSize();
+}
+
+/**
+ * Size in bytes of one FAT cluster.
+ */
+uint32_t afatfs_freeFileClusterSize(void)
+{
+    return afatfs_clusterSize();
+}
+
+/**
+ * Relocate the freefile. See asyncfatfs.h.
+ */
+afatfsOperationStatus_e afatfs_freeFileRelocate(uint32_t newFirstCluster, uint32_t newSizeBytes)
+{
+    if (afatfs_fileIsBusy(&afatfs.freeFile)) {
+        return AFATFS_OPERATION_IN_PROGRESS;
+    }
+
+    afatfs.freeFile.firstCluster = newFirstCluster;
+    afatfs.freeFile.logicalSize = newSizeBytes;
+    afatfs.freeFile.physicalSize = newSizeBytes;
+
+    afatfsOperationStatus_e status = afatfs_saveDirectoryEntry(&afatfs.freeFile, AFATFS_SAVE_DIRECTORY_NORMAL);
+
+    if (status == AFATFS_OPERATION_SUCCESS) {
+        afatfs.filesystemFull = false;
+    }
+
+    return status;
+}
+
+#endif
 
 /**
  * Open (or create) a file in the CWD with the given filename.
@@ -3677,9 +3810,7 @@ bool afatfs_isCurrentDirRoot(void)
 
 void afatfs_init(void)
 {
-#ifdef STM32H7
     afatfs.cache = afatfs_cache;
-#endif
     afatfs.filesystemState = AFATFS_FILESYSTEM_STATE_INITIALIZATION;
     afatfs.initPhase = AFATFS_INITIALIZATION_READ_MBR;
     afatfs.lastClusterAllocated = FAT_SMALLEST_LEGAL_CLUSTER_NUMBER;
@@ -3753,7 +3884,9 @@ uint32_t afatfs_getFreeBufferSpace(void)
 {
     uint32_t result = 0;
     for (int i = 0; i < AFATFS_NUM_CACHE_SECTORS; i++) {
-        if (!afatfs.cacheDescriptor[i].locked && (afatfs.cacheDescriptor[i].state == AFATFS_CACHE_STATE_EMPTY || afatfs.cacheDescriptor[i].state == AFATFS_CACHE_STATE_IN_SYNC)) {
+        // A retained sector is never evicted (see afatfs_allocateCacheSector()): no room to write
+        if (!afatfs.cacheDescriptor[i].locked && afatfs.cacheDescriptor[i].retainCount == 0
+            && (afatfs.cacheDescriptor[i].state == AFATFS_CACHE_STATE_EMPTY || afatfs.cacheDescriptor[i].state == AFATFS_CACHE_STATE_IN_SYNC)) {
             result += AFATFS_SECTOR_SIZE;
         }
     }
