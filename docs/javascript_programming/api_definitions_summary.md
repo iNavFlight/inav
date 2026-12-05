@@ -37,7 +37,7 @@ Contains override operations:
 ### 3. ✅ **rc.js** - RC Receiver Channels (READ-ONLY)
 **Source**: RC channel handling in firmware
 
-18 RC channels (rc[0] through rc[17]), each with:
+34 RC channels (rc[1] through rc[34]), each with:
 - `value`: Raw channel value (1000-2000µs)
 - `low`: Channel < 1333µs
 - `mid`: Channel 1333-1666µs
@@ -98,7 +98,7 @@ Combines all definitions into single object.
 |------|--------|-------|----------|-------|
 | flight.js | ✅ Ready | ~250 | FLIGHT(0-44) | All flight parameters |
 | override.js | ✅ Ready | ~150 | OPS(23-46) | All override operations |
-| rc.js | ✅ Ready | ~80 | RC(0-17) | 18 RC channels |
+| rc.js | ✅ Ready | ~80 | RC(1-34) | 34 RC channels |
 | gvar.js | ✅ Ready | ~30 | GVAR(0-7) | 8 global variables |
 | waypoint.js | ✅ Ready | ~80 | WAYPOINT(0-8) | Waypoint nav data |
 | pid.js | ✅ Ready | ~70 | PID(0-3) | 4 PID controllers |
