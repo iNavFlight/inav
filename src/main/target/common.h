@@ -18,7 +18,7 @@
 #pragma once
 
 // SPI reads started by a device's data-ready interrupt (drivers/bus_spi_data_ready.c)
-#if defined(STM32H7)
+#if defined(STM32F4) || defined(STM32F7) || defined(STM32H7)
 #define USE_SPI_DATA_READY
 #endif
 
@@ -86,6 +86,11 @@
 // with a #define USE_MOTOR_SRXL2 in its own target.h, which is included after this file
 #if !defined(USE_MOTOR_SRXL2) && (defined(STM32H7) || defined(AT32F43x) || defined(STM32F405xx))
 #define USE_MOTOR_SRXL2
+#endif
+
+// UART TX and RX on an output pad; the 512 KB boards are left out for flash
+#if !defined(USE_SERIAL_PADS) && (MCU_FLASH_SIZE > 512) && (defined(STM32F4) || defined(STM32F7) || defined(STM32H7) || defined(AT32F43x))
+#define USE_SERIAL_PADS
 #endif
 
 #ifndef USE_ADC_AVERAGING
