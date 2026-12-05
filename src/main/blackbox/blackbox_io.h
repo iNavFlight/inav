@@ -60,9 +60,15 @@ extern int32_t blackboxHeaderBudget;
 
 void blackboxOpen(void);
 void blackboxWrite(uint8_t value);
+void blackboxWriteFlush(void);
 
 void blackboxDeviceFlush(void);
 bool blackboxDeviceFlushForce(void);
+bool blackboxDeviceBufferLow(void);
+void blackboxIterationBegin(void);
+void blackboxIterationEnd(void);
+extern uint16_t blackboxLargestIteration;
+bool blackboxDeviceBufferRecovered(void);
 bool blackboxDeviceOpen(void);
 void blackboxDeviceClose(void);
 
@@ -70,6 +76,9 @@ bool blackboxDeviceBeginLog(void);
 bool blackboxDeviceEndLog(bool retainLog);
 
 bool isBlackboxDeviceFull(void);
+#ifdef USE_SDCARD
+bool blackboxDeviceNeedsNewLog(void);
+#endif
 bool isBlackboxDeviceWorking(void);
 int32_t blackboxGetLogNumber(void);
 
