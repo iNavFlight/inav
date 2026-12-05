@@ -473,6 +473,8 @@ void fcTasksInit(void)
 #endif
 #ifdef USE_PROGRAMMING_FRAMEWORK
     setTaskEnabled(TASK_PROGRAMMING_FRAMEWORK, true);
+    rescheduleTask(TASK_PROGRAMMING_FRAMEWORK,
+                   TASK_PERIOD_HZ(systemConfig()->programmingFrameworkRateHz));
 #endif
 #ifdef USE_IRLOCK
     setTaskEnabled(TASK_IRLOCK, irlockHasBeenDetected());
