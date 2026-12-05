@@ -199,6 +199,8 @@
 
 // cpu_overclock setting, see systemApplyCpuOverclock()
 #define USE_CPU_OVERCLOCK
+// At the rated 150 MHz the PID loop with blackbox on the SD card leaves too little idle time
+#define CPU_OVERCLOCK_DEFAULT   CPU_OVERCLOCK_240MHZ
 
 // Hot functions run from RAM instead of the XIP flash, see RP2350_PICO/target.h
 #undef FAST_CODE

@@ -136,7 +136,7 @@ PG_RESET_TEMPLATE(systemConfig_t, systemConfig,
     .craftName = SETTING_NAME_DEFAULT,
     .pilotName = SETTING_NAME_DEFAULT,
 #ifdef USE_CPU_OVERCLOCK
-    .cpuOverclock = SETTING_CPU_OVERCLOCK_DEFAULT,
+    .cpuOverclock = CPU_OVERCLOCK_DEFAULT,
 #endif
 );
 

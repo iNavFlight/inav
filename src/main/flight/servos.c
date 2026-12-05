@@ -625,7 +625,7 @@ void writeServos(void)
 #endif
 }
 
-void servoMixer(float dT)
+RP2350_FAST_CODE void servoMixer(float dT)
 {
     int16_t input[INPUT_SOURCE_COUNT]; // Range [-500:+500]
 #ifdef USE_AUTO_TRANSITION

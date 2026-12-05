@@ -29,6 +29,11 @@ typedef enum {
     CPU_OVERCLOCK_240MHZ,
 } cpuOverclock_e;
 
+// Default of the cpu_overclock setting, a target sets its own in target.h
+#ifndef CPU_OVERCLOCK_DEFAULT
+#define CPU_OVERCLOCK_DEFAULT CPU_OVERCLOCK_OFF
+#endif
+
 void systemApplyCpuOverclock(cpuOverclock_e overclock);
 const char *systemCpuOverclockFailure(void);
 #endif
