@@ -395,6 +395,8 @@ main_sources(COMMON_SRC
     io/beeper.h
     io/motor_srxl2.c
     io/motor_srxl2.h
+    io/srxl2_smart_battery.c
+    io/srxl2_smart_battery.h
     io/servo_sbus.c
     io/servo_sbus.h
     io/frsky_osd.c
@@ -411,6 +413,8 @@ main_sources(COMMON_SRC
     io/piniobox.h
     io/serial.c
     io/serial.h
+    io/serial_pads.c
+    io/serial_pads.h
     io/serial_4way.c
     io/serial_4way.h
     io/serial_4way_avrootloader.c
