@@ -3488,6 +3488,7 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 | `appliedMixerPreset` | `int16_t` | 2 | - | Mixer preset currently applied (`mixerConfig()->appliedMixerPreset`). Plain integer, not an enum: the firmware never interprets it and only stores whatever the configurator wrote, defaulting to `SETTING_MODEL_PREVIEW_TYPE_DEFAULT`. |
 | `maxMotors` | `uint8_t` | 1 | - | Constant: Maximum motors supported (`MAX_SUPPORTED_MOTORS`) |
 | `maxServos` | `uint8_t` | 1 | - | Constant: Maximum servos supported (`MAX_SUPPORTED_SERVOS`) |
+| `maxServoRules` | `uint8_t` | 1 | - | Constant: Maximum servo mixer rules per mixer profile (`MAX_SERVO_RULES`). Older firmware omits this byte and has `2 * maxServos` rules. |
 
 ## <a id="msp2_inav_set_mixer"></a>`MSP2_INAV_SET_MIXER (8209 / 0x2011)`
 **Description:** Sets INAV-specific mixer configuration details.  
@@ -3834,7 +3835,7 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 | `p2Speed` | `uint8_t` | 1 | - | (Optional) Profile 2 Speed |
 | `p2ConditionId` | `int8_t` | 1 | - | (Optional) Profile 2 Logic Condition ID |
 
-**Notes:** `conditionId` requires `USE_PROGRAMMING_FRAMEWORK`.
+**Notes:** `conditionId` requires `USE_PROGRAMMING_FRAMEWORK`. The reply holds `MAX_SERVO_RULES` rules of the current mixer profile, followed by the same number for the next profile; the second block is omitted when `MAX_MIXER_PROFILE_COUNT` is 1. Clients get `MAX_SERVO_RULES` from `maxServoRules` in `MSP2_INAV_MIXER`.
 
 ## <a id="msp2_inav_set_servo_mixer"></a>`MSP2_INAV_SET_SERVO_MIXER (8225 / 0x2021)`
 **Description:** Sets a single custom servo mixer rule, including programming framework condition ID. Supersedes `MSP_SET_SERVO_MIX_RULE`.  
