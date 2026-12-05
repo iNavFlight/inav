@@ -183,7 +183,7 @@ Instructions for:
 - `var` variables: allocated to global variables
 - Ternary operator: `condition ? value1 : value2`
 - Arrow functions: `() => condition`
-- Object property access: `inav.flight.altitude`, `inav.rc[0].value`
+- Object property access: `inav.flight.altitude`, `inav.rc[1].value`
 - Binary expressions: `+`, `-`, `*`, `/`, `%`
 - Comparison operators: `>`, `<`, `===`
 - Logical operators: `&&`, `||`, `!`

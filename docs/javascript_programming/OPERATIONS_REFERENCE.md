@@ -66,31 +66,31 @@ const altitudePercent = mapOutput(mapInput(inav.flight.altitude, 5000), 100);
 
 ```javascript
 // LOW state - RC value < 1333us
-if (inav.rc[0].low) {
+if (inav.rc[1].low) {
   // Roll stick is in low position
   inav.gvar[0] = 1;
 }
 
 // MID state - RC value between 1333-1666us
-if (inav.rc[1].mid) {
+if (inav.rc[2].mid) {
   // Pitch stick is centered
   inav.gvar[1] = 1;
 }
 
 // HIGH state - RC value > 1666us
-if (inav.rc[2].high) {
+if (inav.rc[3].high) {
   // Throttle stick is in high position
   inav.override.vtx.power = 4;
 }
 
 // Access raw RC value
-if (inav.rc[3].value > 1700) {
+if (inav.rc[4].value > 1700) {
   // Custom threshold on yaw channel
   inav.gvar[2] = 1;
 }
 
 // Combined with logical operations
-if (inav.rc[0].low && inav.rc[1].mid && inav.rc[2].high) {
+if (inav.rc[1].low && inav.rc[2].mid && inav.rc[3].high) {
   // Specific stick combination detected
   inav.override.armSafety = 1;
 }
@@ -99,7 +99,7 @@ if (inav.rc[0].low && inav.rc[1].mid && inav.rc[2].high) {
 
 ## Notes
 
-- RC channels: `rc[0]` through `rc[17]` (18 channels)
+- RC channels: `rc[1]` through `rc[34]`. Channel numbers start at 1, as in the receiver tab.
 - RC channel properties: `.value` (1000-2000us), `.low` (<1333us), `.mid` (1333-1666us), `.high` (>1666us)
 - Trig functions: sin/cos/tan take degrees; acos/asin use ratios (-1..1) and atan2 returns a signed angle in (-180, 180] degrees from y/x inputs
 - MODULUS operator bug fixed: `%` now correctly generates MODULUS operation

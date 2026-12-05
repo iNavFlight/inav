@@ -141,11 +141,11 @@ Expected: Error with suggestion for correct property
 ### 3. Edge Cases
 ```javascript
 // Test boundary values
-if (inav.rc[0].low) {  // Channel 0 (first)
+if (inav.rc[1].low) {  // Channel 1 (first)
   inav.gvar[0] = 1;
 }
 
-if (inav.rc[17].high) {  // Channel 17 (last valid)
+if (inav.rc[34].high) {  // Channel 34 (last valid)
   inav.gvar[1] = 1;
 }
 
@@ -155,7 +155,7 @@ Expected: Valid generation for both
 ### 4. Complex Combinations
 ```javascript
 // Test multiple operations together
-if (xor(inav.rc[0].low, inav.flight.armed)) {
+if (xor(inav.rc[1].low, inav.flight.armed)) {
   inav.gvar[0] = Math.max(100, inav.flight.altitude);
 }
 
