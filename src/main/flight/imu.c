@@ -638,7 +638,7 @@ STATIC_UNIT_TESTED RP2350_FAST_CODE void imuUpdateEulerAngles(void)
     }
 }
 
-static float imuCalculateAccelerometerWeightNearness(fpVector3_t* accBF)
+static RP2350_FAST_CODE float imuCalculateAccelerometerWeightNearness(fpVector3_t* accBF)
 {
     fpVector3_t accBFNorm;
     vectorScale(&accBFNorm, accBF, 1.0f / GRAVITY_CMSS);
@@ -647,7 +647,7 @@ static float imuCalculateAccelerometerWeightNearness(fpVector3_t* accBF)
     return accWeight_Nearness;
 }
 
-static float imuCalculateAccelerometerWeightRateIgnore(const float acc_ignore_slope_multipiler)
+static RP2350_FAST_CODE float imuCalculateAccelerometerWeightRateIgnore(const float acc_ignore_slope_multipiler)
 {
     // Experiment: if rotation rate on a FIXED_WING_LEGACY is higher than a threshold - centrifugal force messes up too much and we
     // should not use measured accel for AHRS comp
@@ -910,7 +910,7 @@ static RP2350_FAST_CODE void imuCalculateEstimatedAttitude(float dT)
     imuUpdateEulerAngles();
 }
 
-void imuUpdateAccelerometer(void)
+RP2350_FAST_CODE void imuUpdateAccelerometer(void)
 {
     if (sensors(SENSOR_ACC)) {
         accUpdate();
@@ -932,7 +932,7 @@ void imuCheckVibrationLevels(void)
     // DEBUG_VIBE values 4-7 are used by NAV estimator
 }
 
-void imuUpdateAttitude(timeUs_t currentTimeUs)
+RP2350_FAST_CODE void imuUpdateAttitude(timeUs_t currentTimeUs)
 {
     /* Calculate dT */
     static timeUs_t previousIMUUpdateTimeUs;

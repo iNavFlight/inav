@@ -83,7 +83,7 @@ void blackboxPrintfHeaderLine(const char *name, const char *fmt, ...)
 /**
  * Write an unsigned integer to the blackbox serial port using variable byte encoding.
  */
-void blackboxWriteUnsignedVB(uint32_t value)
+RP2350_FAST_CODE void blackboxWriteUnsignedVB(uint32_t value)
 {
     //While this isn't the final byte (we can only write 7 bits at a time)
     while (value > 127) {
@@ -96,27 +96,27 @@ void blackboxWriteUnsignedVB(uint32_t value)
 /**
  * Write a signed integer to the blackbox serial port using ZigZig and variable byte encoding.
  */
-void blackboxWriteSignedVB(int32_t value)
+RP2350_FAST_CODE void blackboxWriteSignedVB(int32_t value)
 {
     //ZigZag encode to make the value always positive
     blackboxWriteUnsignedVB(zigzagEncode(value));
 }
 
-void blackboxWriteSignedVBArray(int32_t *array, int count)
+RP2350_FAST_CODE void blackboxWriteSignedVBArray(int32_t *array, int count)
 {
     for (int i = 0; i < count; i++) {
         blackboxWriteSignedVB(array[i]);
     }
 }
 
-void blackboxWriteSigned16VBArray(int16_t *array, int count)
+RP2350_FAST_CODE void blackboxWriteSigned16VBArray(int16_t *array, int count)
 {
     for (int i = 0; i < count; i++) {
         blackboxWriteSignedVB(array[i]);
     }
 }
 
-void blackboxWriteS16(int16_t value)
+RP2350_FAST_CODE void blackboxWriteS16(int16_t value)
 {
     blackboxWrite(value & 0xFF);
     blackboxWrite((value >> 8) & 0xFF);
@@ -125,7 +125,7 @@ void blackboxWriteS16(int16_t value)
 /**
  * Write a 2 bit tag followed by 3 signed fields of 2, 4, 6 or 32 bits
  */
-void blackboxWriteTag2_3S32(int32_t *values)
+RP2350_FAST_CODE void blackboxWriteTag2_3S32(int32_t *values)
 {
     static const int NUM_FIELDS = 3;
 
@@ -249,7 +249,7 @@ void blackboxWriteTag2_3S32(int32_t *values)
 /**
  * Write an 8-bit selector followed by four signed fields of size 0, 4, 8 or 16 bits.
  */
-void blackboxWriteTag8_4S16(int32_t *values)
+RP2350_FAST_CODE void blackboxWriteTag8_4S16(int32_t *values)
 {
 
     //Need to be enums rather than const ints if we want to switch on them (due to being C)
@@ -327,7 +327,7 @@ void blackboxWriteTag8_4S16(int32_t *values)
     }
 }
 
-static void blackboxWriteTag8_8SVBGroup(int32_t *values, int valueCount)
+RP2350_FAST_CODE static void blackboxWriteTag8_8SVBGroup(int32_t *values, int valueCount)
 {
     uint8_t header;
 
@@ -363,7 +363,7 @@ static void blackboxWriteTag8_8SVBGroup(int32_t *values, int valueCount)
  * Write `valueCount` fields from `values` to the Blackbox using signed variable byte encoding. A 1-byte header is
  * written first which specifies which fields are non-zero (so this encoding is compact when most fields are zero).
  */
-void blackboxWriteTag8_8SVB(int32_t *values, int valueCount)
+RP2350_FAST_CODE void blackboxWriteTag8_8SVB(int32_t *values, int valueCount)
 {
     // Decoders read a run of these fields as groups of 8, and a lone last field as a plain signed VB
     while (valueCount > 8) {
