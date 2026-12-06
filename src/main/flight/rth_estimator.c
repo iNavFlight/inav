@@ -89,7 +89,9 @@ static float estimatePitchPower(float pitch) {
 // output is in seconds
 static float estimateRTHAltitudeChangeTime(float altitudeChange, float verticalWindSpeed) {
     // Assuming increase in throttle keeps air speed at cruise speed
-    const float estimatedVerticalSpeed = (float)navConfig()->fw.cruise_speed / 100 * sin_approx(DEGREES_TO_RADIANS(RTHInitialAltitudeChangePitchAngle(altitudeChange))) + verticalWindSpeed;
+    // The pitch angle is in the rcCommand domain (negative = nose up), so negate its sine
+    // to get an up-positive (NEU) vertical speed, matching altitudeChange and verticalWindSpeed.
+    const float estimatedVerticalSpeed = -(float)navConfig()->fw.cruise_speed / 100 * sin_approx(DEGREES_TO_RADIANS(RTHInitialAltitudeChangePitchAngle(altitudeChange))) + verticalWindSpeed;
     return altitudeChange / estimatedVerticalSpeed;
 }
 
