@@ -128,8 +128,6 @@
 #undef USE_SPI
 
 // Some dummys
-#define MCU_FLASH_SIZE 2048
-
 #define LED_STRIP_TIMER 1
 #define SOFTSERIAL_1_TIMER 2
 #define SOFTSERIAL_2_TIMER 3
