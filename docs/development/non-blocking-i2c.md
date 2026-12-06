@@ -174,6 +174,21 @@ byte is read first; the six data bytes only when `DRDY` confirms a fresh
 sample, otherwise `read()` reports the miss as before. A sample costs three
 task runs about 1 ms apart, then the task sleeps for the rest of the period.
 
+## I/O expander (`drivers/io_port_expander.c`, `drivers/io_pcf8574.c`)
+
+The PCF8574 is detected at boot with one blocking write that sets all pins
+to OFF. The port is never read: the driver keeps the value it last wrote.
+
+`ioPortExpanderSet()` raises `shouldSync` only when the port value really
+changes. `ioPortExpanderSync()` runs at the end of every logic condition
+pass, starts a `busWriteStart()` when the flag is set and picks up the
+outcome on the next pass. A failed write raises the flag again; a refused
+start is retried on the next pass. A value that changes while a write is on
+the bus goes out with the following write.
+
+The chip has no registers, so the device is registered with
+`DEVFLAGS_USE_RAW_REGISTERS` and every transfer is one raw byte.
+
 ## Converting a driver
 
 1. Replace the bus access in the periodic measurement path with a static

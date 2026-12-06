@@ -33,14 +33,9 @@ static ioPortExpanderState_t ioPortExpanderState;
 
 void ioPortExpanderInit(void)
 {
-
-    ioPortExpanderState.active = pcf8574Init();
-
-    if (ioPortExpanderState.active) {
-        ioPortExpanderState.state = 0x00;
-        pcf8574Write(ioPortExpanderState.state); //Set all ports to OFF
-    }
-
+    // All ports OFF; the write is also the detection
+    ioPortExpanderState.state = 0x00;
+    ioPortExpanderState.active = pcf8574Init(ioPortExpanderState.state);
 }
 
 void ioPortExpanderSet(uint8_t pin, uint8_t value)
@@ -49,18 +44,43 @@ void ioPortExpanderSet(uint8_t pin, uint8_t value)
         return;
     }
 
-    //Cast to 0/1
-    value = (bool) value;
+    const uint8_t newState = value ? (ioPortExpanderState.state | (1U << pin)) : (ioPortExpanderState.state & ~(1U << pin));
 
-    ioPortExpanderState.state ^= (-value ^ ioPortExpanderState.state) & (1UL << pin);
-    ioPortExpanderState.shouldSync = true;
+    // Write only when the port really changes, an active logic condition sets the same value on every pass
+    if (newState != ioPortExpanderState.state) {
+        ioPortExpanderState.state = newState;
+        ioPortExpanderState.shouldSync = true;
+    }
 }
 
 void ioPortExpanderSync(void)
 {
-    if (ioPortExpanderState.active && ioPortExpanderState.shouldSync) {
-        pcf8574Write(ioPortExpanderState.state);
-        ioPortExpanderState.shouldSync = false;
+    if (!ioPortExpanderState.active) {
+        return;
+    }
+
+    if (ioPortExpanderState.writePending) {
+        bool error;
+
+        if (pcf8574IsBusy(&error)) {
+            return;
+        }
+
+        ioPortExpanderState.writePending = false;
+
+        if (error) {
+            ioPortExpanderState.shouldSync = true;
+        }
+    }
+
+    if (ioPortExpanderState.shouldSync) {
+        const bool started = pcf8574WriteStart(ioPortExpanderState.state);
+
+        // A refused start (bus busy) is retried on the next run
+        if (started) {
+            ioPortExpanderState.writePending = true;
+            ioPortExpanderState.shouldSync = false;
+        }
     }
 }
 
