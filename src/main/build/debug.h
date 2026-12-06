@@ -88,6 +88,7 @@ typedef enum {
     DEBUG_FW_TURN,
     DEBUG_MAG,
     DEBUG_I2C,
+    DEBUG_RPM_FILTER,
     DEBUG_COUNT // also update debugModeNames in cli.c
 } debugType_e;
 
