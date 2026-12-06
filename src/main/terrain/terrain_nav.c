@@ -87,9 +87,9 @@ static bool terrainNavCurrentLocation(gpsLocation_t *llh)
     return geoConvertLocalToGeodetic(llh, &posControl.gpsOrigin, &navGetCurrentActualPositionAndVelocity()->pos);
 }
 
-// Healthy = terrain enabled, the SD reader alive, a usable position estimate
-// and the home terrain height known. Per-sample data availability is answered
-// by the height queries themselves (no data = block not loaded yet)
+// Healthy = terrain enabled, the SD reader alive, a usable real-fix position
+// estimate and the home terrain height known. Per-sample data availability is
+// answered by the height queries themselves (no data = block not loaded yet)
 bool terrainNavIsHealthy(void)
 {
     if (!terrainConfig()->terrainEnabled || isTerrainIoFailure()) {
@@ -98,6 +98,14 @@ bool terrainNavIsHealthy(void)
     if (posControl.flags.estPosStatus < EST_USABLE) {
         return false;
     }
+#ifdef USE_GPS_FIX_ESTIMATION
+    // The estimated fix reports optimistic eph/epv, so estPosStatus stays
+    // usable while the position is only a projection - the map must never be
+    // read at a guessed coordinate
+    if (STATE(GPS_ESTIMATED_FIX)) {
+        return false;
+    }
+#endif
     return terrainNavUpdateHomeHeight();
 }
 
