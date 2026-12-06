@@ -84,7 +84,6 @@
  *      This bit will be set to zero after POR routine
  */
 
-#define IST8310_REG_DATA 0x03
 #define IST8310_REG_STAT1 0x02
 #define IST8310_DRDY_MASK 0x01
 #define IST8310_REG_WHOAMI 0x00
@@ -96,34 +95,24 @@
 #define IST8310_REG_PDCNTL 0x42
 
 // Parameter
-// ODR = Output Data Rate, we use single measure mode for getting more data.
 #define IST8310_ODR_SINGLE 0x01
-#define IST8310_ODR_10_HZ 0x03
-#define IST8310_ODR_20_HZ 0x05
-#define IST8310_ODR_50_HZ 0x07
-#define IST8310_ODR_100_HZ 0x06
 
 // Device ID (ist8310 -> 0x10)
 #define IST8310_CHIP_ID 0x10
 #define IST8310_AVG_16  0x24
 #define IST8310_PULSE_DURATION_NORMAL 0xC0
+#define IST8310_RANGE_XY 16000  // mG, 1600 uT
+#define IST8310_RANGE_Z  25000  // mG, 2500 uT
 
 #define IST8310_CNTRL2_RESET 0x01
 #define IST8310_CNTRL2_DRPOL 0x04
 #define IST8310_CNTRL2_DRENA 0x08
 
-// Time the sensor needs to finish its power-on-reset routine after a soft reset
-#define IST8310_RESET_DELAY_MS 50
-
 static bool ist8310Init(magDev_t * mag)
 {
-    // A reboot of the FC does not power-cycle the sensor: it keeps measuring in whatever state the previous run
-    // left it and may never raise DRDY again. Start from the power-on state every time
+    // A reboot without a power cycle leaves the chip as it was, and it may never measure again
     busWrite(mag->busDev, IST8310_REG_CNTRL2, IST8310_CNTRL2_RESET);
-    delay(IST8310_RESET_DELAY_MS);
-
-    busWrite(mag->busDev, IST8310_REG_CNTRL1, IST8310_ODR_50_HZ);
-    delay(5);
+    delay(50);  // power-on reset routine: 50 ms max
 
     busWrite(mag->busDev, IST8310_REG_AVERAGE, IST8310_AVG_16);
     delay(5);
@@ -131,54 +120,28 @@ static bool ist8310Init(magDev_t * mag)
     busWrite(mag->busDev, IST8310_REG_PDCNTL, IST8310_PULSE_DURATION_NORMAL);
     delay(5);
 
+    // Single measurement is the only mode the datasheet defines besides stand-by
+    busWrite(mag->busDev, IST8310_REG_CNTRL1, IST8310_ODR_SINGLE);
+
     return true;
 }
 
-// Status polls about 1 ms apart, enough to cover a whole 20 ms output period
-#define IST8310_DRDY_MAX_RETRIES 25
+// STAT1 and the data, filled by the bus driver in the background
+static uint8_t ist8310Buf[7];
 
-// Targets of the non-blocking reads, filled by the bus driver in the background
-static uint8_t ist8310Status;
-static uint8_t ist8310Data[6];
-
-// Two transfers per sample: the status byte first, the data only when DRDY confirms a fresh sample
+// Two transfers per sample: STAT1 with the data, then the trigger of the next measurement
 static busReadStepResult_e ist8310ReadStart(magDev_t * mag, bool firstStep)
 {
-    static bool statusStarted = false;
-    static uint8_t statusRetries = 0;
-
     if (firstStep) {
-        statusStarted = false;
-        statusRetries = 0;
-        ist8310Status = 0;
-    }
-
-    if (!statusStarted) {
-        if (!busReadBufStart(mag->busDev, IST8310_REG_STAT1, &ist8310Status, 1)) {
+        // STAT1 and the data in one read: in single measurement mode the data only changes after a trigger
+        if (!busReadBufStart(mag->busDev, IST8310_REG_STAT1, ist8310Buf, sizeof(ist8310Buf))) {
             return BUS_READ_STEP_BUSY;
         }
-        statusStarted = true;
         return BUS_READ_STEP_NEXT;
     }
 
-    // The IST8310 updates its data registers once per output-data period. Only read
-    // them once DRDY is set; a read racing an update would mix old and new samples
-    // across axes, corrupting the mag vector and calibration.
-    if (!(ist8310Status & IST8310_DRDY_MASK)) {
-        // DRDY is low while the sensor converts. The task period is a multiple of the sensor's
-        // output period, so waiting a whole task period would hit the same gap again and again
-        // and the values would freeze. Poll the status until the conversion is over instead.
-        if (statusRetries < IST8310_DRDY_MAX_RETRIES) {
-            if (!busReadBufStart(mag->busDev, IST8310_REG_STAT1, &ist8310Status, 1)) {
-                return BUS_READ_STEP_BUSY;
-            }
-            statusRetries++;
-            return BUS_READ_STEP_NEXT;
-        }
-        return BUS_READ_STEP_LAST;     // nothing new to fetch, ist8310Read() keeps the previous values
-    }
-
-    if (!busReadBufStart(mag->busDev, IST8310_REG_DATA, ist8310Data, sizeof(ist8310Data))) {
+    // Also restarts a measurement that never completed: the task is far slower than its 6 ms
+    if (!busWriteStart(mag->busDev, IST8310_REG_CNTRL1, IST8310_ODR_SINGLE)) {
         return BUS_READ_STEP_BUSY;
     }
 
@@ -187,17 +150,20 @@ static busReadStepResult_e ist8310ReadStart(magDev_t * mag, bool firstStep)
 
 static bool ist8310Read(magDev_t * mag)
 {
-    // When no fresh sample is ready, return success so the caller keeps the previous values
-    if (!(ist8310Status & IST8310_DRDY_MASK)) {
-        return true;
-    }
-
     const uint8_t LSB2FSV = 3; // 3mG - 14 bit
+    const int x = (int16_t)(ist8310Buf[2] << 8 | ist8310Buf[1]) * LSB2FSV;
+    const int y = (int16_t)(ist8310Buf[4] << 8 | ist8310Buf[3]) * LSB2FSV;
+    const int z = (int16_t)(ist8310Buf[6] << 8 | ist8310Buf[5]) * LSB2FSV;
 
-    // Invert Y axis to co convert from left to right coordinate system
-    mag->magADCRaw[X] =  (int16_t)(ist8310Data[1] << 8 | ist8310Data[0]) * LSB2FSV;
-    mag->magADCRaw[Y] = -(int16_t)(ist8310Data[3] << 8 | ist8310Data[2]) * LSB2FSV;
-    mag->magADCRaw[Z] =  (int16_t)(ist8310Data[5] << 8 | ist8310Data[4]) * LSB2FSV;
+    // Past the measuring range a sample can only be corrupt, and one spoils a compass calibration
+    const bool inRange = ABS(x) <= IST8310_RANGE_XY && ABS(y) <= IST8310_RANGE_XY && ABS(z) <= IST8310_RANGE_Z;
+
+    if ((ist8310Buf[0] & IST8310_DRDY_MASK) && inRange) {
+        // Invert Y axis to convert from left to right coordinate system
+        mag->magADCRaw[X] =  x;
+        mag->magADCRaw[Y] = -y;
+        mag->magADCRaw[Z] =  z;
+    }
 
     return true;
 }
