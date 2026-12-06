@@ -79,6 +79,7 @@ extern SysTick_Type *SysTick;
 #define WS2811_DMA_TC_FLAG 1
 #define WS2811_DMA_HANDLER_IDENTIFER 0
 
+#define MCU_FLASH_SIZE 512
 #include "target/common.h"
 #include "target.h"
 
