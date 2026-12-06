@@ -177,7 +177,10 @@ The QMC drivers read the status byte first; the six data bytes only when
 The IST8310 runs in single measurement mode, where the data only changes
 after a trigger. It reads `STAT1` and the six data bytes in one transfer, then
 writes the trigger of the next measurement; `read()` keeps the previous values
-when `DRDY` is clear or the sample is outside the measuring range.
+when `DRDY` is clear or the sample is outside the measuring range. After five
+samples in a row without `DRDY` it returns a failed read until `DRDY` comes
+back, so a chip that stopped measuring does not look healthy with frozen
+values.
 
 Either way a sample costs three task runs about 1 ms apart, then the task
 sleeps for the rest of the period.

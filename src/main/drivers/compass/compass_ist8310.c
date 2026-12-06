@@ -126,6 +126,9 @@ static bool ist8310Init(magDev_t * mag)
     return true;
 }
 
+// Samples in a row without DRDY before the read is reported as failed: half a second at the 10 Hz task rate
+#define IST8310_DRDY_MAX_MISSES 5
+
 // STAT1 and the data, filled by the bus driver in the background
 static uint8_t ist8310Buf[7];
 
@@ -150,6 +153,17 @@ static busReadStepResult_e ist8310ReadStart(magDev_t * mag, bool firstStep)
 
 static bool ist8310Read(magDev_t * mag)
 {
+    static uint8_t drdyMisses = 0;
+
+    // A chip that stopped measuring would otherwise look healthy with frozen values forever
+    if (!(ist8310Buf[0] & IST8310_DRDY_MASK)) {
+        if (drdyMisses < IST8310_DRDY_MAX_MISSES) {
+            drdyMisses++;
+        }
+        return drdyMisses < IST8310_DRDY_MAX_MISSES;    // keep the previous values for a few misses
+    }
+    drdyMisses = 0;
+
     const uint8_t LSB2FSV = 3; // 3mG - 14 bit
     const int x = (int16_t)(ist8310Buf[2] << 8 | ist8310Buf[1]) * LSB2FSV;
     const int y = (int16_t)(ist8310Buf[4] << 8 | ist8310Buf[3]) * LSB2FSV;
@@ -158,7 +172,7 @@ static bool ist8310Read(magDev_t * mag)
     // Past the measuring range a sample can only be corrupt, and one spoils a compass calibration
     const bool inRange = ABS(x) <= IST8310_RANGE_XY && ABS(y) <= IST8310_RANGE_XY && ABS(z) <= IST8310_RANGE_Z;
 
-    if ((ist8310Buf[0] & IST8310_DRDY_MASK) && inRange) {
+    if (inRange) {
         // Invert Y axis to convert from left to right coordinate system
         mag->magADCRaw[X] =  x;
         mag->magADCRaw[Y] = -y;
