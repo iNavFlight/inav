@@ -29,6 +29,11 @@ extern uint8_t __config_end;
 # undef USE_OLED_UG2864
 #endif
 
+// HoTT text mode is part of HoTT telemetry
+#if !defined(USE_TELEMETRY_HOTT)
+# undef USE_HOTT_TEXTMODE
+#endif
+
 
 // Make sure DEFAULT_I2C_BUS is valid
 #ifndef DEFAULT_I2C_BUS
