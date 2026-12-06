@@ -2438,7 +2438,7 @@ static void cliServoMix(char *cmdline)
         if (
             i >= 0 && i < MAX_SERVO_RULES &&
             args[TARGET] >= 0 && args[TARGET] < MAX_SUPPORTED_SERVOS &&
-            args[INPUT] >= 0 && args[INPUT] < INPUT_SOURCE_COUNT &&
+            servoMixerInputSupported(args[INPUT]) &&
             args[RATE] >= -1000 && args[RATE] <= 1000 &&
             args[SPEED] >= 0 && args[SPEED] <= MAX_SERVO_SPEED &&
             args[CONDITION] >= -1 && args[CONDITION] < MAX_LOGIC_CONDITIONS
@@ -4302,6 +4302,9 @@ static void cliStatus(char *cmdline)
         if (!settingsValidate(&invalidIndex)) {
             settingGetName(settingGet(invalidIndex), buf);
             cliPrintErrorLinef("Invalid setting: %s", buf);
+        }
+        if (!servoMixerRulesValid()) {
+            cliPrintErrorLinef("Servo mixer rule uses an input this board does not support");
         }
     }
 
