@@ -241,6 +241,7 @@ static const char *debugModeNames[DEBUG_COUNT] = {
     "ESC",
     "FW_TURN",
     "MAG",
+    "I2C",
     "GYRO_FIFO"
 };
 
