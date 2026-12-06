@@ -99,4 +99,4 @@ stability and reliability of the terrain feature.
   - Reformat the SD card and recopy the terrain files. A corrupted or partially overwritten FAT32 filesystem can produce plausible but incorrect altitude values
   - The displayed value is altitude **above terrain at the current GPS position**, not distance to the nearest object below the aircraft. Trees, buildings, and local obstacles are not accounted for
 - Terrain data was not loaded before arming:
-  - If the flight controller is armed before terrain data for the home position is successfully read from the SD card, the system will not attempt to load data during the flight (to avoid SD card access latency while airborne). Disarm, wait for the OSD value to appear, then arm
+  - If the flight controller is armed before terrain data for the home position is successfully read from the SD card, the system reads nothing but that position's data during the flight until the read succeeds, and nothing at all if there was no GPS fix at arming. Disarm, wait for the OSD value to appear, then arm
