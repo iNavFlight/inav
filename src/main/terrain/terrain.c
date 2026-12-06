@@ -99,6 +99,7 @@ typedef struct {
     bool heightFound;       // the map has answered for that position
     float heightM;
     bool gpsUsable;         // the GPS altitude was good enough there to be the second reading
+    int32_t gpsAltCm;       // GPS altitude of the altitude zero, kept from arming for the flight
 } terrainGroundPoint_t;
 
 static terrainGroundPoint_t groundDisarmed;     // follows the aircraft while it is disarmed
@@ -157,8 +158,10 @@ void terrainInit(void)
 {
 }
 
-// Arming hands the disarmed point over to the flight. An emergency re-arm in the air keeps
-// the flight's point, as the estimator keeps its altitude zero
+// Arming hands the disarmed point over to the flight, with the GPS altitude of the altitude
+// zero as it is then: the estimator may move the GPS origin's altitude later in the flight.
+// An emergency re-arm in the air keeps the flight's point, as the estimator keeps its
+// altitude zero
 static terrainGroundPoint_t *terrainGroundPointInUse(void)
 {
     static bool wasArmed = false;
@@ -166,6 +169,7 @@ static terrainGroundPoint_t *terrainGroundPointInUse(void)
     const bool armed = ARMING_FLAG(ARMED);
     if (armed && !wasArmed && !(STATE(IN_FLIGHT_EMERG_REARM) && groundFlight.located)) {
         groundFlight = groundDisarmed;
+        groundFlight.gpsAltCm = posControl.gpsOrigin.alt;
     }
     wasArmed = armed;
 
@@ -177,7 +181,9 @@ static void terrainGroundPointUpdate(void)
     terrainGroundPoint_t *point = terrainGroundPointInUse();
 
     if (!ARMING_FLAG(ARMED) && posControl.flags.estPosStatus >= EST_USABLE) {
-        const fpVector3_t *pos = &navGetCurrentActualPositionAndVelocity()->pos;
+        // the absolute estimate: navGetCurrentActualPositionAndVelocity() gives the
+        // rangefinder's surface distance as z while the surface mode is on
+        const fpVector3_t *pos = &posControl.actualState.abs.pos;
         gpsLocation_t here;
         if (geoConvertLocalToGeodetic(&here, &posControl.gpsOrigin, pos)) {
             point->located = true;
@@ -187,6 +193,9 @@ static void terrainGroundPointUpdate(void)
             point->gpsUsable = STATE(GPS_FIX) && gpsSol.fixType == GPS_FIX_3D
                                && gpsSol.epv < positionEstimationConfig()->max_eph_epv;
         }
+    } else if (!ARMING_FLAG(ARMED)) {
+        // no usable position: the aircraft may be carried away from the recorded point
+        point->located = false;
     }
 
     // In flight only a point whose block was not loaded at arming is still asked for
@@ -209,7 +218,7 @@ static bool terrainReferenceReadings(float *mapM, bool *gpsUsable, float *gpsM)
 
     *mapM = point->heightM - point->altitudeCm * 0.01f;
     *gpsUsable = point->gpsUsable && posControl.gpsOrigin.valid;
-    *gpsM = posControl.gpsOrigin.alt * 0.01f;
+    *gpsM = (ARMING_FLAG(ARMED) ? point->gpsAltCm : posControl.gpsOrigin.alt) * 0.01f;
     return true;
 }
 
@@ -253,6 +262,10 @@ void terrainUpdateTask(timeUs_t currentTimeUs)
     }
 
     if(STATE(GPS_FIX) == false){
+        if (!ARMING_FLAG(ARMED)) {
+            // as above: a point recorded before the fix was lost is not kept
+            groundDisarmed.located = false;
+        }
         return;
     }
 
