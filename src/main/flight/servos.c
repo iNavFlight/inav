@@ -204,6 +204,30 @@ int getServoCount(void)
     }
 }
 
+bool servoMixerInputSupported(int inputSource)
+{
+#ifndef USE_34CHANNELS
+    // servoMixer() fills these inputs only on 34-channel targets
+    if (inputSource >= INPUT_RC_CH19 && inputSource <= INPUT_RC_CH34) {
+        return false;
+    }
+#endif
+    return inputSource >= 0 && inputSource < INPUT_SOURCE_COUNT;
+}
+
+bool servoMixerRulesValid(void)
+{
+    for (int profile = 0; profile < MAX_MIXER_PROFILE_COUNT; profile++) {
+        const servoMixer_t *rules = mixerServoMixersByIndex(profile);
+        for (int i = 0; i < MAX_SERVO_RULES && rules[i].rate != 0; i++) {
+            if (!servoMixerInputSupported(rules[i].inputSource)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 void loadCustomServoMixer(void)
 {
     
@@ -233,6 +257,10 @@ void loadCustomServoMixer(void)
         // check if done
         if (customServoMixers(i)->rate == 0){
             break;
+        }
+        // Arming is blocked while such a rule exists; see servoMixerRulesValid()
+        if (!servoMixerInputSupported(customServoMixers(i)->inputSource)) {
+            continue;
         }
         currentServoMixer[servoRuleCount] = *customServoMixers(i);
         servoSpeedLimitFilter[servoRuleCount].state = 0;
