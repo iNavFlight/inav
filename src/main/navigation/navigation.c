@@ -63,6 +63,8 @@
 #include "navigation/rth_trackback.h"
 
 #ifdef USE_TERRAIN
+#include "terrain/terrain.h"
+#include "terrain/terrain_nav.h"
 #include "terrain/terrain_nav_hold.h"
 #endif
 
@@ -5902,6 +5904,55 @@ static void processNavigationRCAdjustments(void)
     posControl.flags.isAdjustingHeading = (navStateFlags & NAV_RC_YAW) && adjustHeadingFromRCInput();
 }
 
+#ifdef USE_TERRAIN
+/*-----------------------------------------------------------
+ * The terrain height reference follows the altitude zero.
+ * At the arming that settles the zero (inav_reset_altitude:
+ * FIRST_ARM = the boot's first arm, EACH_ARM = every arm,
+ * NEVER = the zero never moves and neither does the anchor),
+ * both terrain layers are told to re-anchor at the aircraft's
+ * position. At that instant the estimated altitude is zero by
+ * definition, so the reference carries no frame offset at all.
+ * An in-flight emergency re-arm keeps the flight's zero, so it
+ * keeps the anchor too.
+ *-----------------------------------------------------------*/
+static void updateTerrainReferenceAnchor(void)
+{
+    static bool wasArmed = false;
+    static bool anchorOpportunityUsed = false;
+
+    const bool armed = ARMING_FLAG(ARMED);
+    if (armed && !wasArmed && !STATE(IN_FLIGHT_EMERG_REARM)) {
+        bool zeroSettledHere = false;
+        switch ((nav_reset_type_e)positionEstimationConfig()->reset_altitude_type) {
+            case NAV_RESET_NEVER:
+                break;
+            case NAV_RESET_ON_FIRST_ARM:
+                zeroSettledHere = !anchorOpportunityUsed;
+                break;
+            case NAV_RESET_ON_EACH_ARM:
+                zeroSettledHere = true;
+                break;
+        }
+
+        if (zeroSettledHere) {
+            // The moment passes with this arming whether or not a position
+            // is available: re-anchoring at some LATER arm would plant the
+            // reference where the zero never settled
+            anchorOpportunityUsed = true;
+
+            gpsLocation_t here;
+            if (posControl.flags.estPosStatus >= EST_USABLE
+                && geoConvertLocalToGeodetic(&here, &posControl.gpsOrigin, &navGetCurrentActualPositionAndVelocity()->pos)) {
+                terrainReanchorReference(&here);
+                terrainNavReanchorReference(&here);
+            }
+        }
+    }
+    wasArmed = armed;
+}
+#endif
+
 /*-----------------------------------------------------------
  * A main function to call position controllers at loop rate
  *-----------------------------------------------------------*/
@@ -5922,6 +5973,15 @@ void applyWaypointNavigationAndAltitudeHold(void)
     DISABLE_STATE(NAV_MOTOR_STOP_OR_IDLE);
 
 #ifdef USE_TERRAIN
+    // The terrain height reference must stand where the altitude zero stands.
+    // The zero settles where the aircraft arms (inav_reset_altitude), which
+    // need not be where the GPS origin was set by the first fix - carrying
+    // the aircraft between the two would offset every height the terrain
+    // layers compute. So at the arming that settles the zero, navigation
+    // hands both layers the place to re-anchor at. Only the place: why and
+    // when the zero moves is not the terrain code's business
+    updateTerrainReferenceAnchor();
+
     // TERRAIN AGL HOLD gate - the single entry point for map terrain into the
     // altitude target path. Runs every cycle (also disarmed) so it engages,
     // freezes and disengages in the same place it commands

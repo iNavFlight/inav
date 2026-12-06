@@ -52,14 +52,40 @@
 
 // Home terrain height, latched once the GPS origin is known and re-latched if
 // the origin moves - the same relative datum the data layer uses for its own
-// AGL, so map-datum errors cancel (docs: C-2)
+// AGL, so map-datum errors cancel (docs: C-2). Navigation re-anchors the
+// reference where its altitude zero settles (terrainNavReanchorReference):
+// the map height then stands exactly where the zero stands, and carrying the
+// aircraft between the first fix and arming cannot offset the heights
 static bool homeHeightValid;
 static float homeHeightM;
 static int32_t homeHeightLat;
 static int32_t homeHeightLon;
+static bool anchorRequested;
+static gpsLocation_t anchorLocation;
+
+void terrainNavReanchorReference(const gpsLocation_t *where)
+{
+    anchorRequested = true;
+    anchorLocation = *where;
+    homeHeightValid = false;
+}
 
 static bool terrainNavUpdateHomeHeight(void)
 {
+    if (anchorRequested) {
+        // The anchored reference: read the map where navigation put the
+        // anchor. The block under the aircraft is kept cached by the data
+        // layer's own per-tick height reads, so this answers from cache
+        if (!homeHeightValid) {
+            float heightM;
+            if (terrainNavGetHeightAtLocation(&anchorLocation, &heightM)) {
+                homeHeightM = heightM;
+                homeHeightValid = true;
+            }
+        }
+        return homeHeightValid;
+    }
+
     if (!posControl.gpsOrigin.valid) {
         homeHeightValid = false;
         return false;

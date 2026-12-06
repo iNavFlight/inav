@@ -83,6 +83,19 @@ static struct {
     .homeLocation = {.lat = 0, .lon = 0},
 };
 
+// Navigation re-anchors the height reference where its altitude zero
+// settles (at arming, per inav_reset_altitude). Only a location arrives
+// here - why and when the zero moves stays navigation's business
+static bool homeAnchorRequested = false;
+static gpsLocation_t homeAnchorLocation;
+
+void terrainReanchorReference(const gpsLocation_t *where)
+{
+    homeAnchorRequested = true;
+    homeAnchorLocation = *where;
+    terrainHomePos.homeAltitudeFound = false;
+}
+
 /**
  * @brief Get the height above mean sea level (AMSL) in meters for a given GPS location.
  */
@@ -154,18 +167,20 @@ void terrainUpdateTask(timeUs_t currentTimeUs)
         return;
     }
 
-    if(ARMING_FLAG(ARMED) && terrainHomePos.homeAltitudeFound == false){
+    if(ARMING_FLAG(ARMED) && terrainHomePos.homeAltitudeFound == false && !homeAnchorRequested){
         //vehicle is armed and we don't have loaded values for home position, don't try load from SD card durting flight if we are not sure SD it's possible to load data
+        //(a re-anchor at arming is the exception: its block sits under the aircraft and is kept cached by the per-tick height reads below)
         return;
     }
 
     /////////////////////////////////////////////////////////////////////////////////////////////////////
-    //try to find home altitude to home offset
-    if(terrainHomePos.homeAltitudeFound == false && posControl.gpsOrigin.valid && (posControl.gpsOrigin.lat != terrainHomePos.homeLocation.lat || posControl.gpsOrigin.lon != terrainHomePos.homeLocation.lon)) {
+    //try to find the height reference: the re-anchor location when navigation gave one, the GPS origin otherwise
+    if(terrainHomePos.homeAltitudeFound == false
+       && (homeAnchorRequested || (posControl.gpsOrigin.valid && (posControl.gpsOrigin.lat != terrainHomePos.homeLocation.lat || posControl.gpsOrigin.lon != terrainHomePos.homeLocation.lon)))) {
 
         gpsLocation_t homeLoc = {
-                .lat = posControl.gpsOrigin.lat,
-                .lon = posControl.gpsOrigin.lon,
+                .lat = homeAnchorRequested ? homeAnchorLocation.lat : posControl.gpsOrigin.lat,
+                .lon = homeAnchorRequested ? homeAnchorLocation.lon : posControl.gpsOrigin.lon,
         };
 
         float heightASLHome = getHeightAmslMeters(&homeLoc);
@@ -173,8 +188,8 @@ void terrainUpdateTask(timeUs_t currentTimeUs)
         if(heightASLHome != TERRAIN_STATUS_NO_AMSL_DATA){
             terrainHomePos.homeAltitudeFound = true;
             terrainHomePos.homeAltitudeM = heightASLHome;
-            terrainHomePos.homeLocation.lat = posControl.gpsOrigin.lat;
-            terrainHomePos.homeLocation.lon = posControl.gpsOrigin.lon;
+            terrainHomePos.homeLocation.lat = homeLoc.lat;
+            terrainHomePos.homeLocation.lon = homeLoc.lon;
         }
     }
     /////////////////////////////////////////////////////////////////////////////////////////////////////

@@ -161,6 +161,11 @@ PG_DECLARE(terrainConfig_t, terrainConfig);
 
 void terrainInit(void);
 void terrainUpdateTask(timeUs_t currentTimeUs);
+// Re-anchor the height reference at this location. Called by navigation when
+// its altitude zero settles (at arming, per inav_reset_altitude) - the layer
+// only receives the place, never the reason
+void terrainReanchorReference(const gpsLocation_t *where);
+
 int32_t terrainGetLastAMSL(void);
 // Terrain height (m AMSL, map datum) at any location, straight from the block cache;
 // TERRAIN_STATUS_NO_AMSL_DATA when the block is not loaded yet (a read gets scheduled)

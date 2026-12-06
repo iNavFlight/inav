@@ -44,6 +44,12 @@ typedef struct {
     uint8_t samplesMissed;  // points that had no terrain data (loads were scheduled)
 } terrainNavLookaheadResult_t;
 
+// Re-anchor the height reference at this location. Called by navigation when
+// its altitude zero settles (at arming, per inav_reset_altitude): the map is
+// re-read there, so the reference stands exactly where the zero stands. The
+// terrain code never learns why - navigation only says where
+void terrainNavReanchorReference(const gpsLocation_t *where);
+
 // True only while terrain data is usable: module enabled, no IO failure
 // latched, home anchor found and data fresher than TERRAIN_NO_DATA_DELAY_MS
 bool terrainNavIsHealthy(void);
