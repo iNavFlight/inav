@@ -168,3 +168,5 @@
 
 #define MSP2_INAV_SERIAL_PADS                   0x2236
 #define MSP2_INAV_SET_SERIAL_PAD                0x2237
+
+#define MSP2_INAV_I2C_BUSES                     0x2238  //out message  I2C buses the board started, then the sensors detected on them

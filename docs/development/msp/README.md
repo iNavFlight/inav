@@ -474,6 +474,7 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 [8756 - MSP2_INAV_ESC_SRXL2_CALIBRATE](#msp2_inav_esc_srxl2_calibrate)  
 [8758 - MSP2_INAV_SERIAL_PADS](#msp2_inav_serial_pads)  
 [8759 - MSP2_INAV_SET_SERIAL_PAD](#msp2_inav_set_serial_pad)  
+[8760 - MSP2_INAV_I2C_BUSES](#msp2_inav_i2c_buses)  
 [12288 - MSP2_BETAFLIGHT_BIND](#msp2_betaflight_bind)  
 [12289 - MSP2_RX_BIND](#msp2_rx_bind)  
 
@@ -5052,6 +5053,24 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 **Reply Payload:** **None**  
 
 **Notes:** Requires USE_SERIAL_PADS. Returns an error for a pad `MSP2_INAV_SERIAL_PADS` does not list for that pin. A pad already chosen for another pin is taken from it. Takes effect after a save and reboot; a motor or servo the mixer drives on the chosen pad blocks arming with a PWM output error.
+
+## <a id="msp2_inav_i2c_buses"></a>`MSP2_INAV_I2C_BUSES (8760 / 0x2238)`
+**Description:** Lists the I2C buses the board started and the sensors detected on each.  
+
+**Request Payload:** **None**  
+  
+**Reply Payload:**
+|Field|C Type|Repeats|Size (Bytes)|Units|Description|
+|---|---|---|---|---|---|
+| `busCount` | `uint8_t` | - | 1 | - | Number of I2C buses the target enables (`USE_I2C_DEVICE_n`) that were started; a bus sharing its pins with a UART in use is left out, and a software I2C bus is reported as I2C1 with bit 7 set. |
+| `bus` | `uint8_t` | busCount | 1 | [I2CDevice](https://github.com/iNavFlight/inav/wiki/Enums-reference#enum-i2cdevice) | Bus (`I2CDevice`): 0 is I2C1. Bit 7 set marks a software I2C bus. |
+| `sensorCount` | `uint8_t` | - | 1 | - | Number of detected sensors that sit on an I2C bus. |
+| `bus` | `uint8_t` | sensorCount | 1 | [I2CDevice](https://github.com/iNavFlight/inav/wiki/Enums-reference#enum-i2cdevice) | Bus the sensor is on (`I2CDevice`), with bit 7 set on a software I2C bus. |
+| `address` | `uint8_t` | sensorCount | 1 | - | 7-bit I2C address. |
+| `sensor` | `uint8_t` | sensorCount | 1 | [sensorIndex_e](https://github.com/iNavFlight/inav/wiki/Enums-reference#enum-sensorindex_e) | Sensor role (`sensorIndex_e`). |
+| `hardware` | `uint8_t` | sensorCount | 1 | - | Detected hardware, a value of the role's `*_hardware` setting (`acc_hardware`, `baro_hardware`, `mag_hardware`, `rangefinder_hardware`, `pitot_hardware`). |
+
+**Notes:** Requires USE_I2C. Lists the accelerometer, barometer, compass, rangefinder and pitot sensors; other I2C devices (temperature sensors, OLED display) are not listed.
 
 ## <a id="msp2_betaflight_bind"></a>`MSP2_BETAFLIGHT_BIND (12288 / 0x3000)`
 **Description:** Initiates the receiver binding procedure for supported serial protocols (CRSF, SRXL2).  

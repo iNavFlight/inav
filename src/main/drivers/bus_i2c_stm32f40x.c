@@ -138,7 +138,7 @@ static void i2cDebugPublish(void)
     DEBUG_SET(DEBUG_I2C, 7, i2cStats.startCallUs);
 }
 
-static i2cDevice_t i2cHardwareMap[] = {
+static i2cDevice_t i2cHardwareMap[I2CDEV_COUNT] = {
     { .dev = I2C1, .scl = IO_TAG(I2C1_SCL), .sda = IO_TAG(I2C1_SDA), .rcc = RCC_APB1(I2C1), .speed = I2C_SPEED_400KHZ, .ev_irq = I2C1_EV_IRQn, .er_irq = I2C1_ER_IRQn },
     { .dev = I2C2, .scl = IO_TAG(I2C2_SCL), .sda = IO_TAG(I2C2_SDA), .rcc = RCC_APB1(I2C2), .speed = I2C_SPEED_400KHZ, .ev_irq = I2C2_EV_IRQn, .er_irq = I2C2_ER_IRQn },
     { .dev = I2C3, .scl = IO_TAG(I2C3_SCL), .sda = IO_TAG(I2C3_SDA), .rcc = RCC_APB1(I2C3), .speed = I2C_SPEED_400KHZ, .ev_irq = I2C3_EV_IRQn, .er_irq = I2C3_ER_IRQn },
@@ -237,11 +237,14 @@ static void i2cServiceReset(I2CDevice device)
     i2cHandleHardwareFailure(device);                                           // i2cInit() clears needsReset with the rest of the state
 }
 
-void i2cSetSpeed(uint8_t speed)
+void i2cSetSpeed(I2CDevice device, uint8_t speed)
 {
-    for (unsigned int i = 0; i < ARRAYLEN(i2cHardwareMap); i++) {
-        i2cHardwareMap[i].speed = speed;
-    }
+    i2cHardwareMap[device].speed = speed;
+}
+
+bool i2cIsInitialised(I2CDevice device)
+{
+    return busState[device].initialized;
 }
 
 void i2cInit(I2CDevice device)
@@ -288,6 +291,10 @@ void i2cInit(I2CDevice device)
 
         case I2C_SPEED_800KHZ:
             i2cInit.I2C_ClockSpeed = 800000;
+            break;
+
+        case I2C_SPEED_1000KHZ:
+            i2cInit.I2C_ClockSpeed = 1000000;
             break;
 
         case I2C_SPEED_100KHZ:
