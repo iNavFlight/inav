@@ -184,7 +184,7 @@ void autotuneFixedWingUpdate(const flight_dynamics_index_t axis, float desiredRa
 
     const timeMs_t currentTimeMs = millis();
     static timeMs_t previousSampleTimeMs[XYZ_AXIS_COUNT] = { 0 };
-    const timeDelta_t timeSincePreviousSample = currentTimeMs - previousSampleTimeMs[axis];
+    const timeMs_t timeSincePreviousSample = currentTimeMs - previousSampleTimeMs[axis];
 
     // Use different max rate in ANLGE mode
     if (FLIGHT_MODE(ANGLE_MODE)) {

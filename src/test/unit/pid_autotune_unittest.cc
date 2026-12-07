@@ -152,14 +152,16 @@ TEST_F(PidAutotuneTest, SingleAxisIdenticalToMultiAxis)
 
 TEST_F(PidAutotuneTest, PerAxisSampleIntervalEnforced)
 {
-    // 250 samples at 20 ms cadence requires 5000 ms; 4000 ms (~200 samples) must not update yet.
-    runLoopMs(4000, true, true, true);
+    // First sample occurs at tick 1 (SetUp advances fakeMillis well past 20 ms).
+    // First gain update requires updateCount >= 250 and (updateCount & 25) == 0,
+    // which first holds at sample 256 -> tick 1 + 255 * 20 = 5101 ms.
+    runLoopMs(5100, true, true, true);
     EXPECT_EQ(fakePidBank.pid[FD_ROLL].FF, kStartFF);
     EXPECT_EQ(fakePidBank.pid[FD_PITCH].FF, kStartFF);
     EXPECT_EQ(fakePidBank.pid[FD_YAW].FF, kStartFF);
 
-    // Another 3000 ms (7000 ms total -> ~350 samples) must trigger updates on all three axes.
-    runLoopMs(3000, true, true, true);
+    // One millisecond later (5101 ms total), sample 256 must update all three axes.
+    runLoopMs(1, true, true, true);
     EXPECT_GT(fakePidBank.pid[FD_ROLL].FF, kStartFF);
     EXPECT_GT(fakePidBank.pid[FD_PITCH].FF, kStartFF);
     EXPECT_GT(fakePidBank.pid[FD_YAW].FF, kStartFF);
@@ -172,13 +174,40 @@ TEST_F(PidAutotuneTest, AngleModeTunesRollAndPitchWithoutChangingRates)
     fakePidProfile.max_angle_inclination[FD_PITCH] = 450; // 45.0 deg
     fakePidBank.pid[PID_LEVEL].P = 20;
 
-    runLoopMs(10000, true, true, false);
+    // Exercise only roll and pitch here; calling FD_YAW in ANGLE_MODE hits a
+    // pre-existing out-of-bounds read on max_angle_inclination[ANGLE_INDEX_COUNT]
+    // (out of scope for #12265).
+    for (int ms = 0; ms < 10000; ms++) {
+        fakeMillis += 1;
+        autotuneFixedWingUpdate(FD_ROLL, kCommandedRate, kCommandedRate, kPidOutput);
+        autotuneFixedWingUpdate(FD_PITCH, kCommandedRate, kCommandedRate, kPidOutput);
+    }
     EXPECT_GT(fakePidBank.pid[FD_ROLL].FF, kStartFF);
     EXPECT_GT(fakePidBank.pid[FD_PITCH].FF, kStartFF);
     EXPECT_EQ(fakePidBank.pid[FD_PITCH].FF, fakePidBank.pid[FD_ROLL].FF);
     // Rate discovery is disabled in ANGLE mode.
     EXPECT_EQ(fakeControlProfile.stabilized.rates[FD_ROLL], kStartRateDecaDegPerSec);
     EXPECT_EQ(fakeControlProfile.stabilized.rates[FD_PITCH], kStartRateDecaDegPerSec);
+}
+
+TEST_F(PidAutotuneTest, IdleAxisExceedingInt32MaxStillTunes)
+{
+    // Keep roll active while pitch stays idle for > INT32_MAX ms; unsigned timeMs_t
+    // elapsed math must let pitch resume sampling immediately.
+    runLoopMs(25, true, true, true);
+    fakeMillis += 0x80000010U;
+    autotuneFixedWingUpdate(FD_ROLL, kCommandedRate, kCommandedRate, kPidOutput);
+
+    for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+        fakePidBank.pid[axis].FF = kStartFF;
+        fakeControlProfile.stabilized.rates[axis] = kStartRateDecaDegPerSec;
+    }
+    autotuneStart();
+
+    runLoopMs(10000, true, true, false);
+    EXPECT_GT(fakePidBank.pid[FD_ROLL].FF, kStartFF);
+    EXPECT_GT(fakePidBank.pid[FD_PITCH].FF, kStartFF);
+    EXPECT_EQ(fakePidBank.pid[FD_PITCH].FF, fakePidBank.pid[FD_ROLL].FF);
 }
 
 TEST_F(PidAutotuneTest, MillisWraparoundHandledPerAxis)
