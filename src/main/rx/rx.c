@@ -281,16 +281,17 @@ void rxInit(void)
 
     // Initialize ARM switch to OFF position when arming via switch is defined
     for (int i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
-        if (modeActivationConditions(i)->modeId == BOXARM && IS_RANGE_USABLE(&modeActivationConditions(i)->range)) {
+        const modeActivationCondition_t *mac = modeActivationConditions(i);
+        if (mac->modeId == BOXARM && mac->auxChannelIndex < MAX_AUX_CHANNEL_COUNT && IS_RANGE_USABLE(&mac->range)) {
             // ARM switch is defined, determine an OFF value
             uint16_t value;
-            if (modeActivationConditions(i)->range.startStep > 0) {
-                value = MODE_STEP_TO_CHANNEL_VALUE((modeActivationConditions(i)->range.startStep - 1));
+            if (mac->range.startStep > 0) {
+                value = MODE_STEP_TO_CHANNEL_VALUE((mac->range.startStep - 1));
             } else {
-                value = MODE_STEP_TO_CHANNEL_VALUE((modeActivationConditions(i)->range.endStep + 1));
+                value = MODE_STEP_TO_CHANNEL_VALUE((mac->range.endStep + 1));
             }
             // Initialize ARM AUX channel to OFF value
-            rcChannel_t *armChannel = &rcChannels[modeActivationConditions(i)->auxChannelIndex + NON_AUX_CHANNEL_COUNT];
+            rcChannel_t *armChannel = &rcChannels[mac->auxChannelIndex + NON_AUX_CHANNEL_COUNT];
             armChannel->raw = value;
             armChannel->data = value;
         }

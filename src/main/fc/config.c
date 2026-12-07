@@ -264,6 +264,8 @@ void validateAndFixConfig(void)
     // Ensure sane values of navConfig settings
     validateNavConfig();
 
+    validateAndFixModeActivationConditions();
+
     // Limitations of different protocols
 #if !defined(USE_DSHOT)
     // Named explicitly rather than tested as "above BRUSHED". This is a DSHOT
