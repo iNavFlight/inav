@@ -109,6 +109,12 @@ float fwOffLegCm(float px, float py, float qx, float qy, float ux, float uy)
     return (px - qx) * (-uy) + (py - qy) * ux;
 }
 
+// Signed along-track position [cm] of p ahead of q on the line with unit direction (ux, uy)
+float fwAlongLegCm(float px, float py, float qx, float qy, float ux, float uy)
+{
+    return (px - qx) * ux + (py - qy) * uy;
+}
+
 // Ground distance covered while the roll-in ramp builds the bank (k calibrated in flight)
 float fwRollInLeadCm(float v, float tMs)
 {
