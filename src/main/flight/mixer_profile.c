@@ -559,7 +559,8 @@ static void resetTransitionScales(void)
     mixerProfileAT.blendToFw = 0.0f;
     mixerProfileAT.pusherScale = 0.0f;
     mixerProfileAT.liftScale = 1.0f;
-    mixerProfileAT.mcAuthorityScale = 1.0f;
+    mixerProfileAT.mcAuthorityScale = mixerProfileAT.tailSitterAuthorityRecovering ?
+        mixerATGetTailSitterMcAuthorityScale() : 1.0f;
     mixerProfileAT.fwAuthorityScale = 1.0f;
     mixerProfileAT.postSwitchFadeProgress = 0.0f;
     mixerProfileAT.postSwitchFadeInitialScale = 0.0f;
@@ -833,6 +834,7 @@ static void abortTransition(const bool byAirspeedTimeout, const bool directSwitc
     const bool wasActive = mixerProfileAT.phase != MIXERAT_PHASE_IDLE;
     const bool hotSwitchAlreadyDone = mixerProfileAT.hotSwitchDone;
     const float tailSitterAuthority = mixerATGetTailSitterMcAuthorityScale();
+    const bool wasRecoveringTailSitterAuthority = mixerProfileAT.tailSitterAuthorityRecovering;
     const bool recoverTailSitterAuthority = ARMING_FLAG(ARMED) && tailSitterAuthority < 1.0f;
     const uint32_t servoHandoffMask = (wasActive && !hotSwitchAlreadyDone && !directSwitchAbort &&
         !mixerProfileAT.tailSitterManualTransition) ?
@@ -866,8 +868,12 @@ static void abortTransition(const bool byAirspeedTimeout, const bool directSwitc
     resetTransitionScales();
     mixerProfileAT.tailSitterAuthorityEnabled = false;
     mixerProfileAT.tailSitterAuthorityRecovering = recoverTailSitterAuthority;
-    mixerProfileAT.tailSitterAuthorityStartScale = tailSitterAuthority;
-    mixerProfileAT.tailSitterAuthorityStartTime = millis();
+    // Cancelling an already completed capture must not keep restarting recovery.
+    if (!wasRecoveringTailSitterAuthority) {
+        mixerProfileAT.tailSitterAuthorityStartScale = tailSitterAuthority;
+        mixerProfileAT.tailSitterAuthorityStartTime = millis();
+    }
+    mixerProfileAT.mcAuthorityScale = recoverTailSitterAuthority ? tailSitterAuthority : 1.0f;
 
     if (servoHandoffMask != 0) {
         startServoHandoffFade();
@@ -1070,11 +1076,15 @@ static bool updateTailSitterToMcCapture(void)
         return false;
     }
 
-    if (mixerATGetTailSitterMcAuthorityScale() < 1.0f) {
-        return false;
-    }
-
+    const float authority = mixerATGetTailSitterMcAuthorityScale();
     completeTransition();
+    if (ARMING_FLAG(ARMED) && authority < 1.0f) {
+        // Release the transition pitch target on attitude confirmation, but
+        // continue the same authority ramp from the original hot-switch time.
+        mixerProfileAT.tailSitterAuthorityStartScale = systemConfig()->vtolTransitionMcAuthorityMinPercent / 100.0f;
+        mixerProfileAT.tailSitterAuthorityRecovering = true;
+        mixerProfileAT.mcAuthorityScale = authority;
+    }
     return true;
 }
 
@@ -1431,6 +1441,8 @@ void outputProfileUpdateTask(timeUs_t currentTimeUs)
     const bool completedAutoSessionOwnsProfileSwitch = mixerTransitionCompletedAutoSessionOwnsProfileSwitch(
         manualTransitionSessionMode,
         mixerProfileAT.hotSwitchDone,
+        autotransitionAlways,
+        transitionModeActive,
         currentMixerProfileIndex,
         requestedProfileIndex);
     const bool profileSwitchShouldStartAutoTransition = mixerTransitionProfileSwitchShouldStartAutoTransition(

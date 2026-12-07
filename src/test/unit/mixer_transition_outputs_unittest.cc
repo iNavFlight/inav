@@ -79,6 +79,7 @@ protected:
         now = 1000;
         armingFlags = 0;
         flightModeFlags = 0;
+        debugMode = DEBUG_NONE;
         rcTransition = false;
         rcProfile2 = false;
         validAirspeed = false;
@@ -118,6 +119,29 @@ protected:
         mixerConfigInit();
         rcProfile2 = true;
     }
+
+    void finishEarlyTailsitterCapture(bool always = true)
+    {
+        tailSitter();
+        currentMixerConfig.vtolTransitionScaleRampTimeMs = 2000;
+        systemConfigMutable()->vtolTransitionMcAuthorityMinPercent = 20;
+        systemConfigMutable()->vtolAutotransitionAlways = always;
+        rcProfile2 = always;
+        rcTransition = !always;
+        outputProfileUpdateTask(0);
+        now += 700;
+        outputProfileUpdateTask(0);
+        ASSERT_EQ(MIXERAT_PHASE_TAILSITTER_TO_MC_CAPTURE, mixerProfileAT.phase);
+        attitude.values.pitch = 450;
+        now += 100;
+        outputProfileUpdateTask(0);
+        now += 300;
+        mixerATUpdateOutputs();
+        outputProfileUpdateTask(0);
+        ASSERT_EQ(MIXERAT_PHASE_IDLE, mixerProfileAT.phase);
+        ASSERT_TRUE(mixerProfileAT.tailSitterAuthorityRecovering);
+        ASSERT_NEAR(0.36f, mixerATGetTailSitterMcAuthorityScale(), 0.00001f);
+    }
 };
 
 TEST_F(MixerTransitionOutputsTest, ManualRampUpdatesBetweenSlowOwnerTicksWithoutSwitching)
@@ -151,12 +175,524 @@ TEST_F(MixerTransitionOutputsTest, TailsitterCaptureUsesFwRampNotTargetMcRamp)
     mixerATUpdateOutputs();
     mixerATUpdateState(MIXERAT_REQUEST_MANUAL_TO_MC);
     EXPECT_FLOAT_EQ(0.7f, mixerATGetTailSitterMcAuthorityScale());
-    EXPECT_EQ(MIXERAT_PHASE_TAILSITTER_TO_MC_CAPTURE, mixerProfileAT.phase);
+    EXPECT_EQ(MIXERAT_PHASE_IDLE, mixerProfileAT.phase);
+    EXPECT_TRUE(mixerProfileAT.tailSitterAuthorityRecovering);
     now += 350;
     mixerATUpdateOutputs();
     mixerATUpdateState(MIXERAT_REQUEST_MANUAL_TO_MC);
     EXPECT_EQ(MIXERAT_PHASE_IDLE, mixerProfileAT.phase);
     EXPECT_FLOAT_EQ(1.0f, mixerATGetTailSitterMcAuthorityScale());
+}
+
+TEST_F(MixerTransitionOutputsTest, EarlyCaptureLeavesOriginalAuthorityDeadlineAndNoTransitionMixing)
+{
+    finishEarlyTailsitterCapture();
+    ASSERT_FALSE(HasFatalFailure());
+    EXPECT_FALSE(isMixerTransitionMixing);
+    EXPECT_FALSE(mixerATIsActive());
+    EXPECT_TRUE(mixerATOutputsAreSettling());
+    const timeMs_t hotSwitchTime = mixerProfileAT.tailSitterAuthorityStartTime;
+    for (unsigned elapsed = 500; elapsed <= 2000; elapsed += 100) {
+        now = hotSwitchTime + elapsed;
+        mixerATUpdateOutputs();
+        mixerATUpdateState(MIXERAT_REQUEST_NONE);
+        outputProfileUpdateTask(0);
+        EXPECT_EQ(1, currentMixerProfileIndex);
+        EXPECT_FALSE(isMixerTransitionMixing);
+        EXPECT_NEAR(0.2f + 0.8f * elapsed / 2000, mixerATGetTailSitterMcAuthorityScale(), 0.00001f);
+        EXPECT_NEAR(mixerATGetTailSitterMcAuthorityScale(), mixerProfileAT.mcAuthorityScale, 0.00001f);
+    }
+    EXPECT_FALSE(mixerATOutputsAreSettling());
+}
+
+TEST_F(MixerTransitionOutputsTest, RepeatedAbortAfterCaptureDoesNotRestartAuthorityRecovery)
+{
+    finishEarlyTailsitterCapture();
+    ASSERT_FALSE(HasFatalFailure());
+    const timeMs_t hotSwitchTime = mixerProfileAT.tailSitterAuthorityStartTime;
+    for (unsigned elapsed = 500; elapsed <= 2000; elapsed += 100) {
+        now = hotSwitchTime + elapsed;
+        mixerATUpdateState(MIXERAT_REQUEST_ABORT);
+        mixerATUpdateOutputs();
+        EXPECT_EQ(1, currentMixerProfileIndex);
+        EXPECT_EQ(hotSwitchTime, mixerProfileAT.tailSitterAuthorityStartTime);
+        EXPECT_NEAR(0.2f + 0.8f * elapsed / 2000, mixerATGetTailSitterMcAuthorityScale(), 0.00001f);
+    }
+    EXPECT_FALSE(mixerProfileAT.tailSitterAuthorityRecovering);
+}
+
+TEST_F(MixerTransitionOutputsTest, FwSwitchDuringPostCaptureRecoveryDoesNotWaitOrJumpAuthority)
+{
+    finishEarlyTailsitterCapture();
+    ASSERT_FALSE(HasFatalFailure());
+    const float before = mixerATGetTailSitterMcAuthorityScale();
+    rcProfile2 = false;
+    outputProfileUpdateTask(0);
+    EXPECT_EQ(MIXERAT_PHASE_TRANSITIONING, mixerProfileAT.phase);
+    EXPECT_FLOAT_EQ(before, mixerATGetTailSitterMcAuthorityScale());
+    now += 700;
+    outputProfileUpdateTask(0);
+    EXPECT_EQ(0, currentMixerProfileIndex);
+    EXPECT_EQ(MIXERAT_PHASE_IDLE, mixerProfileAT.phase);
+    EXPECT_FALSE(mixerProfileAT.tailSitterAuthorityRecovering);
+    EXPECT_FALSE(isMixerTransitionMixing);
+    EXPECT_FLOAT_EQ(1.0f, mixerATGetTailSitterMcAuthorityScale());
+}
+
+TEST_F(MixerTransitionOutputsTest, AbortReversalAfterCaptureRecoversFromCurrentScale)
+{
+    finishEarlyTailsitterCapture();
+    ASSERT_FALSE(HasFatalFailure());
+    rcProfile2 = false;
+    outputProfileUpdateTask(0);
+    now += 200;
+    mixerATUpdateOutputs();
+    const float before = mixerATGetTailSitterMcAuthorityScale();
+    rcProfile2 = true;
+    outputProfileUpdateTask(0);
+    EXPECT_EQ(MIXERAT_PHASE_IDLE, mixerProfileAT.phase);
+    EXPECT_EQ(1, currentMixerProfileIndex);
+    EXPECT_FLOAT_EQ(before, mixerATGetTailSitterMcAuthorityScale());
+    now += 700;
+    mixerATUpdateOutputs();
+    EXPECT_FLOAT_EQ(1.0f, mixerATGetTailSitterMcAuthorityScale());
+}
+
+TEST_F(MixerTransitionOutputsTest, DirectFwSwitchAfterCaptureClearsRecoveryImmediately)
+{
+    finishEarlyTailsitterCapture();
+    ASSERT_FALSE(HasFatalFailure());
+    systemConfigMutable()->vtolAutotransitionAlways = false;
+    rcProfile2 = false;
+    outputProfileUpdateTask(0);
+    EXPECT_EQ(0, currentMixerProfileIndex);
+    EXPECT_FALSE(mixerProfileAT.tailSitterAuthorityRecovering);
+    EXPECT_FLOAT_EQ(1.0f, mixerATGetTailSitterMcAuthorityScale());
+    EXPECT_FALSE(isMixerTransitionMixing);
+}
+
+TEST_F(MixerTransitionOutputsTest, FailsafeAfterCaptureDoesNotCancelOrRestartRecovery)
+{
+    finishEarlyTailsitterCapture();
+    ASSERT_FALSE(HasFatalFailure());
+    const timeMs_t hotSwitchTime = mixerProfileAT.tailSitterAuthorityStartTime;
+    flightModeFlags = FAILSAFE_MODE;
+    rcProfile2 = false;
+    for (unsigned elapsed = 500; elapsed <= 2000; elapsed += 100) {
+        now = hotSwitchTime + elapsed;
+        mixerATUpdateOutputs();
+        outputProfileUpdateTask(0);
+        EXPECT_EQ(1, currentMixerProfileIndex);
+        EXPECT_FALSE(isMixerTransitionMixing);
+        EXPECT_NEAR(0.2f + 0.8f * elapsed / 2000, mixerATGetTailSitterMcAuthorityScale(), 0.00001f);
+    }
+    EXPECT_FALSE(mixerProfileAT.tailSitterAuthorityRecovering);
+}
+
+TEST_F(MixerTransitionOutputsTest, DisarmAfterCaptureClearsRecoveryBeforeRearm)
+{
+    finishEarlyTailsitterCapture();
+    ASSERT_FALSE(HasFatalFailure());
+    armingFlags = 0;
+    outputProfileUpdateTask(0);
+    armingFlags = ARMED;
+    outputProfileUpdateTask(0);
+    EXPECT_EQ(1, currentMixerProfileIndex);
+    EXPECT_FALSE(mixerProfileAT.tailSitterAuthorityRecovering);
+    EXPECT_FLOAT_EQ(1.0f, mixerATGetTailSitterMcAuthorityScale());
+    EXPECT_FALSE(isMixerTransitionMixing);
+}
+
+TEST_F(MixerTransitionOutputsTest, HeldMiddleSwitchDoesNotReenterCaptureDuringRecovery)
+{
+    finishEarlyTailsitterCapture(false);
+    ASSERT_FALSE(HasFatalFailure());
+    now += 100;
+    outputProfileUpdateTask(0);
+    EXPECT_EQ(1, currentMixerProfileIndex);
+    EXPECT_EQ(MIXERAT_PHASE_IDLE, mixerProfileAT.phase);
+    EXPECT_FALSE(isMixerTransitionMixing);
+    EXPECT_TRUE(mixerProfileAT.tailSitterAuthorityRecovering);
+    // An explicit return to the FW endpoint after completed capture remains direct.
+    rcTransition = false;
+    outputProfileUpdateTask(0);
+    EXPECT_EQ(0, currentMixerProfileIndex);
+    EXPECT_FALSE(mixerProfileAT.tailSitterAuthorityRecovering);
+    EXPECT_FALSE(isMixerTransitionMixing);
+}
+
+TEST_F(MixerTransitionOutputsTest, DynamicOffFwReversalAfterCaptureKeepsContinuousAuthority)
+{
+    mixerProfilesMutable(1)->mixer_config.vtolTransitionDynamicMixer = false;
+    finishEarlyTailsitterCapture();
+    ASSERT_FALSE(HasFatalFailure());
+    rcProfile2 = false;
+    outputProfileUpdateTask(0);
+    EXPECT_EQ(MIXERAT_PHASE_TRANSITIONING, mixerProfileAT.phase);
+    EXPECT_NEAR(0.36f, mixerATGetTailSitterMcAuthorityScale(), 0.00001f);
+    now += 100;
+    mixerATUpdateOutputs();
+    EXPECT_NEAR(0.392f, mixerATGetTailSitterMcAuthorityScale(), 0.00001f);
+    now += 600;
+    outputProfileUpdateTask(0);
+    EXPECT_EQ(0, currentMixerProfileIndex);
+    EXPECT_FALSE(mixerProfileAT.tailSitterAuthorityRecovering);
+    EXPECT_FLOAT_EQ(1.0f, mixerATGetTailSitterMcAuthorityScale());
+}
+
+TEST_F(MixerTransitionOutputsTest, CaptureAndIndependentRecoverySurviveClockWrap)
+{
+    now = UINT32_MAX - 1000;
+    finishEarlyTailsitterCapture();
+    ASSERT_FALSE(HasFatalFailure());
+    now += 1600;
+    mixerATUpdateOutputs();
+    outputProfileUpdateTask(0);
+    EXPECT_EQ(MIXERAT_PHASE_IDLE, mixerProfileAT.phase);
+    EXPECT_EQ(1, currentMixerProfileIndex);
+    EXPECT_FALSE(mixerProfileAT.tailSitterAuthorityRecovering);
+    EXPECT_FLOAT_EQ(1.0f, mixerATGetTailSitterMcAuthorityScale());
+}
+
+TEST_F(MixerTransitionOutputsTest, TransitionDebugReportsIndependentAuthorityRecovery)
+{
+    finishEarlyTailsitterCapture();
+    ASSERT_FALSE(HasFatalFailure());
+    debugMode = DEBUG_VTOL_TRANSITION;
+    now += 100;
+    mixerATUpdateOutputs();
+    outputProfileUpdateTask(0);
+    EXPECT_EQ(MIXERAT_PHASE_IDLE, debug[0]);
+    EXPECT_NE(0U, static_cast<uint32_t>(debug[2]) & (1U << 31));
+    EXPECT_EQ(0U, static_cast<uint32_t>(debug[2]) & ((1U << 2) | (1U << 3)));
+    EXPECT_EQ(400, debug[6] & 0xFFFF);
+}
+
+TEST_F(MixerTransitionOutputsTest, CompletedAuthorityDoesNotBypassPitchConfirmation)
+{
+    tailSitter();
+    currentMixerConfig.vtolTransitionScaleRampTimeMs = 100;
+    mixerATUpdateState(MIXERAT_REQUEST_MANUAL_TO_MC);
+    now += 700;
+    mixerATUpdateState(MIXERAT_REQUEST_MANUAL_TO_MC);
+    now += 100;
+    mixerATUpdateOutputs();
+    mixerATUpdateState(MIXERAT_REQUEST_MANUAL_TO_MC);
+    EXPECT_FLOAT_EQ(1.0f, mixerATGetTailSitterMcAuthorityScale());
+    EXPECT_EQ(MIXERAT_PHASE_TAILSITTER_TO_MC_CAPTURE, mixerProfileAT.phase);
+    attitude.values.pitch = 450;
+    mixerATUpdateState(MIXERAT_REQUEST_MANUAL_TO_MC);
+    now += 300;
+    mixerATUpdateState(MIXERAT_REQUEST_MANUAL_TO_MC);
+    EXPECT_EQ(MIXERAT_PHASE_IDLE, mixerProfileAT.phase);
+    EXPECT_FALSE(mixerProfileAT.tailSitterAuthorityRecovering);
+    EXPECT_FLOAT_EQ(1.0f, mixerATGetTailSitterMcAuthorityScale());
+}
+
+TEST_F(MixerTransitionOutputsTest, NavigationHandbackDuringRecoveryStillRequiresMatchingSwitch)
+{
+    const navigationFSMStateFlags_t owners[] = {NAV_AUTO_RTH, NAV_AUTO_WP, NAV_CTL_LAND};
+    const navigationFSMState_t states[] = {NAV_STATE_RTH_HEAD_HOME, NAV_STATE_WAYPOINT_IN_PROGRESS, NAV_STATE_RTH_LANDING};
+    for (unsigned i = 0; i < 3; i++) {
+        SCOPED_TRACE(i);
+        SetUp();
+        finishEarlyTailsitterCapture();
+        ASSERT_FALSE(HasFatalFailure());
+        const timeMs_t start = mixerProfileAT.tailSitterAuthorityStartTime;
+        testNavFlags = owners[i];
+        posControl.navState = states[i];
+        rcProfile2 = false;
+        now += 100;
+        mixerATUpdateOutputs();
+        outputProfileUpdateTask(0);
+        EXPECT_EQ(1, currentMixerProfileIndex);
+        EXPECT_FALSE(mixerATIsActive());
+        EXPECT_EQ(start, mixerProfileAT.tailSitterAuthorityStartTime);
+        EXPECT_NEAR(0.4f, mixerATGetTailSitterMcAuthorityScale(), 0.00001f);
+
+        testNavFlags = static_cast<navigationFSMStateFlags_t>(0);
+        posControl.navState = NAV_STATE_IDLE;
+        outputProfileUpdateTask(0);
+        rcTransition = true;
+        now += 100;
+        mixerATUpdateOutputs();
+        outputProfileUpdateTask(0);
+        EXPECT_FALSE(mixerATIsActive());
+        EXPECT_FALSE(isMixerTransitionMixing);
+        EXPECT_EQ(1, currentMixerProfileIndex);
+        EXPECT_NEAR(0.44f, mixerATGetTailSitterMcAuthorityScale(), 0.00001f);
+
+        rcTransition = false;
+        rcProfile2 = true;
+        outputProfileUpdateTask(0);
+        EXPECT_FALSE(mixerATIsActive());
+        rcProfile2 = false;
+        outputProfileUpdateTask(0);
+        EXPECT_EQ(MIXERAT_PHASE_TRANSITIONING, mixerProfileAT.phase);
+        EXPECT_EQ(MIXERAT_DIRECTION_TO_FW, mixerProfileAT.direction);
+        EXPECT_NEAR(0.44f, mixerATGetTailSitterMcAuthorityScale(), 0.00001f);
+    }
+}
+
+TEST_F(MixerTransitionOutputsTest, RejectedRequestsAndDirectSwitchDoNotDiscardRecovery)
+{
+    finishEarlyTailsitterCapture();
+    ASSERT_FALSE(HasFatalFailure());
+    const timeMs_t start = mixerProfileAT.tailSitterAuthorityStartTime;
+    for (const auto request : {MIXERAT_REQUEST_RTH, MIXERAT_REQUEST_MISSION_TO_FW, MIXERAT_REQUEST_NONE}) {
+        now += 100;
+        EXPECT_TRUE(mixerATUpdateState(request));
+        EXPECT_EQ(MIXERAT_PHASE_IDLE, mixerProfileAT.phase);
+        EXPECT_EQ(1, currentMixerProfileIndex);
+        EXPECT_TRUE(mixerProfileAT.tailSitterAuthorityRecovering);
+        EXPECT_EQ(start, mixerProfileAT.tailSitterAuthorityStartTime);
+        EXPECT_NEAR(0.2f + 0.8f * (now - start) / 2000, mixerATGetTailSitterMcAuthorityScale(), 0.00001f);
+    }
+    const float authority = mixerATGetTailSitterMcAuthorityScale();
+    EXPECT_FALSE(outputProfileDirectSwitchImmediate(-1));
+    EXPECT_EQ(1, currentMixerProfileIndex);
+    EXPECT_TRUE(mixerProfileAT.tailSitterAuthorityRecovering);
+    EXPECT_FLOAT_EQ(authority, mixerATGetTailSitterMcAuthorityScale());
+}
+
+TEST_F(MixerTransitionOutputsTest, NewCaptureDoesNotInheritPreviousRecoveryDeadline)
+{
+    mixerProfilesMutable(0)->mixer_config.vtolTransitionScaleRampTimeMs = 2000;
+    finishEarlyTailsitterCapture();
+    ASSERT_FALSE(HasFatalFailure());
+    const timeMs_t oldDeadline = mixerProfileAT.tailSitterAuthorityStartTime + 2000;
+    rcProfile2 = false;
+    outputProfileUpdateTask(0);
+    now += 700;
+    outputProfileUpdateTask(0);
+    ASSERT_EQ(0, currentMixerProfileIndex);
+    rcProfile2 = true;
+    outputProfileUpdateTask(0);
+    now += 700;
+    outputProfileUpdateTask(0);
+    ASSERT_EQ(MIXERAT_PHASE_TAILSITTER_TO_MC_CAPTURE, mixerProfileAT.phase);
+    ASSERT_EQ(1, currentMixerProfileIndex);
+    EXPECT_FLOAT_EQ(0.2f, mixerATGetTailSitterMcAuthorityScale());
+    const timeMs_t newStart = mixerProfileAT.tailSitterAuthorityStartTime;
+    ASSERT_LT(now, oldDeadline);
+    now += 100;
+    outputProfileUpdateTask(0);
+    now += 300;
+    mixerATUpdateOutputs();
+    outputProfileUpdateTask(0);
+    ASSERT_GT(now, oldDeadline);
+    EXPECT_EQ(MIXERAT_PHASE_IDLE, mixerProfileAT.phase);
+    EXPECT_TRUE(mixerProfileAT.tailSitterAuthorityRecovering);
+    EXPECT_NEAR(0.36f, mixerATGetTailSitterMcAuthorityScale(), 0.00001f);
+    now = newStart + 2000;
+    mixerATUpdateOutputs();
+    outputProfileUpdateTask(0);
+    EXPECT_FLOAT_EQ(1.0f, mixerATGetTailSitterMcAuthorityScale());
+    EXPECT_FALSE(mixerProfileAT.tailSitterAuthorityRecovering);
+}
+
+TEST_F(MixerTransitionOutputsTest, ImmediateEndpointReversalStartsInBothDirections)
+{
+    for (const bool tailsitter : {false, true}) {
+        for (const bool toMc : {false, true}) {
+            SCOPED_TRACE(::testing::Message() << "tailsitter=" << tailsitter << " toMc=" << toMc);
+            SetUp();
+            if (tailsitter) {
+                tailSitter();
+            }
+            if (!toMc) {
+                sourceMc();
+            }
+            systemConfigMutable()->vtolAutotransitionAlways = true;
+            rcProfile2 = toMc;
+            outputProfileUpdateTask(0);
+            ASSERT_EQ(MIXERAT_PHASE_TRANSITIONING, mixerProfileAT.phase);
+            now += 700;
+            outputProfileUpdateTask(0);
+            if (tailsitter && toMc) {
+                ASSERT_EQ(MIXERAT_PHASE_TAILSITTER_TO_MC_CAPTURE, mixerProfileAT.phase);
+                attitude.values.pitch = 450;
+                outputProfileUpdateTask(0);
+                now += 300;
+                outputProfileUpdateTask(0);
+            }
+            ASSERT_EQ(toMc ? 1 : 0, currentMixerProfileIndex);
+            ASSERT_EQ(MIXERAT_PHASE_IDLE, mixerProfileAT.phase);
+            const float authority = mixerATGetTailSitterMcAuthorityScale();
+            // Do not insert a task update to acknowledge the completed endpoint.
+            rcProfile2 = !toMc;
+            now += 1;
+            outputProfileUpdateTask(0);
+            EXPECT_EQ(MIXERAT_PHASE_TRANSITIONING, mixerProfileAT.phase);
+            EXPECT_EQ(toMc ? MIXERAT_DIRECTION_TO_FW : MIXERAT_DIRECTION_TO_MC, mixerProfileAT.direction);
+            EXPECT_EQ(toMc ? 1 : 0, currentMixerProfileIndex);
+            EXPECT_NEAR(authority, mixerATGetTailSitterMcAuthorityScale(), 0.002f);
+            now += 700;
+            outputProfileUpdateTask(0);
+            EXPECT_EQ(toMc ? 0 : 1, currentMixerProfileIndex);
+        }
+    }
+}
+
+TEST_F(MixerTransitionOutputsTest, EndpointReversalWaitsForLiftPusherFadeInBothDirections)
+{
+    for (const bool toMc : {false, true}) {
+        SCOPED_TRACE(toMc);
+        SetUp();
+        mixerProfilesMutable(0)->MotorMixers[0].throttle = 1.0f;
+        mixerProfilesMutable(1)->MotorMixers[1].throttle = 1.0f;
+        if (!toMc) {
+            sourceMc();
+        }
+        systemConfigMutable()->vtolAutotransitionAlways = true;
+        rcProfile2 = toMc;
+        outputProfileUpdateTask(0);
+        now += 700;
+        outputProfileUpdateTask(0);
+        ASSERT_EQ(MIXERAT_PHASE_POST_SWITCH_FADE, mixerProfileAT.phase);
+        ASSERT_EQ(toMc ? 1 : 0, currentMixerProfileIndex);
+        const timeMs_t fadeEnd = mixerProfileAT.postSwitchFadeStartTime + mixerProfileAT.postSwitchFadeDurationMs;
+        rcProfile2 = !toMc;
+        now = fadeEnd - 1;
+        outputProfileUpdateTask(0);
+        EXPECT_EQ(MIXERAT_PHASE_POST_SWITCH_FADE, mixerProfileAT.phase);
+        EXPECT_EQ(toMc ? 1 : 0, currentMixerProfileIndex);
+        now = fadeEnd;
+        outputProfileUpdateTask(0);
+        EXPECT_EQ(MIXERAT_PHASE_TRANSITIONING, mixerProfileAT.phase);
+        EXPECT_EQ(toMc ? MIXERAT_DIRECTION_TO_FW : MIXERAT_DIRECTION_TO_MC, mixerProfileAT.direction);
+        EXPECT_EQ(toMc ? 1 : 0, currentMixerProfileIndex);
+        EXPECT_FALSE(mixerProfileAT.aborted);
+    }
+}
+
+TEST_F(MixerTransitionOutputsTest, EndpointReversalBeforeHotSwitchStillAbortsInBothDirections)
+{
+    for (const bool toMc : {false, true}) {
+        SCOPED_TRACE(toMc);
+        SetUp();
+        tailSitter();
+        if (!toMc) {
+            sourceMc();
+        }
+        systemConfigMutable()->vtolAutotransitionAlways = true;
+        rcProfile2 = toMc;
+        outputProfileUpdateTask(0);
+        now += 300;
+        mixerATUpdateOutputs();
+        const float authority = mixerATGetTailSitterMcAuthorityScale();
+        rcProfile2 = !toMc;
+        outputProfileUpdateTask(0);
+        EXPECT_EQ(toMc ? 0 : 1, currentMixerProfileIndex);
+        EXPECT_EQ(MIXERAT_PHASE_IDLE, mixerProfileAT.phase);
+        EXPECT_TRUE(mixerProfileAT.aborted);
+        EXPECT_FALSE(isMixerTransitionMixing);
+        EXPECT_FLOAT_EQ(authority, mixerATGetTailSitterMcAuthorityScale());
+        now += 100;
+        outputProfileUpdateTask(0);
+        EXPECT_FALSE(mixerATIsActive());
+        rcProfile2 = toMc;
+        outputProfileUpdateTask(0);
+        EXPECT_EQ(MIXERAT_PHASE_TRANSITIONING, mixerProfileAT.phase);
+    }
+}
+
+TEST_F(MixerTransitionOutputsTest, AlwaysOnHeldMiddleAfterCaptureDoesNotReverseToStaleEndpoint)
+{
+    systemConfigMutable()->vtolAutotransitionAlways = true;
+    tailSitter();
+    rcTransition = true;
+    outputProfileUpdateTask(0);
+    now += 700;
+    outputProfileUpdateTask(0);
+    attitude.values.pitch = 450;
+    outputProfileUpdateTask(0);
+    now += 300;
+    outputProfileUpdateTask(0);
+    ASSERT_EQ(MIXERAT_PHASE_IDLE, mixerProfileAT.phase);
+    for (int tick = 0; tick < 10; tick++) {
+        now += 100;
+        mixerATUpdateOutputs();
+        outputProfileUpdateTask(0);
+        EXPECT_EQ(1, currentMixerProfileIndex);
+        EXPECT_FALSE(mixerATIsActive());
+        EXPECT_FALSE(isMixerTransitionMixing);
+    }
+    rcTransition = false;
+    outputProfileUpdateTask(0);
+    EXPECT_EQ(MIXERAT_PHASE_TRANSITIONING, mixerProfileAT.phase);
+    EXPECT_EQ(MIXERAT_DIRECTION_TO_FW, mixerProfileAT.direction);
+}
+
+TEST_F(MixerTransitionOutputsTest, ImmediateEndpointReversalCannotOverrideNavigationHandback)
+{
+    for (const bool toMc : {false, true}) {
+        for (const auto owner : {NAV_AUTO_RTH, NAV_AUTO_WP}) {
+            SCOPED_TRACE(::testing::Message() << "toMc=" << toMc << " owner=" << owner);
+            SetUp();
+            if (!toMc) {
+                sourceMc();
+            }
+            systemConfigMutable()->vtolAutotransitionAlways = true;
+            rcProfile2 = toMc;
+            outputProfileUpdateTask(0);
+            now += 700;
+            outputProfileUpdateTask(0);
+            ASSERT_EQ(MIXERAT_PHASE_IDLE, mixerProfileAT.phase);
+            ASSERT_EQ(toMc ? 1 : 0, currentMixerProfileIndex);
+            testNavFlags = owner;
+            posControl.navState = owner == NAV_AUTO_RTH ? NAV_STATE_RTH_HEAD_HOME : NAV_STATE_WAYPOINT_IN_PROGRESS;
+            rcProfile2 = !toMc;
+            outputProfileUpdateTask(0);
+            EXPECT_FALSE(mixerATIsActive());
+            testNavFlags = static_cast<navigationFSMStateFlags_t>(0);
+            posControl.navState = NAV_STATE_IDLE;
+            outputProfileUpdateTask(0);
+            EXPECT_FALSE(mixerATIsActive());
+            // Passing the matching profile bit through the middle is not an acknowledgement.
+            rcTransition = true;
+            rcProfile2 = toMc;
+            outputProfileUpdateTask(0);
+            EXPECT_FALSE(mixerATIsActive());
+            EXPECT_FALSE(isMixerTransitionMixing);
+            rcProfile2 = !toMc;
+            rcTransition = false;
+            outputProfileUpdateTask(0);
+            EXPECT_FALSE(mixerATIsActive());
+            EXPECT_EQ(toMc ? 1 : 0, currentMixerProfileIndex);
+            rcProfile2 = toMc;
+            outputProfileUpdateTask(0);
+            rcProfile2 = !toMc;
+            outputProfileUpdateTask(0);
+            EXPECT_EQ(MIXERAT_PHASE_TRANSITIONING, mixerProfileAT.phase);
+            EXPECT_EQ(toMc ? MIXERAT_DIRECTION_TO_FW : MIXERAT_DIRECTION_TO_MC, mixerProfileAT.direction);
+        }
+    }
+}
+
+TEST_F(MixerTransitionOutputsTest, InterruptedPitchConfirmationDoesNotCompleteEarlyCapture)
+{
+    tailSitter();
+    currentMixerConfig.vtolTransitionScaleRampTimeMs = 2000;
+    mixerATUpdateState(MIXERAT_REQUEST_MANUAL_TO_MC);
+    now += 700;
+    mixerATUpdateState(MIXERAT_REQUEST_MANUAL_TO_MC);
+    attitude.values.pitch = 450;
+    mixerATUpdateState(MIXERAT_REQUEST_MANUAL_TO_MC);
+    now += 200;
+    attitude.values.pitch = 551;
+    mixerATUpdateState(MIXERAT_REQUEST_MANUAL_TO_MC);
+    now += 100;
+    attitude.values.pitch = 450;
+    mixerATUpdateState(MIXERAT_REQUEST_MANUAL_TO_MC);
+    now += 200;
+    mixerATUpdateState(MIXERAT_REQUEST_MANUAL_TO_MC);
+    EXPECT_EQ(MIXERAT_PHASE_TAILSITTER_TO_MC_CAPTURE, mixerProfileAT.phase);
+    now += 100;
+    mixerATUpdateState(MIXERAT_REQUEST_MANUAL_TO_MC);
+    EXPECT_EQ(MIXERAT_PHASE_IDLE, mixerProfileAT.phase);
+    EXPECT_TRUE(mixerProfileAT.tailSitterAuthorityRecovering);
+    EXPECT_NEAR(0.58f, mixerATGetTailSitterMcAuthorityScale(), 0.00001f);
 }
 
 TEST_F(MixerTransitionOutputsTest, CaptureReversalDoesNotJumpAuthority)

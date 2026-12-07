@@ -196,6 +196,8 @@ TEST(MixerTransitionLogicTest, CompletedAutoSessionReleasesWhenSwitchMatchesActi
     EXPECT_FALSE(mixerTransitionCompletedAutoSessionOwnsProfileSwitch(
         MIXER_TRANSITION_MANUAL_SESSION_AUTO,
         true,
+        false,
+        false,
         0,
         0));
 
@@ -205,6 +207,24 @@ TEST(MixerTransitionLogicTest, CompletedAutoSessionReleasesWhenSwitchMatchesActi
         false,
         0,
         1));
+}
+
+TEST(MixerTransitionLogicTest, CompletedSessionDoesNotBlockDesiredEndpointButKeepsMiddleOwnership)
+{
+    for (const int profile : {0, 1}) {
+        EXPECT_FALSE(mixerTransitionCompletedAutoSessionOwnsProfileSwitch(
+            MIXER_TRANSITION_MANUAL_SESSION_AUTO, true, true, false, profile, 1 - profile));
+        EXPECT_TRUE(mixerTransitionCompletedAutoSessionOwnsProfileSwitch(
+            MIXER_TRANSITION_MANUAL_SESSION_AUTO, true, true, true, profile, 1 - profile));
+        EXPECT_TRUE(mixerTransitionCompletedAutoSessionOwnsProfileSwitch(
+            MIXER_TRANSITION_MANUAL_SESSION_AUTO, true, false, false, profile, 1 - profile));
+        EXPECT_FALSE(mixerTransitionCompletedAutoSessionOwnsProfileSwitch(
+            MIXER_TRANSITION_MANUAL_SESSION_AUTO, true, true, true, profile, profile));
+        EXPECT_FALSE(mixerTransitionCompletedAutoSessionOwnsProfileSwitch(
+            MIXER_TRANSITION_MANUAL_SESSION_AUTO, false, false, true, profile, 1 - profile));
+        EXPECT_FALSE(mixerTransitionCompletedAutoSessionOwnsProfileSwitch(
+            MIXER_TRANSITION_MANUAL_SESSION_LEGACY, true, false, true, profile, 1 - profile));
+    }
 }
 
 TEST(MixerTransitionLogicTest, CompletedAutoSessionEndpointConfirmationIsDetected)
