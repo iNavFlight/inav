@@ -172,11 +172,17 @@ static inline bool mixerTransitionKeepCompletedAutoSession(
 static inline bool mixerTransitionCompletedAutoSessionOwnsProfileSwitch(
     mixerTransitionManualSessionMode_e sessionMode,
     bool hotSwitchDone,
+    bool autoTransitionAlways,
+    bool transitionModeActive,
     int currentProfileIndex,
     int requestedProfileIndex)
 {
+    // In desired-profile mode an endpoint is a new request, even before the
+    // completed session acknowledges its previous endpoint. A held middle
+    // position still owns the session; NAV handback is guarded separately.
     return sessionMode == MIXER_TRANSITION_MANUAL_SESSION_AUTO &&
            hotSwitchDone &&
+           (!autoTransitionAlways || transitionModeActive) &&
            currentProfileIndex != requestedProfileIndex;
 }
 
