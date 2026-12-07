@@ -902,12 +902,11 @@ typedef enum {
 } servoAutotrimState_e;
 
 /*
- * Mixer weight to trim a servo with on one axis. With differential (separate PLUS and MINUS rules)
- * this is the mean of both directions: trimming with the weight of the current direction only would
- * move both ailerons the same way every time the I-term changes sign.
- * Servos with a rule for one direction only (e.g. spoilers) return 0, they have to keep their rest position.
+ * Differential (separate PLUS and MINUS rules) is trimmed with the mean weight of both directions. With the weight
+ * of the current direction only, both ailerons would creep the same way every time the I-term changes sign.
+ * Servos that deflect to one side only (e.g. spoilers) get 0, they have to keep their rest position.
  */
-static int getServoTrimRate(const uint8_t servoIndex, const uint8_t axis, const bool activeRulesOnly)
+static int getServoTrimRate(const uint8_t servoIndex, const uint8_t axis)
 {
     bool hasAxisRule = false;
     int plusRate = 0;
@@ -918,44 +917,22 @@ static int getServoTrimRate(const uint8_t servoIndex, const uint8_t axis, const 
             continue;
         }
 #ifdef USE_PROGRAMMING_FRAMEWORK
-        if (activeRulesOnly && !logicConditionGetValue(currentServoMixer[i].conditionId)) {
+        if (!logicConditionGetValue(currentServoMixer[i].conditionId)) {
             continue;
         }
-#else
-        UNUSED(activeRulesOnly);
 #endif
         const uint8_t source = currentServoMixer[i].inputSource;
-        if (source == axis) {
-            hasAxisRule = true;
+        hasAxisRule |= source == axis;
+        if (source == axis || source == INPUT_STABILIZED_ROLL_PLUS + 2 * axis) {
             plusRate += currentServoMixer[i].rate;
-            minusRate += currentServoMixer[i].rate;
-        } else if (source == INPUT_STABILIZED_ROLL_PLUS + 2 * axis) {
-            plusRate += currentServoMixer[i].rate;
-        } else if (source == INPUT_STABILIZED_ROLL_MINUS + 2 * axis) {
+        }
+        if (source == axis || source == INPUT_STABILIZED_ROLL_MINUS + 2 * axis) {
             minusRate += currentServoMixer[i].rate;
         }
     }
 
-    const bool followsBothDirections = (plusRate > 0 && minusRate > 0) || (plusRate < 0 && minusRate < 0);
-    return (hasAxisRule || followsBothDirections) ? (plusRate + minusRate) / 2 : 0;
-}
-
-// Conditions may change while trimming, so all rules count here
-static bool isServoTrimmedByMode(const uint8_t servoIndex)
-{
-    for (int i = 0; i < servoRuleCount; i++) {
-        if (currentServoMixer[i].targetChannel == servoIndex && currentServoMixer[i].inputSource <= INPUT_STABILIZED_YAW) {
-            return true;
-        }
-    }
-
-    for (int axis = FD_ROLL; axis <= FD_YAW; axis++) {
-        if (getServoTrimRate(servoIndex, axis, false)) {
-            return true;
-        }
-    }
-
-    return false;
+    const bool isTrimSurface = hasAxisRule || plusRate * minusRate > 0;
+    return isTrimSurface ? (plusRate + minusRate) / 2 : 0;
 }
 
 void processServoAutotrimMode(void)
@@ -963,8 +940,6 @@ void processServoAutotrimMode(void)
     static servoAutotrimState_e trimState = AUTOTRIM_IDLE;
     static timeMs_t trimStartedAt;
 
-    static int trimMixerProfileIndex;
-    static bool servoIsTrimmed[MAX_SUPPORTED_SERVOS];
     static int16_t servoMiddleBackup[MAX_SUPPORTED_SERVOS];
     static int32_t servoMiddleAccum[MAX_SUPPORTED_SERVOS];
     static int32_t servoMiddleAccumCount;
@@ -974,12 +949,10 @@ void processServoAutotrimMode(void)
             case AUTOTRIM_IDLE:
                 if (ARMING_FLAG(ARMED)) {
                     for (int i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
-                        servoIsTrimmed[i] = isServoTrimmedByMode(i);
                         servoMiddleBackup[i] = servoParams(i)->middle;
                         servoMiddleAccum[i] = 0;
                     }
                     servoMiddleAccumCount = 0;
-                    trimMixerProfileIndex = currentMixerProfileIndex;
                     trimStartedAt = millis();
                     trimState = AUTOTRIM_COLLECTING;
                 }
@@ -989,20 +962,17 @@ void processServoAutotrimMode(void)
                 // Fallthru
 
             case AUTOTRIM_COLLECTING:
-                if (currentMixerProfileIndex != trimMixerProfileIndex) {
-                    // The other profile may use the servos differently: give up until the mode is switched on again
-                    trimState = AUTOTRIM_DONE;
-                }
-                else if (ARMING_FLAG(ARMED)) {
+                if (ARMING_FLAG(ARMED)) {
                     for (int i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
                         servoMiddleAccum[i] += servo[i];
                     }
                     servoMiddleAccumCount++;
 
                     if ((millis() - trimStartedAt) > SERVO_AUTOTRIM_TIMER_MS) {
-                        // Take over the position that was flown, also with differential: the I-term reset below then causes no bump
                         for (int i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
-                            if (servoIsTrimmed[i]) {
+                            if (getServoTrimRate(i, FD_ROLL) ||
+                                getServoTrimRate(i, FD_PITCH) ||
+                                getServoTrimRate(i, FD_YAW)) {
                                 servoParamsMutable(i)->middle = servoMiddleAccum[i] / servoMiddleAccumCount;
                             }
                         }
@@ -1031,9 +1001,7 @@ void processServoAutotrimMode(void)
         // We are deactivating servo trim - restore servo midpoints
         if (trimState == AUTOTRIM_SAVE_PENDING) {
             for (int i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
-                if (servoIsTrimmed[i]) {
-                    servoParamsMutable(i)->middle = servoMiddleBackup[i];
-                }
+                servoParamsMutable(i)->middle = servoMiddleBackup[i];
             }
         }
 
@@ -1082,24 +1050,21 @@ void processContinuousServoAutotrim(const float dT)
 
                     if (fabsf(axisIterm) > SERVO_AUTOTRIM_UPDATE_SIZE && itermIsStable) {
                         const int8_t ItermUpdate = axisIterm > 0.0f ? SERVO_AUTOTRIM_UPDATE_SIZE : -SERVO_AUTOTRIM_UPDATE_SIZE;
-                        bool servoMiddleMoved = false;
+                        bool isMiddleUpdated = false;
                         for (int i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
                             const int16_t middle = servoParams(i)->middle;
                             if (middle < SERVO_AUTOTRIM_CENTER_MIN || middle > SERVO_AUTOTRIM_CENTER_MAX) {
-                                // Set outside the trim range on purpose, must not jump into it in flight
-                                continue;
+                                continue; // Would jump to the limit in flight
                             }
                             // Convert axis I-term to servo PWM and add to midpoint
-                            const float mixerRate = getServoTrimRate(i, axis, true) / 100.0f;
+                            const float mixerRate = getServoTrimRate(i, axis) / 100.0f;
                             const float servoRate = servoParams(i)->rate / 100.0f;
-                            const int16_t newMiddle = constrain(middle + (int16_t)(ItermUpdate * mixerRate * servoRate), SERVO_AUTOTRIM_CENTER_MIN, SERVO_AUTOTRIM_CENTER_MAX);
-                            if (newMiddle != middle) {
-                                servoParamsMutable(i)->middle = newMiddle;
-                                servoMiddleMoved = true;
-                            }
+                            const int16_t update = ItermUpdate * mixerRate * servoRate;
+                            servoParamsMutable(i)->middle = constrain(middle + update,
+                                SERVO_AUTOTRIM_CENTER_MIN, SERVO_AUTOTRIM_CENTER_MAX);
+                            isMiddleUpdated |= servoParams(i)->middle != middle;
                         }
-                        // Without a moved midpoint nothing would replace the I-term
-                        if (servoMiddleMoved) {
+                        if (isMiddleUpdated) {
                             pidReduceErrorAccumulators(ItermUpdate, axis);
                         }
                     }

@@ -231,7 +231,7 @@ set_property(SOURCE servos_swap_roll_yaw_unittest.cc PROPERTY depends
     "flight/servos.c" "common/maths.c" "common/filter.c" "common/lulu.c" "programming/logic_condition.c")
 
 set_property(SOURCE servo_autotrim_unittest.cc PROPERTY depends
-    "flight/servos.c" "common/maths.c" "common/filter.c" "common/lulu.c" "programming/logic_condition.c")
+    "flight/servos.c" "common/maths.c" "common/filter.c" "common/lulu.c")
 
 function(unit_test src)
     get_filename_component(basename ${src} NAME)
