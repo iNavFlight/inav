@@ -16,7 +16,7 @@ blackbox logging.
 | 3 | Remaining heading to the exit course | centideg | Arc coordinator, only while engaged |
 | 4 | Arc bank command | centideg | Arc coordinator, only while engaged; clamped to the effective bank ceiling |
 | 5 | WP-turn roll feed-forward | centideg | Feed-forward (0 when disabled, loitering, or inside the heading deadband) |
-| 6 | Energy-guard bank ceiling | deg | Energy bank guard (sits at the bank ceiling, `nav_fw_bank_angle` plus a 30 % lateral-acceleration reserve capped by `max_angle_inclination_rll`, unless the guard is reducing it) |
+| 6 | Energy-guard bank ceiling | deg | Energy bank guard (sits at the bank ceiling, `nav_fw_bank_angle` plus a 40 % lateral-acceleration reserve capped by `max_angle_inclination_rll`, unless the guard is reducing it) |
 | 7 | Roll ease time | ms | Arc coordinator, only while engaged (sizes the entry/exit ramps and the turn-start lead) |
 
 Channels 2, 3, 4 and 7 hold their last value after the arc disengages; check channel 1 to know

@@ -3772,7 +3772,7 @@ P gain of auto speed PID controller.
 
 ### nav_fw_bank_angle
 
-Maximum sustained roll angle when turning in GPS assisted modes: the target bank that turn and loiter radii are planned for. Wind corrections on turn arcs and the loiter circle may exceed it by a fixed reserve of 30 % more lateral acceleration (e.g. 35° -> about 42°), never above max_angle_inclination_rll
+Maximum sustained roll angle when turning in GPS assisted modes: the target bank that turn and loiter radii are planned for. Wind corrections on turn arcs and the loiter circle may exceed it by a fixed reserve of 40 % more lateral acceleration (e.g. 35° -> about 44°), never above max_angle_inclination_rll
 
 | Default | Min | Max |
 | --- | --- | --- |
