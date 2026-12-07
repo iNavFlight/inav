@@ -124,15 +124,18 @@ static bool shouldResetReferenceAltitude(void)
 
     static float backupInitialBaroAltitudeOffset = 0.0f;
     static int32_t backupGpsOriginAltitude = 0;
+    static gpsLocation_t backupAltZeroLocation;
     static bool emergRearmResetCheck = false;
 
     if (ARMING_FLAG(ARMED) && emergRearmResetCheck) {
         if (STATE(IN_FLIGHT_EMERG_REARM)) {
             initialBaroAltitudeOffset = backupInitialBaroAltitudeOffset;
             posControl.gpsOrigin.alt = backupGpsOriginAltitude;
+            posControl.altZeroLocation = backupAltZeroLocation;
         } else {
             backupInitialBaroAltitudeOffset = initialBaroAltitudeOffset;
             backupGpsOriginAltitude = posControl.gpsOrigin.alt;
+            backupAltZeroLocation = posControl.altZeroLocation;
         }
     }
     emergRearmResetCheck = !ARMING_FLAG(ARMED);
@@ -220,10 +223,12 @@ void onNewGPSData(void)
         /* Set GPS origin or reset the origin altitude - keep initial pre-arming altitude at zero */
         if (!posControl.gpsOrigin.valid) {
             geoSetOrigin(&posControl.gpsOrigin, &newLLH, GEO_ORIGIN_SET);
+            posControl.altZeroLocation = newLLH;
         }
         else if (shouldResetReferenceAltitude()) {
             /* If we were never armed - keep altitude at zero */
             geoSetOrigin(&posControl.gpsOrigin, &newLLH, GEO_ORIGIN_RESET_ALTITUDE);
+            posControl.altZeroLocation = newLLH;
         }
         else if (ARMING_FLAG(ARMED) && originAltitudeCorrectionIsActive) {
             /* Continue updating gps origin altitude after arming if gps epv exceeds max limit

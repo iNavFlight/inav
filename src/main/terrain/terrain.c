@@ -83,19 +83,6 @@ static struct {
     .homeLocation = {.lat = 0, .lon = 0},
 };
 
-// Navigation re-anchors the height reference where its altitude zero
-// settles (at arming, per inav_reset_altitude). Only a location arrives
-// here - why and when the zero moves stays navigation's business
-static bool homeAnchorRequested = false;
-static gpsLocation_t homeAnchorLocation;
-
-void terrainReanchorReference(const gpsLocation_t *where)
-{
-    homeAnchorRequested = true;
-    homeAnchorLocation = *where;
-    terrainHomePos.homeAltitudeFound = false;
-}
-
 /**
  * @brief Get the height above mean sea level (AMSL) in meters for a given GPS location.
  */
@@ -153,7 +140,7 @@ void terrainInit(void)
  * @brief Update the terrain subsystem.
  *
  * This function checks the status of the SD card and attempts to load terrain data into the cache.
- * It also tries to determine the home altitude based on the GPS origin if it hasn't been found yet.
+ * It also tries to determine the home altitude based on the position where the altitude was zeroed.
  */
 void terrainUpdateTask(timeUs_t currentTimeUs)
 {
@@ -167,29 +154,27 @@ void terrainUpdateTask(timeUs_t currentTimeUs)
         return;
     }
 
-    if(ARMING_FLAG(ARMED) && terrainHomePos.homeAltitudeFound == false && !homeAnchorRequested){
+    if(ARMING_FLAG(ARMED) && terrainHomePos.homeAltitudeFound == false){
         //vehicle is armed and we don't have loaded values for home position, don't try load from SD card durting flight if we are not sure SD it's possible to load data
-        //(a re-anchor at arming is the exception: its block sits under the aircraft and is kept cached by the per-tick height reads below)
         return;
     }
 
     /////////////////////////////////////////////////////////////////////////////////////////////////////
-    //try to find the height reference: the re-anchor location when navigation gave one, the GPS origin otherwise
-    if(terrainHomePos.homeAltitudeFound == false
-       && (homeAnchorRequested || (posControl.gpsOrigin.valid && (posControl.gpsOrigin.lat != terrainHomePos.homeLocation.lat || posControl.gpsOrigin.lon != terrainHomePos.homeLocation.lon)))) {
+    //the altitude reference: the position estimator saves the position where it last zeroed the altitude (posControl.altZeroLocation), we keep our own copy of those coordinates and reload the height when they change. Loading it before arming also checks the TER files are present and the SD card is readable
+    if(posControl.gpsOrigin.valid) {
+        if(terrainHomePos.homeLocation.lat != posControl.altZeroLocation.lat || terrainHomePos.homeLocation.lon != posControl.altZeroLocation.lon) {
+            terrainHomePos.homeAltitudeFound = false;
+            terrainHomePos.homeLocation.lat = posControl.altZeroLocation.lat;
+            terrainHomePos.homeLocation.lon = posControl.altZeroLocation.lon;
+        }
 
-        gpsLocation_t homeLoc = {
-                .lat = homeAnchorRequested ? homeAnchorLocation.lat : posControl.gpsOrigin.lat,
-                .lon = homeAnchorRequested ? homeAnchorLocation.lon : posControl.gpsOrigin.lon,
-        };
+        if(terrainHomePos.homeAltitudeFound == false) {
+            float heightASLHome = getHeightAmslMeters(&terrainHomePos.homeLocation);
 
-        float heightASLHome = getHeightAmslMeters(&homeLoc);
-
-        if(heightASLHome != TERRAIN_STATUS_NO_AMSL_DATA){
-            terrainHomePos.homeAltitudeFound = true;
-            terrainHomePos.homeAltitudeM = heightASLHome;
-            terrainHomePos.homeLocation.lat = homeLoc.lat;
-            terrainHomePos.homeLocation.lon = homeLoc.lon;
+            if(heightASLHome != TERRAIN_STATUS_NO_AMSL_DATA){
+                terrainHomePos.homeAltitudeFound = true;
+                terrainHomePos.homeAltitudeM = heightASLHome;
+            }
         }
     }
     /////////////////////////////////////////////////////////////////////////////////////////////////////

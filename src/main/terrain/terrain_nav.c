@@ -50,55 +50,32 @@
 // at 30 m cover ~1.9 km ahead, well beyond a practical climb-planning horizon
 #define TERRAIN_NAV_LOOKAHEAD_MAX_SAMPLES 64
 
-// Home terrain height, latched once the GPS origin is known and re-latched if
-// the origin moves - the same relative datum the data layer uses for its own
-// AGL, so map-datum errors cancel (docs: C-2). Navigation re-anchors the
-// reference where its altitude zero settles (terrainNavReanchorReference):
-// the map height then stands exactly where the zero stands, and carrying the
-// aircraft between the first fix and arming cannot offset the heights
+// Home terrain height - the map height the altitude zero stands for, the
+// same relative datum the data layer uses for its own AGL, so map-datum
+// errors cancel (docs: C-2). The position estimator saves the position
+// where it last zeroed the altitude (posControl.altZeroLocation); the
+// latched copy of those coordinates is the change detector, and the
+// height is reloaded whenever they move
 static bool homeHeightValid;
 static float homeHeightM;
 static int32_t homeHeightLat;
 static int32_t homeHeightLon;
-static bool anchorRequested;
-static gpsLocation_t anchorLocation;
-
-void terrainNavReanchorReference(const gpsLocation_t *where)
-{
-    anchorRequested = true;
-    anchorLocation = *where;
-    homeHeightValid = false;
-}
 
 static bool terrainNavUpdateHomeHeight(void)
 {
-    if (anchorRequested) {
-        // The anchored reference: read the map where navigation put the
-        // anchor. The block under the aircraft is kept cached by the data
-        // layer's own per-tick height reads, so this answers from cache
-        if (!homeHeightValid) {
-            float heightM;
-            if (terrainNavGetHeightAtLocation(&anchorLocation, &heightM)) {
-                homeHeightM = heightM;
-                homeHeightValid = true;
-            }
-        }
-        return homeHeightValid;
-    }
-
     if (!posControl.gpsOrigin.valid) {
         homeHeightValid = false;
         return false;
     }
-    if (homeHeightValid && homeHeightLat == posControl.gpsOrigin.lat && homeHeightLon == posControl.gpsOrigin.lon) {
+    if (homeHeightValid && homeHeightLat == posControl.altZeroLocation.lat && homeHeightLon == posControl.altZeroLocation.lon) {
         return true;
     }
     float heightM;
-    homeHeightValid = terrainNavGetHomeTerrainHeight(&heightM);
+    homeHeightValid = terrainNavGetHeightAtLocation(&posControl.altZeroLocation, &heightM);
     if (homeHeightValid) {
         homeHeightM = heightM;
-        homeHeightLat = posControl.gpsOrigin.lat;
-        homeHeightLon = posControl.gpsOrigin.lon;
+        homeHeightLat = posControl.altZeroLocation.lat;
+        homeHeightLon = posControl.altZeroLocation.lon;
     }
     return homeHeightValid;
 }

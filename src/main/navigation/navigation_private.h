@@ -493,6 +493,12 @@ typedef struct {
     /* INAV GPS origin (position where GPS fix was first acquired) */
     gpsOrigin_t                 gpsOrigin;
 
+    /* Position where the reference altitude was last zeroed. Follows the aircraft
+     * while the altitude resets run (disarmed, per inav_reset_altitude) and freezes
+     * with them at arming. Set together with gpsOrigin, so it is valid whenever
+     * gpsOrigin is */
+    gpsLocation_t               altZeroLocation;
+
     /* Home/RTH parameters - NEU coordinates (geodetic position of home (LLH) is stored in GPS_home variable) */
     rthSanityChecker_t          rthSanityChecker;
     rthState_t                  rthState;
