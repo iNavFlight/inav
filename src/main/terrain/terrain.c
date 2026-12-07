@@ -83,6 +83,12 @@ static struct {
     .homeLocation = {.lat = 0, .lon = 0},
 };
 
+// true once a terrain height was read from the SD card, the pre arm reference
+// load sets it. It carries the "SD card and tiles are readable" proof on its
+// own, so while armed the reference itself may still reload (an emergency
+// rearm restores the zero position and the height must be read again)
+static bool isReadingOk = false;
+
 /**
  * @brief Get the height above mean sea level (AMSL) in meters for a given GPS location.
  */
@@ -154,8 +160,8 @@ void terrainUpdateTask(timeUs_t currentTimeUs)
         return;
     }
 
-    if(ARMING_FLAG(ARMED) && terrainHomePos.homeAltitudeFound == false){
-        //vehicle is armed and we don't have loaded values for home position, don't try load from SD card durting flight if we are not sure SD it's possible to load data
+    if(ARMING_FLAG(ARMED) && isReadingOk == false){
+        //vehicle is armed and no terrain read ever succeeded, don't try load from SD card durting flight if we are not sure SD it's possible to load data
         return;
     }
 
@@ -174,6 +180,7 @@ void terrainUpdateTask(timeUs_t currentTimeUs)
             if(heightASLHome != TERRAIN_STATUS_NO_AMSL_DATA){
                 terrainHomePos.homeAltitudeFound = true;
                 terrainHomePos.homeAltitudeM = heightASLHome;
+                isReadingOk = true;
             }
         }
     }
