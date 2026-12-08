@@ -14,6 +14,19 @@ The `servo` command is used to list or modify servo's configuration. To list the
 
 To change the configuration of a servo use the `servo` command with the following syntax: `servo <n> <min> <max> <mid> <rate>`. `<n>` is representing the index of the servo output defined by a servo mixer (See (mixer documentation)[https://github.com/iNavFlight/inav/blob/master/docs/Mixer.md]). The other parameters must be positive integers apart from the rate wich valid range is [-125, 125].
 
+## Servo tester
+
+The `Servo Tester` button next to `Connect` in the Configurator turns the flight controller into a simple servo tester, to center servos and set up linkages before anything is configured.
+
+**Remove all propellers first.** An ESC connected to one of the driven outputs receives the pulses.
+
+* The board reboots into the tester. It ends with the next reboot or power cycle, `Disconnect` reboots it. No setting is changed and no position is stored.
+* Servo-capable outputs from S3 on are driven at 50 Hz. Left out are outputs that share a timer with a motor of the mixer or with an enabled LED strip, outputs used by a serial port or ADC, and timers set to another function on the Outputs tab. With an empty motor mixer no output is kept free for motors.
+* S.Bus servos are driven as well when `servo_protocol` is `SBUS` or `SBUS_PWM` and a port has the servo serial function.
+* An output stays without pulses until its slider is moved. S.Bus channels start at 1500 us. Positions are held when the connection is lost.
+* Pulses go from 500 to 2500 us, past the servo limits. S.Bus is limited to about 988 to 2012 us.
+* Arming and motor commands are blocked, the CLI shows `SERVOTEST` as the arming reason.
+
 ## Servo filtering
 
 A low-pass filter can be enabled for the servos.  It may be useful for avoiding structural modes in the airframe, for example.

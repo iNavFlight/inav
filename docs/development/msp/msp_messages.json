@@ -2,7 +2,7 @@
     "version": {
         "major": 2,
         "minor": 1,
-        "patch": 3
+        "patch": 4
     },
     "messages": {
         "MSP_API_VERSION": {
@@ -12061,6 +12061,81 @@
             "reply": null,
             "notes": "Requires USE_SERIAL_PADS. Returns an error for a pad `MSP2_INAV_SERIAL_PADS` does not list for that pin. A pad already chosen for another pin is taken from it. Takes effect after a save and reboot; a motor or servo the mixer drives on the chosen pad blocks arming with a PWM output error.",
             "description": "Moves a UART's TX or RX to an output pad, or back to its own pin."
+        },
+        "MSP2_INAV_SERVO_TESTER": {
+            "code": 8762,
+            "mspv": 2,
+            "request": null,
+            "reply": {
+                "payload": [
+                    {
+                        "name": "active",
+                        "ctype": "uint8_t",
+                        "desc": "1 when the board booted into the servo tester, else 0.",
+                        "units": ""
+                    },
+                    {
+                        "name": "channelCount",
+                        "ctype": "uint8_t",
+                        "desc": "Number of tester channels that follow; 0 outside the tester.",
+                        "units": ""
+                    },
+                    {
+                        "repeating": "channelCount",
+                        "payload": [
+                            {
+                                "name": "type",
+                                "ctype": "uint8_t",
+                                "desc": "Kind of output.",
+                                "units": "",
+                                "enum": "servoTesterOutputType_e"
+                            },
+                            {
+                                "name": "number",
+                                "ctype": "uint8_t",
+                                "desc": "Pad numbered from 1 in the order of `MSP2_INAV_OUTPUT_MAPPING_EXT2` (S1, S2, ...), or S.Bus channel from 1.",
+                                "units": ""
+                            }
+                        ]
+                    }
+                ]
+            },
+            "variable_len": true,
+            "notes": "Requires USE_SERVO_TESTER. Channels are addressed by their position in this list. Pads come first: servo-capable pads from S3 on, driven at 50 Hz regardless of the mixer and of the PWM output feature, starting with no pulse. Left out are pads that share a timer with a mixer motor or an enabled LED strip, pads used by a serial port or ADC, and timers set to another function. 16 S.Bus channels follow when `servo_protocol` is SBUS or SBUS_PWM and a port has the servo serial function; S.Bus starts every channel at 1500 us.",
+            "description": "Reports whether the servo tester is active and lists the channels it drives."
+        },
+        "MSP2_INAV_SET_SERVO_TESTER": {
+            "code": 8763,
+            "mspv": 2,
+            "request": {
+                "payload": [
+                    {
+                        "name": "channel",
+                        "ctype": "uint8_t",
+                        "desc": "Channel index from 0 in the order of `MSP2_INAV_SERVO_TESTER`.",
+                        "units": ""
+                    },
+                    {
+                        "name": "pulse",
+                        "ctype": "uint16_t",
+                        "desc": "Pulse width, 500 to 2500. 0 stops the pulses on a pad; not accepted for S.Bus.",
+                        "units": "us"
+                    }
+                ],
+                "repeating": "payload length / 3"
+            },
+            "reply": null,
+            "variable_len": true,
+            "notes": "Requires USE_SERVO_TESTER and the board booted into the tester. One or more channel and pulse pairs; the payload length must be a whole multiple of 3. Returns an error and changes nothing if any pair names a channel outside the list or a pulse outside the range. Pulses bypass mixer, filters and servo limits and are held until the next reboot, also when the link is lost.",
+            "description": "Sets the pulse of one or more servo tester channels."
+        },
+        "MSP2_INAV_SERVO_TESTER_REBOOT": {
+            "code": 8764,
+            "mspv": 2,
+            "request": null,
+            "reply": null,
+            "notes": "Requires USE_SERVO_TESTER. Returns an error when armed or when a payload is sent. Like `MSP_REBOOT`, the board resets after the reply. The tester lasts until the next reset or power cycle and changes no stored setting. While it runs, arming is refused on every path including emergency arming and the logic condition override (arming flag `ARMING_DISABLED_SERVO_TESTER`), and `MSP_SET_MOTOR`, the CLI command `motor` and the SRXL2 throttle calibration are refused.",
+            "description": "Reboots the board into the servo tester."
         }
     }
 }

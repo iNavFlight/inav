@@ -474,6 +474,9 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 [8756 - MSP2_INAV_ESC_SRXL2_CALIBRATE](#msp2_inav_esc_srxl2_calibrate)  
 [8758 - MSP2_INAV_SERIAL_PADS](#msp2_inav_serial_pads)  
 [8759 - MSP2_INAV_SET_SERIAL_PAD](#msp2_inav_set_serial_pad)  
+[8762 - MSP2_INAV_SERVO_TESTER](#msp2_inav_servo_tester)  
+[8763 - MSP2_INAV_SET_SERVO_TESTER](#msp2_inav_set_servo_tester)  
+[8764 - MSP2_INAV_SERVO_TESTER_REBOOT](#msp2_inav_servo_tester_reboot)  
 [12288 - MSP2_BETAFLIGHT_BIND](#msp2_betaflight_bind)  
 [12289 - MSP2_RX_BIND](#msp2_rx_bind)  
 
@@ -5052,6 +5055,43 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 **Reply Payload:** **None**  
 
 **Notes:** Requires USE_SERIAL_PADS. Returns an error for a pad `MSP2_INAV_SERIAL_PADS` does not list for that pin. A pad already chosen for another pin is taken from it. Takes effect after a save and reboot; a motor or servo the mixer drives on the chosen pad blocks arming with a PWM output error.
+
+## <a id="msp2_inav_servo_tester"></a>`MSP2_INAV_SERVO_TESTER (8762 / 0x223a)`
+**Description:** Reports whether the servo tester is active and lists the channels it drives.  
+
+**Request Payload:** **None**  
+  
+**Reply Payload:**
+|Field|C Type|Repeats|Size (Bytes)|Units|Description|
+|---|---|---|---|---|---|
+| `active` | `uint8_t` | - | 1 | - | 1 when the board booted into the servo tester, else 0. |
+| `channelCount` | `uint8_t` | - | 1 | - | Number of tester channels that follow; 0 outside the tester. |
+| `type` | `uint8_t` | channelCount | 1 | [servoTesterOutputType_e](https://github.com/iNavFlight/inav/wiki/Enums-reference#enum-servotesteroutputtype_e) | Kind of output. |
+| `number` | `uint8_t` | channelCount | 1 | - | Pad numbered from 1 in the order of `MSP2_INAV_OUTPUT_MAPPING_EXT2` (S1, S2, ...), or S.Bus channel from 1. |
+
+**Notes:** Requires USE_SERVO_TESTER. Channels are addressed by their position in this list. Pads come first: servo-capable pads from S3 on, driven at 50 Hz regardless of the mixer and of the PWM output feature, starting with no pulse. Left out are pads that share a timer with a mixer motor or an enabled LED strip, pads used by a serial port or ADC, and timers set to another function. 16 S.Bus channels follow when `servo_protocol` is SBUS or SBUS_PWM and a port has the servo serial function; S.Bus starts every channel at 1500 us.
+
+## <a id="msp2_inav_set_servo_tester"></a>`MSP2_INAV_SET_SERVO_TESTER (8763 / 0x223b)`
+**Description:** Sets the pulse of one or more servo tester channels.  
+  
+**Request Payload:**
+|Field|C Type|Size (Bytes)|Units|Description|
+|---|---|---|---|---|
+| `channel` | `uint8_t` | 1 | - | Channel index from 0 in the order of `MSP2_INAV_SERVO_TESTER`. |
+| `pulse` | `uint16_t` | 2 | us | Pulse width, 500 to 2500. 0 stops the pulses on a pad; not accepted for S.Bus. |
+
+**Reply Payload:** **None**  
+
+**Notes:** Requires USE_SERVO_TESTER and the board booted into the tester. One or more channel and pulse pairs; the payload length must be a whole multiple of 3. Returns an error and changes nothing if any pair names a channel outside the list or a pulse outside the range. Pulses bypass mixer, filters and servo limits and are held until the next reboot, also when the link is lost.
+
+## <a id="msp2_inav_servo_tester_reboot"></a>`MSP2_INAV_SERVO_TESTER_REBOOT (8764 / 0x223c)`
+**Description:** Reboots the board into the servo tester.  
+
+**Request Payload:** **None**  
+
+**Reply Payload:** **None**  
+
+**Notes:** Requires USE_SERVO_TESTER. Returns an error when armed or when a payload is sent. Like `MSP_REBOOT`, the board resets after the reply. The tester lasts until the next reset or power cycle and changes no stored setting. While it runs, arming is refused on every path including emergency arming and the logic condition override (arming flag `ARMING_DISABLED_SERVO_TESTER`), and `MSP_SET_MOTOR`, the CLI command `motor` and the SRXL2 throttle calibration are refused.
 
 ## <a id="msp2_betaflight_bind"></a>`MSP2_BETAFLIGHT_BIND (12288 / 0x3000)`
 **Description:** Initiates the receiver binding procedure for supported serial protocols (CRSF, SRXL2).  

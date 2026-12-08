@@ -370,6 +370,8 @@ main_sources(COMMON_SRC
     flight/rth_estimator.h
     flight/servos.c
     flight/servos.h
+    flight/servo_tester.c
+    flight/servo_tester.h
     flight/mixer_profile.c
     flight/mixer_profile.h
     flight/wind_estimator.c

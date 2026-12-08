@@ -54,6 +54,7 @@
 #include "drivers/flash.h"
 #include "drivers/osd.h"
 #include "drivers/osd_symbols.h"
+#include "drivers/persistent.h"
 #include "drivers/pwm_mapping.h"
 #ifdef USE_PINIO
 #include "drivers/pinio.h"
@@ -84,6 +85,7 @@
 #include "flight/mixer.h"
 #include "flight/pid.h"
 #include "flight/servos.h"
+#include "flight/servo_tester.h"
 #include "flight/ez_tune.h"
 
 #include "config/config_eeprom.h"
@@ -295,6 +297,28 @@ static void mspRebootDfuFn(serialPort_t *serialPort)
     UNUSED(serialPort);
     fcReboot(true);
 }
+
+#ifdef USE_SERVO_TESTER
+static void mspRebootServoTesterFn(serialPort_t *serialPort)
+{
+    UNUSED(serialPort);
+    persistentObjectWrite(PERSISTENT_OBJECT_RESET_REASON, RESET_SERVO_TESTER);
+    fcReboot(false);
+}
+
+static mspResult_e mspFcServoTesterRebootCommand(sbuf_t *src, mspPostProcessFnPtr *mspPostProcessFn)
+{
+    if (ARMING_FLAG(ARMED) || sbufBytesRemaining(src) != 0) {
+        return MSP_RESULT_ERROR;
+    }
+
+    if (mspPostProcessFn) {
+        *mspPostProcessFn = mspRebootServoTesterFn;
+    }
+
+    return MSP_RESULT_ACK;
+}
+#endif
 
 static mspResult_e mspFcRebootCommand(sbuf_t *src, mspPostProcessFnPtr *mspPostProcessFn)
 {
@@ -1731,6 +1755,18 @@ static bool mspFcProcessOutCommand(uint16_t cmdMSP, sbuf_t *dst, mspPostProcessF
         break;
 #endif
 
+#ifdef USE_SERVO_TESTER
+    case MSP2_INAV_SERVO_TESTER:
+        sbufWriteU8(dst, isServoTesterActive());
+        sbufWriteU8(dst, servoTesterGetChannelCount());
+        for (int i = 0; i < servoTesterGetChannelCount(); i++) {
+            const servoTesterChannel_t channel = servoTesterGetChannel(i);
+            sbufWriteU8(dst, channel.type);
+            sbufWriteU8(dst, channel.number);
+        }
+        break;
+#endif
+
     case MSP2_INAV_WIND:
 #ifdef USE_WIND_ESTIMATOR
         {
@@ -2570,6 +2606,11 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
         break;
 
     case MSP_SET_MOTOR:
+#ifdef USE_SERVO_TESTER
+        if (isServoTesterActive()) {
+            return MSP_RESULT_ERROR;
+        }
+#endif
         if (dataSize >= 8 * sizeof(uint16_t)) {
             for (int i = 0; i < 8; i++) {
                 const int16_t disarmed = sbufReadU16(src);
@@ -3886,6 +3927,28 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
             serialPadSet(identifier, direction, pad);
         } else {
             return MSP_RESULT_ERROR;
+        }
+        break;
+#endif
+
+#ifdef USE_SERVO_TESTER
+    case MSP2_INAV_SET_SERVO_TESTER:
+        {
+            // Exact size and every entry checked first: a damaged frame moves nothing
+            if (dataSize == 0 || dataSize % 3 != 0) {
+                return MSP_RESULT_ERROR;
+            }
+            sbuf_t entries = *src;
+            while (sbufBytesRemaining(&entries)) {
+                const uint8_t channel = sbufReadU8(&entries);
+                if (!isServoTesterPulseValid(channel, sbufReadU16(&entries))) {
+                    return MSP_RESULT_ERROR;
+                }
+            }
+            while (sbufBytesRemaining(src)) {
+                const uint8_t channel = sbufReadU8(src);
+                servoTesterSetPulse(channel, sbufReadU16(src));
+            }
         }
         break;
 #endif
@@ -5260,6 +5323,10 @@ mspResult_e mspFcProcessCommand(mspPacket_t *cmd, mspPacket_t *reply, mspPostPro
         } else {
             ret = MSP_RESULT_ERROR;
         }
+#ifdef USE_SERVO_TESTER
+    } else if (cmdMSP == MSP2_INAV_SERVO_TESTER_REBOOT) {
+        ret = mspFcServoTesterRebootCommand(src, mspPostProcessFn);
+#endif
     } else {
         if (!mspFCProcessInOutCommand(cmdMSP, dst, src, &ret)) {
             ret = mspFcProcessInCommand(cmdMSP, src);

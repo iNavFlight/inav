@@ -168,3 +168,7 @@
 
 #define MSP2_INAV_SERIAL_PADS                   0x2236
 #define MSP2_INAV_SET_SERIAL_PAD                0x2237
+
+#define MSP2_INAV_SERVO_TESTER                  0x223A  //out message  servo tester state and the outputs it drives
+#define MSP2_INAV_SET_SERVO_TESTER              0x223B  //in message   set tester pulses; payload: repeated U8 channel, U16 pulse (us, 0 = off)
+#define MSP2_INAV_SERVO_TESTER_REBOOT           0x223C  //in message   reboot into the servo tester, disarmed only; payload: none

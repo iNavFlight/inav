@@ -92,6 +92,7 @@
 
 #include "io/motor_srxl2.h"
 #include "flight/servos.h"
+#include "flight/servo_tester.h"
 #include "flight/pid.h"
 #include "flight/imu.h"
 #include "flight/rate_dynamics.h"
@@ -600,6 +601,14 @@ void tryArm(void)
     if (ARMING_FLAG(ARMED)) {
         return;
     }
+
+#ifdef USE_SERVO_TESTER
+    // Ahead of turtle, emergency arming and the logic condition override, which all get past arming flags
+    if (isServoTesterActive()) {
+        beeperConfirmationBeeps(1);
+        return;
+    }
+#endif
 
 #ifdef USE_DSHOT
 #ifdef USE_MULTI_FUNCTIONS

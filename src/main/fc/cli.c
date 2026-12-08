@@ -3831,6 +3831,9 @@ static void cliMotor(char *cmdline)
         if (motor_value < PWM_RANGE_MIN || motor_value > PWM_RANGE_MAX) {
             cliShowArgumentRangeError("value", 1000, 2000);
             return;
+        } else if (ARMING_FLAG(ARMING_DISABLED_SERVO_TESTER)) {
+            cliPrintErrorLine("Not in the servo tester");
+            return;
         } else {
             motor_disarmed[motor_index] = motor_value;
         }

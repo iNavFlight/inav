@@ -48,6 +48,7 @@
 #include "common/utils.h"
 #include "scheduler/scheduler.h"
 #include "drivers/system.h"
+#include "drivers/persistent.h"
 #include "drivers/pwm_mapping.h"
 #include "drivers/timer.h"
 #include "drivers/serial.h"
@@ -569,6 +570,24 @@ void systemReset(void)
 #endif
     serialProxyClose();
     execvp(c_argv[0], c_argv); // restart
+}
+
+// The RTC backup registers outlive a soft reset; the environment outlives the execvp() above the same way
+#define SITL_RESET_REASON_ENV "INAV_SITL_RESET_REASON"
+
+uint32_t persistentObjectRead(persistentObjectId_e id)
+{
+    const char *value = (id == PERSISTENT_OBJECT_RESET_REASON) ? getenv(SITL_RESET_REASON_ENV) : NULL;
+    return value ? strtoul(value, NULL, 10) : RESET_NONE;
+}
+
+void persistentObjectWrite(persistentObjectId_e id, uint32_t value)
+{
+    if (id == PERSISTENT_OBJECT_RESET_REASON) {
+        char text[12];
+        snprintf(text, sizeof(text), "%u", (unsigned)value);
+        setenv(SITL_RESET_REASON_ENV, text, 1);
+    }
 }
 
 void systemResetToBootloader(void)

@@ -46,6 +46,8 @@
 #include "io/motor_srxl2.h"
 #include "io/servo_sbus.h"
 
+#include "flight/servo_tester.h"
+
 enum {
     MAP_TO_NONE,
     MAP_TO_MOTOR_OUTPUT,
@@ -575,6 +577,51 @@ static void pwmInitServos(timMotorServoHardware_t * timOutputs)
     }
 }
 
+#ifdef USE_SERVO_TESTER
+/*
+ * The motors keep the pads the regular assignment gave them. Every other
+ * servo-capable pad from SERVO_TESTER_FIRST_OUTPUT on becomes a tester servo,
+ * whatever the mixer and the PWM output feature say. servoWritePtr stays unset,
+ * so the mixer cannot reach these ports.
+ */
+static void pwmInitServoTester(timMotorServoHardware_t * timOutputs)
+{
+    uint8_t outputNumber = 0;
+
+    timOutputs->maxTimServoCount = 0;
+    for (int idx = 0; idx < timerHardwareCount && timOutputs->maxTimServoCount < MAX_SERVOS; idx++) {
+        timerHardware_t *timHw = &timerHardware[idx];
+
+        // numbered like MSP2_INAV_OUTPUT_MAPPING_EXT2
+        if (timHw->usageFlags & (TIM_USE_PPM | TIM_USE_PWM)) {
+            continue;
+        }
+        outputNumber++;
+
+        if (!isServoTesterOutputAllowed(outputNumber, timHw->usageFlags, pwmHasMotorOnTimer(timOutputs, timHw->tim))
+                || checkPwmTimerConflicts(timHw) || isRoutedToUart(timHw)) {
+            continue;
+        }
+
+        if (!pwmServoConfig(timHw, timOutputs->maxTimServoCount, SERVO_TESTER_PWM_RATE_HZ, 0, true)) {
+            pwmInitError = PWM_INIT_ERROR_TIMER_INIT_FAILED;
+            LOG_ERROR(PWM, "Timer allocation failed for servo tester output %d", outputNumber);
+            return;
+        }
+
+        timHw->usageFlags &= TIM_USE_SERVO;
+        timOutputs->timServos[timOutputs->maxTimServoCount++] = timHw;
+        servoTesterAddPwmOutput(outputNumber);
+
+        // beeperInit() runs later and would give the shared timer its own period
+        for (int i = 0; i < timerHardwareCount; i++) {
+            if (timerHardware[i].tim == timHw->tim) {
+                timerHardware[i].usageFlags &= ~TIM_USE_BEEPER;
+            }
+        }
+    }
+}
+#endif
 
 static timMotorServoHardware_t timOutputsStatic;
 
@@ -582,6 +629,12 @@ bool pwmMotorAndServoInit(void)
 {
     pwmBuildTimerOutputList(&timOutputsStatic);
     pwmInitMotors(&timOutputsStatic);
+#ifdef USE_SERVO_TESTER
+    if (isServoTesterActive()) {
+        pwmInitServoTester(&timOutputsStatic);
+        return (pwmInitError == PWM_INIT_ERROR_NONE);
+    }
+#endif
     pwmInitServos(&timOutputsStatic);
     return (pwmInitError == PWM_INIT_ERROR_NONE);
 }

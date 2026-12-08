@@ -343,6 +343,7 @@
 - [servoAutotrimState_e](#enum-servoautotrimstate_e)
 - [servoIndex_e](#enum-servoindex_e)
 - [servoProtocolType_e](#enum-servoprotocoltype_e)
+- [servoTesterOutputType_e](#enum-servotesteroutputtype_e)
 - [setting_mode_e](#enum-setting_mode_e)
 - [setting_section_e](#enum-setting_section_e)
 - [setting_type_e](#enum-setting_type_e)
@@ -852,6 +853,7 @@
 | `ARMING_DISABLED_ARM_SWITCH` | (1 << 14) |  |
 | `ARMING_DISABLED_HARDWARE_FAILURE` | (1 << 15) |  |
 | `ARMING_DISABLED_BOXFAILSAFE` | (1 << 16) |  |
+| `ARMING_DISABLED_SERVO_TESTER` | (1 << 17) |  |
 | `ARMING_DISABLED_RC_LINK` | (1 << 18) |  |
 | `ARMING_DISABLED_THROTTLE` | (1 << 19) |  |
 | `ARMING_DISABLED_CLI` | (1 << 20) |  |
@@ -865,7 +867,7 @@
 | `ARMING_DISABLED_NO_PREARM` | (1 << 28) |  |
 | `ARMING_DISABLED_DSHOT_BEEPER` | (1 << 29) |  |
 | `ARMING_DISABLED_LANDING_DETECTED` | (1 << 30) |  |
-| `ARMING_DISABLED_ALL_FLAGS` | (ARMING_DISABLED_GEOZONE | ARMING_DISABLED_FAILSAFE_SYSTEM | ARMING_DISABLED_NOT_LEVEL |                                                         ARMING_DISABLED_SENSORS_CALIBRATING | ARMING_DISABLED_SYSTEM_OVERLOADED | ARMING_DISABLED_NAVIGATION_UNSAFE |                                                        ARMING_DISABLED_COMPASS_NOT_CALIBRATED | ARMING_DISABLED_ACCELEROMETER_NOT_CALIBRATED |                                                        ARMING_DISABLED_ARM_SWITCH | ARMING_DISABLED_HARDWARE_FAILURE | ARMING_DISABLED_BOXFAILSAFE |                                                        ARMING_DISABLED_RC_LINK | ARMING_DISABLED_THROTTLE | ARMING_DISABLED_CLI |                                                        ARMING_DISABLED_CMS_MENU | ARMING_DISABLED_OSD_MENU | ARMING_DISABLED_ROLLPITCH_NOT_CENTERED |                                                        ARMING_DISABLED_SERVO_AUTOTRIM | ARMING_DISABLED_OOM | ARMING_DISABLED_INVALID_SETTING |                                                        ARMING_DISABLED_PWM_OUTPUT_ERROR | ARMING_DISABLED_NO_PREARM | ARMING_DISABLED_DSHOT_BEEPER |                                                        ARMING_DISABLED_LANDING_DETECTED) |  |
+| `ARMING_DISABLED_ALL_FLAGS` | (ARMING_DISABLED_GEOZONE | ARMING_DISABLED_FAILSAFE_SYSTEM | ARMING_DISABLED_NOT_LEVEL |                                                         ARMING_DISABLED_SENSORS_CALIBRATING | ARMING_DISABLED_SYSTEM_OVERLOADED | ARMING_DISABLED_NAVIGATION_UNSAFE |                                                        ARMING_DISABLED_COMPASS_NOT_CALIBRATED | ARMING_DISABLED_ACCELEROMETER_NOT_CALIBRATED |                                                        ARMING_DISABLED_ARM_SWITCH | ARMING_DISABLED_HARDWARE_FAILURE | ARMING_DISABLED_BOXFAILSAFE |                                                        ARMING_DISABLED_SERVO_TESTER | ARMING_DISABLED_RC_LINK | ARMING_DISABLED_THROTTLE | ARMING_DISABLED_CLI |                                                        ARMING_DISABLED_CMS_MENU | ARMING_DISABLED_OSD_MENU | ARMING_DISABLED_ROLLPITCH_NOT_CENTERED |                                                        ARMING_DISABLED_SERVO_AUTOTRIM | ARMING_DISABLED_OOM | ARMING_DISABLED_INVALID_SETTING |                                                        ARMING_DISABLED_PWM_OUTPUT_ERROR | ARMING_DISABLED_NO_PREARM | ARMING_DISABLED_DSHOT_BEEPER |                                                        ARMING_DISABLED_LANDING_DETECTED) |  |
 
 ---
 ## <a id="enum-axis_e"></a>`axis_e`
@@ -6244,6 +6246,16 @@
 | `SERVO_TYPE_PWM` | 0 |  |
 | `SERVO_TYPE_SBUS` | 1 |  |
 | `SERVO_TYPE_SBUS_PWM` | 2 |  |
+
+---
+## <a id="enum-servotesteroutputtype_e"></a>`servoTesterOutputType_e`
+
+> Source: src/main/flight/servo_tester.h
+
+| Enumerator | Value | Condition |
+|---|---:|---|
+| `SERVO_TESTER_OUTPUT_PWM` | 0 |  |
+| `SERVO_TESTER_OUTPUT_SBUS` | 1 |  |
 
 ---
 ## <a id="enum-setting_mode_e"></a>`setting_mode_e`

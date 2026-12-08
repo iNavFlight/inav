@@ -859,6 +859,14 @@ void pwmWriteServo(uint8_t index, uint16_t value)
     }
 }
 
+#ifdef USE_SERVO_TESTER
+// Not through servoWritePtr: the tester leaves it unset so the mixer cannot move its pads
+void pwmWriteServoTesterPulse(uint8_t index, uint16_t value)
+{
+    pwmServoWriteStandard(index, value);
+}
+#endif
+
 void pwmWriteBeeper(bool onoffBeep)
 {
     if (beeperPwm == NULL)
