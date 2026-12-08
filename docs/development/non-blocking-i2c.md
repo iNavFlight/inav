@@ -178,7 +178,7 @@ task runs about 1 ms apart, then the task sleeps for the rest of the period.
 
 The dashboard redraws a whole page every 200 ms and clears the panel on a
 page change, about 1 KB of display data each time. Sent byte by byte with
-blocking writes this held the CPU for tens of milliseconds at 100 kHz, long
+blocking writes this held the CPU for tens of milliseconds at 400 kHz, long
 enough to starve the motor output.
 
 The driver now keeps a shadow of the panel's GDDRAM (8 pages x 128
@@ -196,7 +196,11 @@ only sends what changed. `i2c_OLED_clear_display_quick()` marks the whole
 frame dirty on purpose: the dashboard uses it to recover a panel that was
 power cycled. A chunk lost to a bus error is marked dirty again, the next
 chunk sets the address afresh and the pump backs off for 200 ms. A start
-refused because another device holds the bus is retried on the next call.
+refused because another device holds the bus is retried on the next call;
+a chunk refused for 20 ms is given up like a lost one, back-off included,
+so a held bus ends the initialisation after 20 ms.
+
+Drawing below the last page is dropped.
 
 The drawing cursor wraps to the next page after the last column, like the
 horizontal addressing mode the dashboard's armed bitmap was written for;

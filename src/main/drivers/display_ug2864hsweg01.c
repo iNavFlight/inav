@@ -201,6 +201,7 @@ static busDevice_t *busDev = NULL;
 #define OLED_CONTROL_COMMANDS   0x00    // Co = 0, D/C = 0: a run of command bytes follows
 #define OLED_CONTROL_DATA       0x40    // Co = 0, D/C = 1: a run of display data follows
 #define OLED_ERROR_BACKOFF_US   200000  // after a lost chunk leave the bus alone for a while, a dead display must not hog it
+#define OLED_START_TIMEOUT_US   20000   // starts refused for this long: the bus is held, the chunk counts as lost
 
 static uint8_t oledFrame[OLED_PAGE_COUNT][SCREEN_WIDTH];
 static uint8_t oledDirtyFirst[OLED_PAGE_COUNT];     // first changed column of the page, SCREEN_WIDTH when the page is clean
@@ -223,6 +224,8 @@ static uint8_t oledChunkCol = 0;                    // first column carried by a
 static bool oledTransferPending = false;
 static bool oledBackoffActive = false;              // a chunk was lost, oledRetryAtUs is valid
 static timeUs_t oledRetryAtUs = 0;                  // no transfer is started before this time
+static bool oledStartRefused = false;               // the bus refused the chunk, oledRefusedSinceUs is valid
+static timeUs_t oledRefusedSinceUs = 0;
 
 // SH1106 has 132-wide GDDRAM but only 128 columns are visible; the first
 // 2 columns are hidden, so writes must start 2 columns in. Other controllers
@@ -249,12 +252,25 @@ static void oledResetState(void)
     oledRunActive = false;
     oledRunNeedsAddress = true;
     oledBackoffActive = false;
+    oledStartRefused = false;
     oledCursorPage = 0;
     oledCursorCol = 0;
     for (uint8_t page = 0; page < OLED_PAGE_COUNT; page++) {
         oledDirtyFirst[page] = SCREEN_WIDTH;
         oledDirtyLast[page] = 0;
     }
+}
+
+// The chunk did not reach the display and its column pointer is unknown: redo the columns, address again
+static void oledChunkLost(void)
+{
+    oledChunkLen = 0;
+    if (!oledChunkIsCmd) {
+        oledMarkDirty(oledRunPage, oledChunkCol, oledRunCol - 1);
+    }
+    oledRunNeedsAddress = true;
+    oledRetryAtUs = micros() + OLED_ERROR_BACKOFF_US;
+    oledBackoffActive = true;
 }
 
 bool i2c_OLED_pump(void)
@@ -271,13 +287,7 @@ bool i2c_OLED_pump(void)
         oledTransferPending = false;
         oledChunkLen = 0;
         if (busError) {
-            // The chunk was lost and the display's column pointer is unknown: redo its columns, address again
-            if (!oledChunkIsCmd) {
-                oledMarkDirty(oledRunPage, oledChunkCol, oledRunCol - 1);
-            }
-            oledRunNeedsAddress = true;
-            oledRetryAtUs = micros() + OLED_ERROR_BACKOFF_US;
-            oledBackoffActive = true;
+            oledChunkLost();
         }
     }
 
@@ -332,6 +342,16 @@ bool i2c_OLED_pump(void)
     // The chunk stays here until the bus takes it; data goes out of the shadow itself, which never moves
     const uint8_t *chunk = oledChunkIsCmd ? oledAddressCmd : &oledFrame[oledRunPage][oledChunkCol];
     oledTransferPending = busWriteBufStart(busDev, oledChunkIsCmd ? OLED_CONTROL_COMMANDS : OLED_CONTROL_DATA, chunk, oledChunkLen);
+    if (oledTransferPending) {
+        oledStartRefused = false;
+    } else if (!oledStartRefused) {
+        oledStartRefused = true;
+        oledRefusedSinceUs = micros();
+    } else if (cmpTimeUs(micros(), oledRefusedSinceUs) >= OLED_START_TIMEOUT_US) {
+        // A bus that stays held must not keep the pump, and the initialisation waiting on it, going for ever
+        oledStartRefused = false;
+        oledChunkLost();
+    }
     return true;
 }
 
@@ -350,6 +370,10 @@ bool i2c_OLED_isBusy(void)
 
 bool i2c_OLED_send_byte(uint8_t val)
 {
+    if (oledCursorPage >= OLED_PAGE_COUNT) {
+        return false;                               // below the last page, nothing to draw on
+    }
+
     if (oledCursorCol >= SCREEN_WIDTH) {
         // Like the horizontal addressing mode the dashboard's armed bitmap was drawn for: on to the next page
         oledCursorCol = 0;
@@ -384,7 +408,7 @@ bool i2c_OLED_clear_display(void)
     i2c_OLED_clear_display_quick();
     while (i2c_OLED_pump()) {
     }
-    // The pump also stops when it backs off after a lost chunk. Waiting that out would block the caller for too
+    // The pump also stops when it backs off after a lost chunk or a held bus. Waiting that out would block the caller for too
     // long, so the panel stays switched off rather than showing whatever it holds
     if (i2c_OLED_isBusy()) {
         return false;
