@@ -124,7 +124,7 @@ static bool shouldResetReferenceAltitude(void)
 
     static float backupInitialBaroAltitudeOffset = 0.0f;
     static int32_t backupGpsOriginAltitude = 0;
-    static gpsLocation_t backupAltZeroLocation;
+    static navAltZeroLocation_t backupAltZeroLocation;
     static bool emergRearmResetCheck = false;
 
     if (ARMING_FLAG(ARMED) && emergRearmResetCheck) {
@@ -153,6 +153,13 @@ static bool shouldResetReferenceAltitude(void)
 }
 
 #if defined(USE_GPS)
+static void setAltZeroLocation(const gpsLocation_t *llh)
+{
+    posControl.altZeroLocation.valid = true;
+    posControl.altZeroLocation.lat = llh->lat;
+    posControl.altZeroLocation.lon = llh->lon;
+}
+
 /* Why is this here: Because GPS will be sending at quiet a nailed rate (if not overloaded by junk tasks at the brink of its specs)
  * but we might read out with timejitter because Irq might be off by a few us so we do a +-10% margin around the time between GPS
  * datasets representing the most common Hz-rates today. You might want to extend the list or find a smarter way.
@@ -223,12 +230,16 @@ void onNewGPSData(void)
         /* Set GPS origin or reset the origin altitude - keep initial pre-arming altitude at zero */
         if (!posControl.gpsOrigin.valid) {
             geoSetOrigin(&posControl.gpsOrigin, &newLLH, GEO_ORIGIN_SET);
-            posControl.altZeroLocation = newLLH;
+            /* A first fix that comes while armed is not where the altitude was zeroed:
+             * that happened at arming, with no fix, so the zero position stays unknown */
+            if (!ARMING_FLAG(ARMED)) {
+                setAltZeroLocation(&newLLH);
+            }
         }
         else if (shouldResetReferenceAltitude()) {
             /* If we were never armed - keep altitude at zero */
             geoSetOrigin(&posControl.gpsOrigin, &newLLH, GEO_ORIGIN_RESET_ALTITUDE);
-            posControl.altZeroLocation = newLLH;
+            setAltZeroLocation(&newLLH);
         }
         else if (ARMING_FLAG(ARMED) && originAltitudeCorrectionIsActive) {
             /* Continue updating gps origin altitude after arming if gps epv exceeds max limit
@@ -312,6 +323,16 @@ void updatePositionEstimator_BaroTopic(timeUs_t currentTimeUs)
         /* If required - keep altitude at zero */
         if (shouldResetReferenceAltitude()) {
             initialBaroAltitudeOffset = newBaroAlt;
+
+            /* With a fix the GPS topic zeroes its altitude at the same place and records where.
+             * Without one the baro zero moves alone and nobody knows where it is */
+            if (!(STATE(GPS_FIX)
+#ifdef USE_GPS_FIX_ESTIMATION
+                    || STATE(GPS_ESTIMATED_FIX)
+#endif
+                )) {
+                posControl.altZeroLocation.valid = false;
+            }
         }
 
         const timeUs_t baroDtUs = currentTimeUs - posEstimator.baro.lastUpdateTime;

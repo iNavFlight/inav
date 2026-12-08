@@ -50,36 +50,6 @@
 // at 30 m cover ~1.9 km ahead, well beyond a practical climb-planning horizon
 #define TERRAIN_NAV_LOOKAHEAD_MAX_SAMPLES 64
 
-// Home terrain height - the map height the altitude zero stands for, the
-// same relative datum the data layer uses for its own AGL, so map-datum
-// errors cancel (docs: C-2). The position estimator saves the position
-// where it last zeroed the altitude (posControl.altZeroLocation); the
-// latched copy of those coordinates is the change detector, and the
-// height is reloaded whenever they move
-static bool homeHeightValid;
-static float homeHeightM;
-static int32_t homeHeightLat;
-static int32_t homeHeightLon;
-
-static bool terrainNavUpdateHomeHeight(void)
-{
-    if (!posControl.gpsOrigin.valid) {
-        homeHeightValid = false;
-        return false;
-    }
-    if (homeHeightValid && homeHeightLat == posControl.altZeroLocation.lat && homeHeightLon == posControl.altZeroLocation.lon) {
-        return true;
-    }
-    float heightM;
-    homeHeightValid = terrainNavGetHeightAtLocation(&posControl.altZeroLocation, &heightM);
-    if (homeHeightValid) {
-        homeHeightM = heightM;
-        homeHeightLat = posControl.altZeroLocation.lat;
-        homeHeightLon = posControl.altZeroLocation.lon;
-    }
-    return homeHeightValid;
-}
-
 // The aircraft's position as the estimator sees it (not the raw GPS fix), so
 // the layer follows whatever INAV trusts for position
 static bool terrainNavCurrentLocation(gpsLocation_t *llh)
@@ -91,8 +61,10 @@ static bool terrainNavCurrentLocation(gpsLocation_t *llh)
 }
 
 // Healthy = terrain enabled, the SD reader alive, a usable position estimate
-// and the home terrain height known. Per-sample data availability is answered
-// by the height queries themselves (no data = block not loaded yet)
+// and the home terrain height known (terrainGetHomeAltitudeM: the data layer's
+// own reference, the same relative datum it uses for its AGL, so map-datum
+// errors cancel - docs: C-2). Per-sample data availability is answered by the
+// height queries themselves (no data = block not loaded yet)
 bool terrainNavIsHealthy(void)
 {
     if (!terrainConfig()->terrainEnabled || isTerrainIoFailure()) {
@@ -101,7 +73,8 @@ bool terrainNavIsHealthy(void)
     if (posControl.flags.estPosStatus < EST_USABLE) {
         return false;
     }
-    return terrainNavUpdateHomeHeight();
+    float homeHeightM;
+    return terrainGetHomeAltitudeM(&homeHeightM);
 }
 
 bool terrainNavGetAGLCm(int32_t *aglCm)
@@ -112,7 +85,9 @@ bool terrainNavGetAGLCm(int32_t *aglCm)
 
     gpsLocation_t here;
     float heightHereM;
-    if (!terrainNavCurrentLocation(&here) || !terrainNavGetHeightAtLocation(&here, &heightHereM)) {
+    float homeHeightM;
+    if (!terrainNavCurrentLocation(&here) || !terrainNavGetHeightAtLocation(&here, &heightHereM)
+            || !terrainGetHomeAltitudeM(&homeHeightM)) {
         return false;
     }
 
@@ -131,28 +106,7 @@ bool terrainNavGetHeightAtLocation(const gpsLocation_t *loc, float *heightM)
 
     // The data layer's own lookup: block cache only, schedules the SD read
     // when the block is not loaded yet and reports no data meanwhile
-    const float heightAmslM = getHeightAmslMeters(loc);
-    if (heightAmslM == (float)TERRAIN_STATUS_NO_AMSL_DATA) {
-        return false;
-    }
-
-    *heightM = heightAmslM;
-    return true;
-}
-
-bool terrainNavGetHomeTerrainHeight(float *heightM)
-{
-    if (!posControl.gpsOrigin.valid) {
-        return false;
-    }
-
-    const gpsLocation_t homeLoc = {
-        .lat = posControl.gpsOrigin.lat,
-        .lon = posControl.gpsOrigin.lon,
-        .alt = 0,
-    };
-
-    return terrainNavGetHeightAtLocation(&homeLoc, heightM);
+    return getHeightAmslMeters(loc, heightM) == TERRAIN_HEIGHT_OK;
 }
 
 bool terrainNavLookahead(float bearingDeg, float distanceM, float climbRatio, float escapeRatio, terrainNavLookaheadResult_t *result)

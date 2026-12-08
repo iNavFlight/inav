@@ -74,11 +74,13 @@ static struct {
 };
 
 static struct {
-    bool homeAltitudeFound;
+    // what the map answered for homeLocation: PENDING until it is loaded,
+    // UNAVAILABLE when there is no data for it and none will come
+    terrainHeightStatus_e homeAltitudeStatus;
     float homeAltitudeM;
     gpsLocation_t homeLocation;
 } terrainHomePos = {
-    .homeAltitudeFound = false,
+    .homeAltitudeStatus = TERRAIN_HEIGHT_PENDING,
     .homeAltitudeM = 0.0f,
     .homeLocation = {.lat = 0, .lon = 0},
 };
@@ -92,33 +94,36 @@ static bool isReadingOk = false;
 /**
  * @brief Get the height above mean sea level (AMSL) in meters for a given GPS location.
  */
-float getHeightAmslMeters(const gpsLocation_t *loc)
+terrainHeightStatus_e getHeightAmslMeters(const gpsLocation_t *loc, float *heightM)
 {
     if(isTerrainIoFailure()){
-        return TERRAIN_STATUS_NO_AMSL_DATA;
+        return TERRAIN_HEIGHT_UNAVAILABLE;
     }
 
     gridInfo_t info;
     calculateGridInfo(loc, &info);
 
     if (info.idx_x > TERRAIN_GRID_BLOCK_SIZE_X - 2) {
-        return TERRAIN_STATUS_NO_AMSL_DATA;
+        return TERRAIN_HEIGHT_UNAVAILABLE;
     }
     if (info.idx_y > TERRAIN_GRID_BLOCK_SIZE_Y - 2) {
-        return TERRAIN_STATUS_NO_AMSL_DATA;
+        return TERRAIN_HEIGHT_UNAVAILABLE;
     }
 
-    // find the grid
+    // find the grid, a block that is not in the cache gets its read scheduled
     gridCache_t *cache = findGridCache(&info);
     if(cache == NULL){
-        return TERRAIN_STATUS_NO_AMSL_DATA;
+        return TERRAIN_HEIGHT_PENDING;
+    }
+    if(cache->state == GRID_CACHE_UNAVAILABLE){
+        return TERRAIN_HEIGHT_UNAVAILABLE;
     }
     gridBlock_t *grid = &cache->gridBlock;
 
-    // check we have all 4 required heights; it's check if grid is loaded from SD card
+    // check we have all 4 required heights. The block was read and validated, so a missing
+    // one is a hole in the file and reading the block again would not fill it
     if (!checkBitmap(grid, info.idx_x,   info.idx_y) || !checkBitmap(grid, info.idx_x, info.idx_y + 1) || !checkBitmap(grid, info.idx_x + 1, info.idx_y) || !checkBitmap(grid, info.idx_x + 1, info.idx_y + 1)) {
-        markGridBlockNeedRead(grid);
-        return TERRAIN_STATUS_NO_AMSL_DATA;
+        return TERRAIN_HEIGHT_UNAVAILABLE;
     }
 
     // hXY are the heights of the 4 surrounding grid points, reconstructed from
@@ -133,13 +138,32 @@ float getHeightAmslMeters(const gpsLocation_t *loc)
     // grid_spacing is kept small enough
     const float avg1 = (1.0f-info.frac_x) * h00  + info.frac_x * h10;
     const float avg2 = (1.0f-info.frac_x) * h01  + info.frac_x * h11;
-    const float avg  = (1.0f-info.frac_y) * avg1 + info.frac_y * avg2;
+    *heightM = (1.0f-info.frac_y) * avg1 + info.frac_y * avg2;
 
-    return avg;
+    return TERRAIN_HEIGHT_OK;
 }
 
 void terrainInit(void)
 {
+}
+
+// true while the stored reference belongs to the position where the altitude was last zeroed
+static bool isHomeLocationCurrent(void)
+{
+    return terrainHomePos.homeLocation.lat == posControl.altZeroLocation.lat
+        && terrainHomePos.homeLocation.lon == posControl.altZeroLocation.lon;
+}
+
+bool terrainGetHomeAltitudeM(float *heightM)
+{
+    // the task follows a moved zero position at its own rate; until it has caught up,
+    // the stored height still belongs to the old position and must not be used
+    if (!posControl.altZeroLocation.valid || terrainHomePos.homeAltitudeStatus != TERRAIN_HEIGHT_OK || !isHomeLocationCurrent()) {
+        return false;
+    }
+
+    *heightM = terrainHomePos.homeAltitudeM;
+    return true;
 }
 
 /**
@@ -160,40 +184,44 @@ void terrainUpdateTask(timeUs_t currentTimeUs)
         return;
     }
 
-    if(ARMING_FLAG(ARMED) && isReadingOk == false){
-        //vehicle is armed and no terrain read ever succeeded, don't try load from SD card durting flight if we are not sure SD it's possible to load data
+    /////////////////////////////////////////////////////////////////////////////////////////////////////
+    //the altitude reference: the position estimator saves the position where it last zeroed the altitude
+    //(posControl.altZeroLocation), we keep our own copy of those coordinates and ask the map again when
+    //they change. This runs before the armed check below: an emergency rearm restores the zero position
+    //while armed, and the answer for the old position says nothing about the restored one
+    if(posControl.altZeroLocation.valid && !isHomeLocationCurrent()) {
+        terrainHomePos.homeAltitudeStatus = TERRAIN_HEIGHT_PENDING;
+        terrainHomePos.homeLocation.lat = posControl.altZeroLocation.lat;
+        terrainHomePos.homeLocation.lon = posControl.altZeroLocation.lon;
+    }
+
+    if(ARMING_FLAG(ARMED) && (isReadingOk == false || terrainHomePos.homeAltitudeStatus == TERRAIN_HEIGHT_UNAVAILABLE)){
+        //vehicle is armed and either no terrain read ever succeeded, so we are not sure it's possible to load data from the SD card,
+        //or the map has no data for the reference position. Without the reference there is no AGL, don't touch the SD card during flight
         return;
     }
 
-    /////////////////////////////////////////////////////////////////////////////////////////////////////
-    //the altitude reference: the position estimator saves the position where it last zeroed the altitude (posControl.altZeroLocation), we keep our own copy of those coordinates and reload the height when they change. Loading it before arming also checks the TER files are present and the SD card is readable
-    if(posControl.gpsOrigin.valid) {
-        if(terrainHomePos.homeLocation.lat != posControl.altZeroLocation.lat || terrainHomePos.homeLocation.lon != posControl.altZeroLocation.lon) {
-            terrainHomePos.homeAltitudeFound = false;
-            terrainHomePos.homeLocation.lat = posControl.altZeroLocation.lat;
-            terrainHomePos.homeLocation.lon = posControl.altZeroLocation.lon;
-        }
+    //loading the reference before arming also checks the TER files are present and the SD card is readable
+    if(posControl.altZeroLocation.valid && terrainHomePos.homeAltitudeStatus != TERRAIN_HEIGHT_OK) {
+        float heightASLHome;
+        terrainHomePos.homeAltitudeStatus = getHeightAmslMeters(&terrainHomePos.homeLocation, &heightASLHome);
 
-        if(terrainHomePos.homeAltitudeFound == false) {
-            float heightASLHome = getHeightAmslMeters(&terrainHomePos.homeLocation);
-
-            if(heightASLHome != TERRAIN_STATUS_NO_AMSL_DATA){
-                terrainHomePos.homeAltitudeFound = true;
-                terrainHomePos.homeAltitudeM = heightASLHome;
-                isReadingOk = true;
-            }
+        if(terrainHomePos.homeAltitudeStatus == TERRAIN_HEIGHT_OK){
+            terrainHomePos.homeAltitudeM = heightASLHome;
+            isReadingOk = true;
         }
     }
     /////////////////////////////////////////////////////////////////////////////////////////////////////
 
 
     /////////////////////////////////////////////////////////////////////////////////////////////////////
-    if(terrainHomePos.homeAltitudeFound)
+    float homeAltitudeM;
+    if(terrainGetHomeAltitudeM(&homeAltitudeM))
     {
-        float heightASL = getHeightAmslMeters(&gpsSol.llh);
-        if(heightASL != TERRAIN_STATUS_NO_AMSL_DATA){
+        float heightASL;
+        if(getHeightAmslMeters(&gpsSol.llh, &heightASL) == TERRAIN_HEIGHT_OK){
             terrainHeight.terrainAMSL = (int32_t)(heightASL * 100.0f);
-            terrainHeight.terrainAGL =  MAX(0, ((int32_t)getEstimatedActualPosition(Z) + (int32_t)(terrainHomePos.homeAltitudeM * 100.0f)) - terrainHeight.terrainAMSL);
+            terrainHeight.terrainAGL =  MAX(0, ((int32_t)getEstimatedActualPosition(Z) + (int32_t)(homeAltitudeM * 100.0f)) - terrainHeight.terrainAMSL);
             terrainHeight.lastUpdate = millis();
         }
     }

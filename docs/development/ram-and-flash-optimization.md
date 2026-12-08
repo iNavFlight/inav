@@ -168,7 +168,7 @@ shadow buffer "for cleanliness". A miss is a `return not-ready`, not a
 reason to copy.
 
 Example: PR #11785's `terrainNavGetHeightAtLocation()` reads the #11438
-terrain grid cache directly and calls `markGridBlockNeedRead()` on a miss;
+terrain grid cache directly, and a miss schedules the block for loading;
 the whole terrain_nav layer holds zero tile buffers of its own.
 
 ## Sending data

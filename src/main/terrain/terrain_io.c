@@ -289,8 +289,9 @@ void loadGridToCacheTask(timeUs_t currentTimeUs)
         //check if we had too many errors opening of this file
         terrainIoFileOpenStatus_t* fileOpenStatus = getFileOpenStatusIndex(gridBlock->latDegrees, gridBlock->lonDegrees);
         if(fileOpenStatus->errorOpenCount >= 3){
-            LOG_DEBUG(TERRAIN, "TERRAIN TOO MANY OPEN ERRORS, BLOCK INVALID");
-            setGridStatus(gridBlock, GRID_CACHE_INVALID);
+            //given up on this file: keep the block as unavailable so queries get a final answer instead of rescheduling the read
+            LOG_DEBUG(TERRAIN, "TERRAIN TOO MANY OPEN ERRORS, BLOCK UNAVAILABLE");
+            setGridStatus(gridBlock, GRID_CACHE_UNAVAILABLE);
             return;
         }
 
@@ -433,7 +434,8 @@ void loadGridToCacheTask(timeUs_t currentTimeUs)
         uint64_t fileOffset64 = (uint64_t)blocknum * TERRAIN_GRID_BLOCK_SIZE_SD_CARD;
 
         if(fileOffset64 > UINT32_MAX) {
-            setGridStatus(terrainIoState.gridBlock, GRID_CACHE_INVALID);
+            //the offset comes from the block's position only, a retry gives the same result
+            setGridStatus(terrainIoState.gridBlock, GRID_CACHE_UNAVAILABLE);
             cleanUp();
             return;
         }
@@ -527,8 +529,9 @@ void loadGridToCacheTask(timeUs_t currentTimeUs)
                     || terrainIoState.gridBlock->spacing != TERRAIN_SPACING
 
             ) {
+                //the read itself succeeded, so the file holds no usable block here and a retry reads the same bytes
                 LOG_DEBUG(TERRAIN, "TERRAIN READ, BLOCK VALIDATION FAILED");
-                setGridStatus(terrainIoState.gridBlock, GRID_CACHE_INVALID);
+                setGridStatus(terrainIoState.gridBlock, GRID_CACHE_UNAVAILABLE);
                 cleanUp();
                 return;
             }

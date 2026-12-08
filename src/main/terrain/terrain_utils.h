@@ -40,4 +40,3 @@ gridBlock_t* getGridBlockToRead(void);
 
 uint32_t eastBlocks(gridBlock_t *gridBlock);
 void setGridStatus(gridBlock_t *gridBlock, enum GridCacheState state);
-void markGridBlockNeedRead(gridBlock_t *gridBlock);
