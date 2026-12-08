@@ -111,7 +111,7 @@
                     {
                         "name": "commCapabilities",
                         "ctype": "uint8_t",
-                        "desc": "Bitmask: Communication capabilities: Bit 0=VCP support (`USE_VCP`), Bit 1=SoftSerial support (`USE_SOFTSERIAL1`/`2`)",
+                        "desc": "Bitmask: Communication capabilities: Bit 0=VCP support (`USE_VCP`), Bit 1=SoftSerial support (`USE_SOFTSERIAL1`/`2`), Bit 2=Compass orientation detected during calibration (`USE_MAG_CALIBRATION_ORIENTATION`), Bit 3=Board cannot run the servo tester in any build (`SERVO_TESTER_UNSUPPORTED`), Bit 4=This build is the servo tester only (`SERVO_TESTER_ONLY`)",
                         "units": "Bitmask",
                         "bitmask": true
                     },

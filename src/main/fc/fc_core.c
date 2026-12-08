@@ -1000,6 +1000,13 @@ void taskMainPidLoop(timeUs_t currentTimeUs)
     cycleTime = getTaskDeltaTime(TASK_SELF);
     dT = US2S(cycleTime);
 
+#ifdef SERVO_TESTER_ONLY
+    // It never arms, so the motors only need their disarmed value
+    mixTable(dT);
+    writeMotors();
+    return;
+#endif
+
     bool fwLaunchIsActive = STATE(AIRPLANE) && isNavLaunchEnabled() && armTime == 0;
 
     if (ARMING_FLAG(ARMED) && (!STATE(AIRPLANE) || !fwLaunchIsActive || fixedWingLaunchStatus() >= FW_LAUNCH_DETECTED)) {

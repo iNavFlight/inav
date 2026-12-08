@@ -221,6 +221,13 @@ static const configRecord_t *findEEPROM(const pgRegistry_t *reg, configRecordFla
 //   but each PG is loaded/initialized exactly once and in defined order.
 bool loadEEPROM(void)
 {
+#ifdef SERVO_TESTER_ONLY
+    // Never repaired by a write, so keep the defaults ensureEEPROMContainsValidData() put into RAM
+    if (!isEEPROMContentValid()) {
+        return true;
+    }
+#endif
+
     PG_FOREACH(reg) {
         configRecordFlags_e cls_start, cls_end;
         if (pgIsSystem(reg)) {
@@ -244,6 +251,12 @@ bool loadEEPROM(void)
     return true;
 }
 
+#ifdef SERVO_TESTER_ONLY
+// Every save ends here. The settings belong to the regular firmware, flashed before and after this one
+void writeConfigToEEPROM(void)
+{
+}
+#else
 static bool writeSettingsToEEPROM(void)
 {
     config_streamer_t streamer;
@@ -357,3 +370,4 @@ void writeConfigToEEPROM(void)
     // Flash write failed - just die now
     failureMode(FAILURE_FLASH_WRITE_FAILED);
 }
+#endif

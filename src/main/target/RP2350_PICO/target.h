@@ -128,7 +128,6 @@
 #define USE_OSD
 
 #undef USE_DASHBOARD
-#undef USE_SERVO_TESTER     // its output driver has no tester path
 #define USE_VCP
 #undef USE_PPM
 #undef USE_PWM

@@ -79,8 +79,6 @@
 #define USE_SERVO_SBUS
 #endif
 
-#define USE_SERVO_TESTER
-
 // Spektrum Smart ESC, one per spare UART. It costs about 3.5 KB of flash and none of the
 // fast section, so it is on wherever there is room to spare: the F405 boards these ESCs
 // usually fly on sit around 77 % with some 200 KB free. The F7 family is not included

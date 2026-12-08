@@ -15,6 +15,8 @@
  * along with INAV.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#pragma once
+
 #define TARGET_BOARD_IDENTIFIER "FWF7"
 #define USBD_PRODUCT_STRING     "FLYWOOF7DUAL"
 

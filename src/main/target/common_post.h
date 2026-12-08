@@ -19,6 +19,11 @@
 
 #pragma once
 
+#ifdef SERVO_TESTER_ONLY
+// First, so nothing below brings in what depends on a feature it removes
+#include "target/servo_tester_only.h"
+#endif
+
 // MSP-over-MAVLink is independently removable from MAVLink targets that cannot
 // afford its reply buffer. Define DISABLE_MAVLINK_MSP_TUNNEL in a target to
 // retain normal MAVLink without the tunnel RAM/code cost.

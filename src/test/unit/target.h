@@ -53,6 +53,10 @@
 
 #define TARGET_BOARD_IDENTIFIER "TEST"
 
+// Config storage, defined by the tests that use it
+extern uint8_t __config_start;
+extern uint8_t __config_end;
+
 #define TARGET_IO_PORTA         0xffff
 #define TARGET_IO_PORTB         0xffff
 #define TARGET_IO_PORTC         0xffff

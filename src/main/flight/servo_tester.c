@@ -43,14 +43,15 @@ STATIC_UNIT_TESTED uint8_t sbusChannelCount;
 
 void servoTesterCheckBootRequest(void)
 {
-    if (persistentObjectRead(PERSISTENT_OBJECT_RESET_REASON) != RESET_SERVO_TESTER) {
-        return;
+    if (persistentObjectRead(PERSISTENT_OBJECT_RESET_REASON) == RESET_SERVO_TESTER) {
+        // Cleared before anything else runs, so any later reset comes back in normal mode
+        persistentObjectWrite(PERSISTENT_OBJECT_RESET_REASON, RESET_NONE);
+        servoTesterActive = true;
     }
 
-    // Cleared before anything else runs, so any later reset comes back in normal mode
-    persistentObjectWrite(PERSISTENT_OBJECT_RESET_REASON, RESET_NONE);
-    servoTesterActive = true;
-    ENABLE_ARMING_FLAG(ARMING_DISABLED_SERVO_TESTER);
+    if (isServoTesterActive()) {
+        ENABLE_ARMING_FLAG(ARMING_DISABLED_SERVO_TESTER);
+    }
 }
 
 void servoTesterInit(void)
@@ -58,7 +59,7 @@ void servoTesterInit(void)
 #ifdef USE_SERVO_SBUS
     const uint8_t protocol = servoConfig()->servo_protocol;
     // S.Bus only where the board is already set up for it
-    if (servoTesterActive && (protocol == SERVO_TYPE_SBUS || protocol == SERVO_TYPE_SBUS_PWM) && sbusServoInitialize()) {
+    if (isServoTesterActive() && (protocol == SERVO_TYPE_SBUS || protocol == SERVO_TYPE_SBUS_PWM) && sbusServoInitialize()) {
         sbusChannelCount = SERVO_TESTER_SBUS_CHANNELS;
     }
 #endif
@@ -66,7 +67,11 @@ void servoTesterInit(void)
 
 bool isServoTesterActive(void)
 {
+#ifdef SERVO_TESTER_ONLY
+    return true;
+#else
     return servoTesterActive;
+#endif
 }
 
 bool isServoTesterOutputAllowed(uint8_t outputNumber, uint32_t usageFlags, bool timerHasMotor)

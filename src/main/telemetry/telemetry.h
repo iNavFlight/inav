@@ -110,7 +110,12 @@ PG_DECLARE(telemetryConfig_t, telemetryConfig);
 extern serialPort_t *telemetrySharedPort;
 
 void telemetryInit(void);
-bool telemetryCheckRxPortShared(const serialPortConfig_t *portConfig);
+
+// Inline, because the stored ports are checked the same way in a build without telemetry
+static inline bool telemetryCheckRxPortShared(const serialPortConfig_t *portConfig)
+{
+    return portConfig->functionMask & FUNCTION_RX_SERIAL && portConfig->functionMask & TELEMETRY_SHAREABLE_PORT_FUNCTIONS_MASK;
+}
 
 void telemetryCheckState(void);
 void telemetryProcess(timeUs_t currentTimeUs);

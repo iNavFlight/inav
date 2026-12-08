@@ -6599,8 +6599,8 @@ void osdEraseCustomItem(uint8_t item){
 
 }
 
-#endif // OSD
-
 unsigned getCurrentLayout(void){
     return(currentLayout);
 }
+
+#endif // OSD

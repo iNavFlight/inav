@@ -721,4 +721,8 @@ main_sources(COMMON_SRC
 
 list(APPEND COMMON_SRC ${DSDLC_GENERATED_SRC})
 
+if(SERVO_TESTER STREQUAL "ONLY")
+    list(TRANSFORM COMMON_SRC REPLACE "/fc/cli\\.c$" "/fc/cli_servo_tester.c")
+endif()
+
 add_subdirectory(target)

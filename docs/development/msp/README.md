@@ -529,7 +529,7 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 | `boardIdentifier` | `char[4]` | 4 | - | 4-character UPPER CASE board identifier (`TARGET_BOARD_IDENTIFIER`) |
 | `hardwareRevision` | `uint16_t` | 2 | - | Hardware revision number. 0 if not detected (`USE_HARDWARE_REVISION_DETECTION`) |
 | `osdSupport` | `uint8_t` | 1 | - | OSD chip type: 0=None, 2=Onboard (`USE_OSD`). INAV does not support slave OSD (1) |
-| `commCapabilities` | `uint8_t` | 1 | Bitmask | Bitmask: Communication capabilities: Bit 0=VCP support (`USE_VCP`), Bit 1=SoftSerial support (`USE_SOFTSERIAL1`/`2`) |
+| `commCapabilities` | `uint8_t` | 1 | Bitmask | Bitmask: Communication capabilities: Bit 0=VCP support (`USE_VCP`), Bit 1=SoftSerial support (`USE_SOFTSERIAL1`/`2`), Bit 2=Compass orientation detected during calibration (`USE_MAG_CALIBRATION_ORIENTATION`), Bit 3=Board cannot run the servo tester in any build (`SERVO_TESTER_UNSUPPORTED`), Bit 4=This build is the servo tester only (`SERVO_TESTER_ONLY`) |
 | `targetNameLength` | `uint8_t` | 1 | - | Length of the target name string that follows |
 | `targetName` | `char[]` | array | - | Target name string (e.g., "MATEKF405"). Length given by previous field |
 

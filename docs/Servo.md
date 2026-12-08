@@ -16,7 +16,7 @@ To change the configuration of a servo use the `servo` command with the followin
 
 ## Servo tester
 
-The `Servo Tester` button next to `Connect` in the Configurator turns the flight controller into a simple servo tester, to center servos and set up linkages before anything is configured.
+The `Servo Tester` button next to `Connect` in the Configurator turns the flight controller into a simple servo tester, to center servos and set up linkages before anything is configured. It needs a firmware file that contains the tester, see [Firmware variants](#firmware-variants).
 
 **Remove all propellers first.** An ESC connected to one of the driven outputs receives the pulses.
 
@@ -26,6 +26,23 @@ The `Servo Tester` button next to `Connect` in the Configurator turns the flight
 * An output stays without pulses until its slider is moved. S.Bus channels start at 1500 us. Positions are held when the connection is lost.
 * Pulses go from 500 to 2500 us, past the servo limits. S.Bus is limited to about 988 to 2012 us.
 * Arming and motor commands are blocked, the CLI shows `SERVOTEST` as the arming reason.
+
+### Firmware variants
+
+| File | CMake option | Content |
+| --- | --- | --- |
+| `inav_<version>_<target>.hex` | `-DSERVO_TESTER=OFF` (default) | The regular firmware, without the tester |
+| `inav-with-servotester_<version>_<target>.hex` | `-DSERVO_TESTER=ON` | The regular firmware with the tester |
+| `inav-servotester-only_<version>_<target>.hex` | `-DSERVO_TESTER=ONLY` | The tester alone, it cannot fly |
+
+With the tester alone:
+
+* The board is always in the tester, also after a reboot or power cycle.
+* The stored settings are used but never written. Flash it **without** a full chip erase, then the regular firmware of the same version finds them unchanged afterwards. Without valid settings, for example on a new board or with those of another major version, the tester runs on the defaults of the board. It then knows no motors and drives every servo output from S3 on, so disconnect the ESCs.
+* The Configurator flashes the regular firmware again without the boot button. Make a backup of the settings with the regular firmware: in this CLI there are only `dfu`, `exit`, `help`, `status` and `version`.
+* Sensors, receivers, telemetry, OSD, VTX and logging are left out. The battery voltage is shown if it is measured by the board itself or reported by the ESCs.
+
+Boards with an RP2350 have no servo tester, for them only the regular firmware can be built.
 
 ## Servo filtering
 

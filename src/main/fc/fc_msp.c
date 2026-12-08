@@ -318,6 +318,27 @@ static mspResult_e mspFcServoTesterRebootCommand(sbuf_t *src, mspPostProcessFnPt
 
     return MSP_RESULT_ACK;
 }
+
+static mspResult_e mspFcSetServoTesterCommand(sbuf_t *src)
+{
+    // Exact size and every entry checked first: a damaged frame moves nothing
+    if (sbufBytesRemaining(src) == 0 || sbufBytesRemaining(src) % 3 != 0) {
+        return MSP_RESULT_ERROR;
+    }
+    sbuf_t entries = *src;
+    while (sbufBytesRemaining(&entries)) {
+        const uint8_t channel = sbufReadU8(&entries);
+        if (!isServoTesterPulseValid(channel, sbufReadU16(&entries))) {
+            return MSP_RESULT_ERROR;
+        }
+    }
+    while (sbufBytesRemaining(src)) {
+        const uint8_t channel = sbufReadU8(src);
+        servoTesterSetPulse(channel, sbufReadU16(src));
+    }
+
+    return MSP_RESULT_ACK;
+}
 #endif
 
 static mspResult_e mspFcRebootCommand(sbuf_t *src, mspPostProcessFnPtr *mspPostProcessFn)
@@ -538,6 +559,8 @@ static bool mspFcProcessOutCommand(uint16_t cmdMSP, sbuf_t *dst, mspPostProcessF
         // Bit 1: 1 iff the board supports software serial
         // Bit 2: 1 iff the board auto-detects compass mounting orientation during
         // magnetometer calibration (USE_MAG_CALIBRATION_ORIENTATION)
+        // Bit 3: 1 iff the board cannot run the servo tester, in any build
+        // Bit 4: 1 iff this build is the servo tester only
         uint8_t capabilities = 0;
 #ifdef USE_VCP
         capabilities |= 1 << 0;
@@ -547,6 +570,12 @@ static bool mspFcProcessOutCommand(uint16_t cmdMSP, sbuf_t *dst, mspPostProcessF
 #endif
 #ifdef USE_MAG_CALIBRATION_ORIENTATION
         capabilities |= 1 << 2;
+#endif
+#ifdef SERVO_TESTER_UNSUPPORTED
+        capabilities |= 1 << 3;
+#endif
+#ifdef SERVO_TESTER_ONLY
+        capabilities |= 1 << 4;
 #endif
         sbufWriteU8(dst, capabilities);
 
@@ -2257,6 +2286,7 @@ typedef struct PACKED {
 } mspSetMspRcInfo_t;
 STATIC_ASSERT(sizeof(mspSetMspRcInfo_t) == 15, mspSetMspRcInfo_t_size);
 
+#ifndef SERVO_TESTER_ONLY
 static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
 {
     uint8_t tmp_u8;
@@ -3933,24 +3963,7 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
 
 #ifdef USE_SERVO_TESTER
     case MSP2_INAV_SET_SERVO_TESTER:
-        {
-            // Exact size and every entry checked first: a damaged frame moves nothing
-            if (dataSize == 0 || dataSize % 3 != 0) {
-                return MSP_RESULT_ERROR;
-            }
-            sbuf_t entries = *src;
-            while (sbufBytesRemaining(&entries)) {
-                const uint8_t channel = sbufReadU8(&entries);
-                if (!isServoTesterPulseValid(channel, sbufReadU16(&entries))) {
-                    return MSP_RESULT_ERROR;
-                }
-            }
-            while (sbufBytesRemaining(src)) {
-                const uint8_t channel = sbufReadU8(src);
-                servoTesterSetPulse(channel, sbufReadU16(src));
-            }
-        }
-        break;
+        return mspFcSetServoTesterCommand(src);
 #endif
 
     case MSP2_INAV_SELECT_MIXER_PROFILE:
@@ -4244,6 +4257,7 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
     }
     return MSP_RESULT_ACK;
 }
+#endif // SERVO_TESTER_ONLY
 
 static const setting_t *mspReadSetting(sbuf_t *src)
 {
@@ -5328,9 +5342,14 @@ mspResult_e mspFcProcessCommand(mspPacket_t *cmd, mspPacket_t *reply, mspPostPro
         ret = mspFcServoTesterRebootCommand(src, mspPostProcessFn);
 #endif
     } else {
+#ifdef SERVO_TESTER_ONLY
+        // Nothing but the pulses can be set: a changed setting could reach the motors
+        ret = (cmdMSP == MSP2_INAV_SET_SERVO_TESTER) ? mspFcSetServoTesterCommand(src) : MSP_RESULT_ERROR;
+#else
         if (!mspFCProcessInOutCommand(cmdMSP, dst, src, &ret)) {
             ret = mspFcProcessInCommand(cmdMSP, src);
         }
+#endif
     }
 
     // Process DONT_REPLY flag
