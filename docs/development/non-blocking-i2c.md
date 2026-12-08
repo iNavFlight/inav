@@ -185,11 +185,18 @@ detection.
 The temperature task is a protothread at 100 Hz. For every LM75 slot it
 starts the read, leaves with `ptWait()` until `busIsBusy()` reports the
 transfer over and parses on that run, so a sensor costs two task runs instead
-of a blocked CPU for the length of the transfer. A start refused because
-another device holds the bus is retried on the following runs for up to
-20 ms; after that, and after a failed transfer (NACK, bus error), the sensor
-is reported invalid for this round and keeps its last value. The round
-repeats every 100 ms as before.
+of a blocked CPU for the length of the transfer; on the synchronous platforms
+the start call completes the transfer and the sensor is parsed on the same
+run. A start refused because another device holds the bus is retried on the
+following runs while no more than 20 ms have passed, which at the 10 ms task
+period means the run after 20 ms gives up; after that, and after a failed
+transfer (NACK, bus error), the sensor is reported invalid for this round and
+keeps its last value. The 100 ms pause between two rounds is unchanged, a
+round itself is one task run longer for every LM75 read.
+
+The wait for the end of a transfer has no timeout of its own: `busIsBusy()`
+runs the stuck detection described above, which at one look per 10 ms clears
+a stuck transfer after about 100 ms.
 
 Detection stays blocking and needs an acknowledged read, since `read()` alone
 cannot tell whether a chip is there.

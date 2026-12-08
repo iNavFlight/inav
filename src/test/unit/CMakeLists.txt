@@ -57,7 +57,7 @@ set_property(SOURCE telemetry_msp_shared_unittest.cc PROPERTY depends
 
 set_property(SOURCE temperature_lm75_unittest.cc PROPERTY depends
     "sensors/temperature.c" "drivers/temperature/lm75.c")
-set_property(SOURCE temperature_lm75_unittest.cc PROPERTY definitions USE_I2C USE_I2C_DEVICE_1 TEMPERATURE_I2C_BUS=BUS_I2C1)
+set_property(SOURCE temperature_lm75_unittest.cc PROPERTY definitions USE_I2C)
 
 set_property(SOURCE time_unittest.cc PROPERTY depends "drivers/time.c")
 
