@@ -191,6 +191,16 @@ bool tempSensorStringToAddress(const char *hex_address, uint64_t *address)
 static uint8_t temperatureUpdateSensorIndex;
 static bool temperatureUpdateValueValid;
 
+#ifdef USE_TEMPERATURE_LM75
+// How long a read may wait for a bus that another device is using
+#define LM75_BUS_WAIT_MS 20
+
+// Protothread state: locals do not survive a wait, so the sensor being read lives here
+static temperatureDev_t *temperatureUpdateDev;
+static bool temperatureUpdateStarted;
+static bool temperatureUpdateBusError;
+#endif
+
 #ifdef DS18B20_DRIVER_AVAILABLE
 static uint8_t temperatureUpdateIndex;
 static uint8_t temperatureUpdateBuf[9];
@@ -228,14 +238,24 @@ PROTOTHREAD(temperatureUpdate)
 #ifdef USE_TEMPERATURE_LM75
             if (configSlot->type == TEMP_SENSOR_LM75) {
                 if (configSlot->address < 8) {
-                    temperatureDev_t *dev = lm75Dev + configSlot->address;
-                    if (dev->read && dev->read(dev, &tempSensorValue[temperatureUpdateSensorIndex])) temperatureUpdateValueValid = true;
+                    temperatureUpdateDev = lm75Dev + configSlot->address;
+                    if (temperatureUpdateDev->readStart) {
+                        // Start the read, the transfer runs in the background and is parsed on a later run
+                        ptWaitTimeout((temperatureUpdateStarted = temperatureUpdateDev->readStart(temperatureUpdateDev)), LM75_BUS_WAIT_MS);
+                        if (temperatureUpdateStarted) {
+                            ptWait(!busIsBusy(temperatureUpdateDev->busDev, &temperatureUpdateBusError));
+                            if (!temperatureUpdateBusError && temperatureUpdateDev->read(temperatureUpdateDev, &tempSensorValue[temperatureUpdateSensorIndex])) {
+                                temperatureUpdateValueValid = true;
+                            }
+                        }
+                    }
                 }
             }
 #endif
 
 #ifdef DS18B20_DRIVER_AVAILABLE
-            if ((configSlot->type == TEMP_SENSOR_DS18B20) && owDev) {
+            // configSlot is a local and is gone once the LM75 wait above has resumed, read the slot again
+            if ((tempSensorConfig(temperatureUpdateSensorIndex)->type == TEMP_SENSOR_DS18B20) && owDev) {
                 bool ack = owDev->owResetCommand(owDev);
                 if (!ack) goto temperatureUpdateError;
                 ptWait(owDev->owBusReady(owDev));
