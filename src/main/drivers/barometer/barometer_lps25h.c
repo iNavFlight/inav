@@ -292,14 +292,14 @@ static bool deviceDetect(busDevice_t * busDev)
     return false;
 }
 
-STATIC_UNIT_TESTED bool lps25h_calculate(baroDev_t * baro, int32_t * pressure, int32_t * temperature)
+STATIC_UNIT_TESTED bool lps25h_calculate(baroDev_t * baro, float * pressure, int32_t * temperature)
 {
     UNUSED(baro);
 
     if (pressure) {
         // Pout(hPa) = PRESS_OUT / 4096
         // Pout(Pa) = Pout(hPa) * 100
-        *pressure = pressureRaw * 100 / 4096;
+        *pressure = pressureRaw * (100.0f / 4096);
     }
 
     if (temperature) {

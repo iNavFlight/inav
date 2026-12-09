@@ -232,7 +232,7 @@ static bool deviceReadResult(baroDev_t *baro)
     return true;
 }
 
-static bool deviceCalculate(baroDev_t *baro, int32_t *pressure, int32_t *temperature)
+static bool deviceCalculate(baroDev_t *baro, float *pressure, int32_t *temperature)
 {
     UNUSED(baro);
 
@@ -240,9 +240,9 @@ static bool deviceCalculate(baroDev_t *baro, int32_t *pressure, int32_t *tempera
     const float t = temperatureScaled;
 
     // c31 and c40 are 0 on the ID 0x10 chips, which leaves their formula
-    *pressure = lrintf(coef[COEF_C00] +
-                       p * (coef[COEF_C10] + p * (coef[COEF_C20] + p * (coef[COEF_C30] + p * coef[COEF_C40]))) +
-                       t * (coef[COEF_C01] + p * (coef[COEF_C11] + p * (coef[COEF_C21] + p * coef[COEF_C31]))));
+    *pressure = coef[COEF_C00] +
+                p * (coef[COEF_C10] + p * (coef[COEF_C20] + p * (coef[COEF_C30] + p * coef[COEF_C40]))) +
+                t * (coef[COEF_C01] + p * (coef[COEF_C11] + p * (coef[COEF_C21] + p * coef[COEF_C31])));
     *temperature = lrintf((coef[COEF_C0] * 0.5f + coef[COEF_C1] * t) * 100);
 
     return true;

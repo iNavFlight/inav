@@ -201,7 +201,7 @@ static bool b2smpbGetUP(baroDev_t *baro)
     return true;
 }
 
-static bool deviceCalculate(baroDev_t *baro, int32_t *pressure, int32_t *temperature)
+static bool deviceCalculate(baroDev_t *baro, float *pressure, int32_t *temperature)
 {
     UNUSED(baro);
 

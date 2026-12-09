@@ -44,7 +44,7 @@
 
 #define CRSF_BARO_TIMEOUT_MS    250
 
-static int32_t crsfBaroPressure;
+static float crsfBaroPressure;
 static int32_t crsfBaroTemperature;
 static timeMs_t crsfBaroLastUpdateMs;
 static bool crsfBaroStarted = false;
@@ -55,7 +55,7 @@ static bool crsfBaroStartGet(baroDev_t *baro)
     return true;
 }
 
-static bool crsfBaroCalculate(baroDev_t *baro, int32_t *pressure, int32_t *temperature)
+static bool crsfBaroCalculate(baroDev_t *baro, float *pressure, int32_t *temperature)
 {
     UNUSED(baro);
 
@@ -74,7 +74,7 @@ static bool crsfBaroCalculate(baroDev_t *baro, int32_t *pressure, int32_t *tempe
     return true;
 }
 
-void crsfBaroReceiveNewData(int32_t pressurePa, int32_t temperature)
+void crsfBaroReceiveNewData(float pressurePa, int32_t temperature)
 {
     crsfBaroPressure = pressurePa;
     crsfBaroTemperature = temperature;

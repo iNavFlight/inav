@@ -47,7 +47,7 @@
 
 #define MSP_BARO_TIMEOUT_MS      250     // Less than 4Hz updates is considered a failure
 
-static int32_t mspBaroPressure;
+static float mspBaroPressure;
 static int32_t mspBaroTemperature;
 static timeMs_t mspBaroLastUpdateMs;
 
@@ -59,7 +59,7 @@ static bool mspBaroStartGet(baroDev_t * baro)
     return true;
 }
 
-static bool mspBaroCalculate(baroDev_t * baro, int32_t *pressure, int32_t *temperature)
+static bool mspBaroCalculate(baroDev_t * baro, float *pressure, int32_t *temperature)
 {
     UNUSED(baro);
 

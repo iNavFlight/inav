@@ -179,7 +179,7 @@ static void crsfSensorHandleBaro(const uint8_t *payload)
     }
 
     float pressure_pa = 101325.0f * powf(pressure_ratio, 5.255f);
-    crsfBaroReceiveNewData((int32_t)pressure_pa, 2500);  // 25.00 degC default
+    crsfBaroReceiveNewData(pressure_pa, 2500);  // 25.00 degC default
 }
 #endif
 

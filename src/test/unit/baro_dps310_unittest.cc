@@ -234,7 +234,7 @@ protected:
     }
 
     // What baroUpdate() does in the pressure phase: status reads until PRS_RDY, then the result
-    void sample(int32_t *pressure, int32_t *temperature)
+    void sample(float *pressure, int32_t *temperature)
     {
         ASSERT_TRUE(baro.read_up(&baro));
         ASSERT_EQ(REG_MEAS_CFG, lastReadReg);
@@ -310,11 +310,12 @@ TEST_F(BaroDps310Test, Dps310MatchesTheDatasheetFormula)
     placeChip(&devDps310_0, 0x10, 0x00, typical);
     ASSERT_TRUE(baroDPS310Detect(&baro));
 
-    int32_t pressure, temperature;
+    float pressure;
+    int32_t temperature;
     newResult(pressureRaw, temperatureRaw, true);
     sample(&pressure, &temperature);
 
-    EXPECT_NEAR(expectedPressure(typical, false, pressureRaw, temperatureRaw), pressure, 0.6);
+    EXPECT_NEAR(expectedPressure(typical, false, pressureRaw, temperatureRaw), pressure, 0.05);
     EXPECT_NEAR(expectedTemperature(typical, temperatureRaw) * 100, temperature, 0.6);
 }
 
@@ -323,11 +324,12 @@ TEST_F(BaroDps310Test, Spa06MatchesTheDatasheetFormula)
     placeChip(&devSpl06, 0x11, 0x00, typical);
     ASSERT_TRUE(baroSPL06Detect(&baro));
 
-    int32_t pressure, temperature;
+    float pressure;
+    int32_t temperature;
     newResult(pressureRaw, temperatureRaw, true);
     sample(&pressure, &temperature);
 
-    EXPECT_NEAR(expectedPressure(typical, true, pressureRaw, temperatureRaw), pressure, 0.6);
+    EXPECT_NEAR(expectedPressure(typical, true, pressureRaw, temperatureRaw), pressure, 0.05);
     // c31 and c40 do move the result, so the test above would catch them being dropped
     EXPECT_GT(fabs(expectedPressure(typical, true, pressureRaw, temperatureRaw) -
                    expectedPressure(typical, false, pressureRaw, temperatureRaw)), 10.0);
@@ -339,11 +341,12 @@ TEST_F(BaroDps310Test, FirstPressureIsCompensatedWithTheInitialTemperature)
     placeChip(&devDps310_0, 0x10, 0x00, typical);
     ASSERT_TRUE(baroDPS310Detect(&baro));
 
-    int32_t pressure, temperature;
+    float pressure;
+    int32_t temperature;
     newResult(pressureRaw, 0, false);
     sample(&pressure, &temperature);
 
-    EXPECT_NEAR(expectedPressure(typical, false, pressureRaw, singleTemperatureRaw), pressure, 0.6);
+    EXPECT_NEAR(expectedPressure(typical, false, pressureRaw, singleTemperatureRaw), pressure, 0.05);
     EXPECT_NEAR(expectedTemperature(typical, singleTemperatureRaw) * 100, temperature, 0.6);
 }
 
@@ -352,7 +355,8 @@ TEST_F(BaroDps310Test, TemperatureBytesAreReadOnlyWhenTmpRdyWasSet)
     placeChip(&devDps310_0, 0x10, 0x00, typical);
     ASSERT_TRUE(baroDPS310Detect(&baro));
 
-    int32_t pressure, temperature;
+    float pressure;
+    int32_t temperature;
 
     // A temperature still being measured: its bytes must not be taken
     newResult(pressureRaw, 0, false);
@@ -379,7 +383,8 @@ TEST_F(BaroDps310Test, StatusIsReadAgainUntilPressureIsReady)
         EXPECT_FALSE(baro.get_up(&baro));
     }
 
-    int32_t pressure, temperature;
+    float pressure;
+    int32_t temperature;
     newResult(pressureRaw, temperatureRaw, true);
     sample(&pressure, &temperature);
 }
