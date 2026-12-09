@@ -42,79 +42,54 @@
 
 // HMC5883L, default address 0x1E
 
-/* CTRL_REGA: Control Register A
- * Read Write
- * Default value: 0x10
- * 7:5  0   These bits must be cleared for correct operation.
- * 4:2 DO2-DO0: Data Output Rate Bits
- *             DO2 |  DO1 |  DO0 |   Minimum Data Output Rate (Hz)
- *            ------------------------------------------------------
- *              0  |  0   |  0   |            0.75
- *              0  |  0   |  1   |            1.5
- *              0  |  1   |  0   |            3
- *              0  |  1   |  1   |            7.5
- *              1  |  0   |  0   |           15 (default)
- *              1  |  0   |  1   |           30
- *              1  |  1   |  0   |           75
- *              1  |  1   |  1   |           Not Used
- * 1:0 MS1-MS0: Measurement Configuration Bits
- *             MS1 | MS0 |   MODE
- *            ------------------------------
- *              0  |  0   |  Normal
- *              0  |  1   |  Positive Bias
- *              1  |  0   |  Negative Bias
- *              1  |  1   |  Not Used
- *
- * CTRL_REGB: Control RegisterB
- * Read Write
- * Default value: 0x20
- * 7:5 GN2-GN0: Gain Configuration Bits.
- *             GN2 |  GN1 |  GN0 |   Mag Input   | Gain       | Output Range
- *                 |      |      |  Range[Ga]    | [LSB/mGa]  |
- *            ------------------------------------------------------
- *              0  |  0   |  0   |  �0.88Ga      |   1370     | 0xF800?0x07FF (-2048:2047)
- *              0  |  0   |  1   |  �1.3Ga (def) |   1090     | 0xF800?0x07FF (-2048:2047)
- *              0  |  1   |  0   |  �1.9Ga       |   820      | 0xF800?0x07FF (-2048:2047)
- *              0  |  1   |  1   |  �2.5Ga       |   660      | 0xF800?0x07FF (-2048:2047)
- *              1  |  0   |  0   |  �4.0Ga       |   440      | 0xF800?0x07FF (-2048:2047)
- *              1  |  0   |  1   |  �4.7Ga       |   390      | 0xF800?0x07FF (-2048:2047)
- *              1  |  1   |  0   |  �5.6Ga       |   330      | 0xF800?0x07FF (-2048:2047)
- *              1  |  1   |  1   |  �8.1Ga       |   230      | 0xF800?0x07FF (-2048:2047)
- *                               |Not recommended|
- *
- * 4:0 CRB4-CRB: 0 This bit must be cleared for correct operation.
- *
- * _MODE_REG: Mode Register
- * Read Write
- * Default value: 0x02
- * 7:2  0   These bits must be cleared for correct operation.
- * 1:0 MD1-MD0: Mode Select Bits
- *             MS1 | MS0 |   MODE
- *            ------------------------------
- *              0  |  0   |  Continuous-Conversion Mode.
- *              0  |  1   |  Single-Conversion Mode
- *              1  |  0   |  Negative Bias
- *              1  |  1   |  Sleep Mode
- */
-
-#define MAG_ADDRESS             0x1E
 #define MAG_DATA_REGISTER       0x03
 #define MAG_DATA_REGISTER_SPI   (0x03 | 0x40)
 #define HMC58X3_R_CONFA         0x00
 #define HMC58X3_R_CONFB         0x01
 #define HMC58X3_R_MODE          0x02
-#define HMC58X3_X_SELF_TEST_GAUSS (+1.16f)       // X axis level when bias current is applied.
-#define HMC58X3_Y_SELF_TEST_GAUSS (+1.16f)       // Y axis level when bias current is applied.
-#define HMC58X3_Z_SELF_TEST_GAUSS (+1.08f)       // Z axis level when bias current is applied.
-#define SELF_TEST_LOW_LIMIT  (243.0f / 390.0f)    // Low limit when gain is 5.
-#define SELF_TEST_HIGH_LIMIT (575.0f / 390.0f)    // High limit when gain is 5.
-#define HMC_POS_BIAS 1
-#define HMC_NEG_BIAS 2
+
+#define HMC58X3_CONFA_VALUE     0x78    // 8 samples averaged, 75 Hz, normal measurement
+#define HMC58X3_CONFB_VALUE     0x20    // gain 1.3 Ga
+#define HMC58X3_MODE_CONTINUOUS 0x00
+#define HMC58X3_MODE_MASK       0x03
+#define HMC58X3_DATA_OVERFLOW   (-4096)
+
+// A reset or brownout leaves it in single measurement mode: the data freezes but still looks valid
+#define HMC58X3_MODE_CHECK_INTERVAL 10
+// A part whose mode never reads back as written keeps working as before instead of failing every sample
+#define HMC58X3_MODE_FIXES_BEFORE_GIVING_UP 10
+
+static void hmc5883lConfigure(magDev_t * mag)
+{
+    busWrite(mag->busDev, HMC58X3_R_CONFA, HMC58X3_CONFA_VALUE);
+    busWrite(mag->busDev, HMC58X3_R_CONFB, HMC58X3_CONFB_VALUE);
+    busWrite(mag->busDev, HMC58X3_R_MODE, HMC58X3_MODE_CONTINUOUS);
+}
 
 static bool hmc5883lRead(magDev_t * mag)
 {
+    static uint8_t samplesSinceModeCheck = 0;
+    static uint8_t failedModeFixes = 0;
     uint8_t buf[6];
     bool ack;
+
+    mag->magADCRaw[X] = 0;
+    mag->magADCRaw[Y] = 0;
+    mag->magADCRaw[Z] = 0;
+
+    if (samplesSinceModeCheck >= HMC58X3_MODE_CHECK_INTERVAL && failedModeFixes < HMC58X3_MODE_FIXES_BEFORE_GIVING_UP) {
+        uint8_t mode;
+        if (!busRead(mag->busDev, HMC58X3_R_MODE, &mode)) {
+            return false;
+        }
+        if ((mode & HMC58X3_MODE_MASK) != HMC58X3_MODE_CONTINUOUS) {
+            failedModeFixes++;
+            hmc5883lConfigure(mag);     // the next sample checks the mode again
+            return false;
+        }
+        failedModeFixes = 0;
+        samplesSinceModeCheck = 0;
+    }
 
     if (mag->busDev->busType == BUSTYPE_SPI) {
         ack = busReadBuf(mag->busDev, MAG_DATA_REGISTER_SPI, buf, 6);
@@ -124,31 +99,39 @@ static bool hmc5883lRead(magDev_t * mag)
     }
 
     if (!ack) {
-        mag->magADCRaw[X] = 0;
-        mag->magADCRaw[Y] = 0;
-        mag->magADCRaw[Z] = 0;
+        return false;
+    }
+    if (samplesSinceModeCheck < HMC58X3_MODE_CHECK_INTERVAL) {
+        samplesSinceModeCheck++;
+    }
+
+    const int16_t x = (int16_t)(buf[0] << 8 | buf[1]);
+    const int16_t z = (int16_t)(buf[2] << 8 | buf[3]);
+    const int16_t y = (int16_t)(buf[4] << 8 | buf[5]);
+
+    if (x == HMC58X3_DATA_OVERFLOW || y == HMC58X3_DATA_OVERFLOW || z == HMC58X3_DATA_OVERFLOW) {
         return false;
     }
 
-    mag->magADCRaw[X] = (int16_t)(buf[0] << 8 | buf[1]);
-    mag->magADCRaw[Z] = (int16_t)(buf[2] << 8 | buf[3]);
-    mag->magADCRaw[Y] = (int16_t)(buf[4] << 8 | buf[5]);
+    mag->magADCRaw[X] = x;
+    mag->magADCRaw[Y] = y;
+    mag->magADCRaw[Z] = z;
 
     return true;
 }
 
-#define INITIALISATION_MAX_READ_FAILURES 5
 static bool hmc5883lInit(magDev_t * mag)
 {
-    busWrite(mag->busDev, HMC58X3_R_CONFA, 0x78);   // Configuration Register A  -- 0 11 100 00  num samples: 8 ; output rate: 75Hz ; normal measurement mode
+    busWrite(mag->busDev, HMC58X3_R_CONFA, HMC58X3_CONFA_VALUE);
     delay(5);
 
-    busWrite(mag->busDev, HMC58X3_R_CONFB, 0x20);   // Configuration Register B  -- 001 00000    configuration gain 1.3Ga
+    busWrite(mag->busDev, HMC58X3_R_CONFB, HMC58X3_CONFB_VALUE);
     delay(5);
 
-    busWrite(mag->busDev, HMC58X3_R_MODE, 0x00);    // Mode register             -- 000000 00    continuous Conversion Mode
+    busWrite(mag->busDev, HMC58X3_R_MODE, HMC58X3_MODE_CONTINUOUS);
     delay(100);
 
+    // The read's mode check catches a lost mode write; failing here would drop the compass until reboot
     return true;
 }
 
