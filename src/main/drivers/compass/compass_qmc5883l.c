@@ -84,7 +84,7 @@
 
 #define QMC5883L_CONF1_VALUE (QMC5883L_MODE_CONTINUOUS | QMC5883L_ODR_200HZ | QMC5883L_OSR_512 | QMC5883L_RNG_8G)
 
-// Sampled at 200 Hz and read at 10 Hz: a run of misses means a reset left it in standby
+// Sampled at 200 Hz and read at 10 or 40 Hz: a run of misses means a reset left it in standby
 #define QMC5883L_DRDY_MISSES_BEFORE_REINIT 5
 
 static bool qmc5883Init(magDev_t * mag)
@@ -101,62 +101,50 @@ static bool qmc5883Init(magDev_t * mag)
 static uint8_t qmc5883Status;
 static uint8_t qmc5883Data[6];
 
-typedef enum {
-    QMC5883_STEP_STATUS,
-    QMC5883_STEP_DATA,
-    QMC5883_STEP_SET_RESET_PERIOD,
-    QMC5883_STEP_CONF1,
-} qmc5883Step_e;
-
-// Two transfers per sample: the status byte first, the data only when DRDY confirms a fresh sample.
-// After a run of misses, two configuration writes take the place of the data.
+// Two transfers per sample: the status byte first, the data only when DRDY confirms a fresh sample
 static busReadStepResult_e qmc5883ReadStart(magDev_t * mag, bool firstStep)
 {
-    static qmc5883Step_e step = QMC5883_STEP_STATUS;
+    static bool statusStarted = false;
+    static bool periodWritten = false;
     static uint8_t drdyMisses = 0;
 
     if (firstStep) {
-        step = QMC5883_STEP_STATUS;
+        statusStarted = false;
+        periodWritten = false;
         qmc5883Status = 0;
     }
 
-    switch (step) {
-    case QMC5883_STEP_STATUS:
+    if (!statusStarted) {
         if (!busReadBufStart(mag->busDev, QMC5883L_REG_STATUS, &qmc5883Status, 1)) {
             return BUS_READ_STEP_BUSY;
         }
-        step = QMC5883_STEP_DATA;
+        statusStarted = true;
         return BUS_READ_STEP_NEXT;
+    }
 
-    case QMC5883_STEP_DATA:
-        if (qmc5883Status & QMC5883L_STATUS_DRDY) {
-            drdyMisses = 0;
-            if (!busReadBufStart(mag->busDev, QMC5883L_REG_DATA_OUTPUT_X, qmc5883Data, sizeof(qmc5883Data))) {
-                return BUS_READ_STEP_BUSY;
-            }
-            return BUS_READ_STEP_LAST;
-        }
-        if (++drdyMisses < QMC5883L_DRDY_MISSES_BEFORE_REINIT) {
+    if (periodWritten) {
+        return busWriteStart(mag->busDev, QMC5883L_REG_CONF1, QMC5883L_CONF1_VALUE) ? BUS_READ_STEP_LAST : BUS_READ_STEP_BUSY;
+    }
+
+    if ((qmc5883Status & QMC5883L_STATUS_DRDY) == 0) {
+        if (drdyMisses < QMC5883L_DRDY_MISSES_BEFORE_REINIT) {
+            drdyMisses++;
             return BUS_READ_STEP_LAST;     // nothing new to fetch, qmc5883Read() reports the miss
         }
-        drdyMisses = 0;
-        step = QMC5883_STEP_SET_RESET_PERIOD;
-        FALLTHROUGH;
-
-    case QMC5883_STEP_SET_RESET_PERIOD:
+        // Standby after a reset: both registers again on every miss, CONF1 only once the period went through
         if (!busWriteStart(mag->busDev, QMC5883L_REG_SET_RESET_PERIOD, 0x01)) {
             return BUS_READ_STEP_BUSY;
         }
-        step = QMC5883_STEP_CONF1;
+        periodWritten = true;
         return BUS_READ_STEP_NEXT;
-
-    case QMC5883_STEP_CONF1:
-    default:
-        if (!busWriteStart(mag->busDev, QMC5883L_REG_CONF1, QMC5883L_CONF1_VALUE)) {
-            return BUS_READ_STEP_BUSY;
-        }
-        return BUS_READ_STEP_LAST;
     }
+
+    drdyMisses = 0;
+    if (!busReadBufStart(mag->busDev, QMC5883L_REG_DATA_OUTPUT_X, qmc5883Data, sizeof(qmc5883Data))) {
+        return BUS_READ_STEP_BUSY;
+    }
+
+    return BUS_READ_STEP_LAST;
 }
 
 // The rails rather than the OVL bit: the status comes from an earlier transfer and may belong to an older sample
@@ -167,12 +155,11 @@ static bool qmc5883Saturated(int16_t value)
 
 static bool qmc5883Read(magDev_t * mag)
 {
-    // set magData to zero for case of failed read
-    mag->magADCRaw[X] = 0;
-    mag->magADCRaw[Y] = 0;
-    mag->magADCRaw[Z] = 0;
-
     if ((qmc5883Status & QMC5883L_STATUS_DRDY) == 0) {
+        // set magData to zero for case of failed read
+        mag->magADCRaw[X] = 0;
+        mag->magADCRaw[Y] = 0;
+        mag->magADCRaw[Z] = 0;
         return false;
     }
 
