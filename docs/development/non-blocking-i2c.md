@@ -169,7 +169,14 @@ parses. `compassUpdate()` returns the delay until its next call: 1 ms while a
 transfer is on the bus, the regular 100 ms period once the sample was
 handled. Drivers without `readStart` keep their blocking `read()`.
 
-Converted so far: QMC5883L and QMC5883P, two transfers per sample. The status
+Converted so far: HMC5883L, QMC5883L and QMC5883P.
+
+The HMC5883L reads its six data bytes in one transfer, two task runs about
+1 ms apart. Every ten samples CRA and the mode register follow as two more
+transfers (four task runs): a reset leaves it in single measurement mode, with
+frozen data that still looks valid.
+
+The QMC5883L and QMC5883P take two transfers per sample. The status
 byte is read first; the six data bytes only when `DRDY` confirms a fresh
 sample, otherwise `read()` reports the miss as before. A sample costs three
 task runs about 1 ms apart, then the task sleeps for the rest of the period.
