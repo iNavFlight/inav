@@ -120,6 +120,8 @@ static const box_t boxes[CHECKBOX_ITEM_COUNT + 1] = {
     { .boxId = BOXTERRAINAGLHOLD,   .boxName = "TERRAIN AGL HOLD",  .permanentId = 70 },
     { .boxId = BOXINFLIGHTMENU,     .boxName = "IN FLIGHT MENU",    .permanentId = 71 },
     { .boxId = BOXTHRUSTREVERSE,    .boxName = "THRUST REVERSE",    .permanentId = 72 },
+    // permanentId 73 is used by the Configurator for THERMAL CALIBRATE
+    { .boxId = BOXHEADTRACKERSBUSCENTER, .boxName = "SBUS HEADTRACKER CENTER", .permanentId = 74 },
     { .boxId = CHECKBOX_ITEM_COUNT, .boxName = NULL,                .permanentId = 0xFF }
 };
 
@@ -393,6 +395,11 @@ void initActiveBoxIds(void)
         ADD_ACTIVE_BOX(BOXGIMBALHTRK);
     }
 #endif
+#if defined(USE_HEADTRACKER) && defined(USE_HEADTRACKER_SBUS)
+    if (headTrackerConfig()->devType == HEADTRACKER_SBUS) {
+        ADD_ACTIVE_BOX(BOXHEADTRACKERSBUSCENTER);
+    }
+#endif
 #ifdef USE_CMS
     ADD_ACTIVE_BOX(BOXINFLIGHTMENU);
 #endif
@@ -513,6 +520,9 @@ void packBoxModeFlags(boxBitmask_t * mspBoxModeFlags)
     }
 #endif
     CHECK_ACTIVE_BOX(IS_ENABLED(IS_RC_MODE_ACTIVE(BOXAUTOSPEED)),    BOXAUTOSPEED);
+#if defined(USE_HEADTRACKER) && defined(USE_HEADTRACKER_SBUS)
+    CHECK_ACTIVE_BOX(IS_ENABLED(IS_RC_MODE_ACTIVE(BOXHEADTRACKERSBUSCENTER)), BOXHEADTRACKERSBUSCENTER);
+#endif
 #ifdef USE_CMS
     CHECK_ACTIVE_BOX(IS_ENABLED(IS_RC_MODE_ACTIVE(BOXINFLIGHTMENU)), BOXINFLIGHTMENU);
 #endif

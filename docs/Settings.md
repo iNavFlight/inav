@@ -2314,6 +2314,46 @@ Head roll movement vs camera movement ratio
 
 ---
 
+### headtracker_sbus_fast
+
+Read the SBUS head tracker input at 200000 baud (SBUS Fast) instead of 100000 baud
+
+| Default | Min | Max |
+| --- | --- | --- |
+| OFF | OFF | ON |
+
+---
+
+### headtracker_sbus_pan_channel
+
+SBUS channel (1-16) used as head tracker pan when `headtracker_type` is `SBUS`
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 15 | 1 | 16 |
+
+---
+
+### headtracker_sbus_roll_channel
+
+SBUS channel (1-16) used as head tracker roll when `headtracker_type` is `SBUS`
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 16 | 1 | 16 |
+
+---
+
+### headtracker_sbus_tilt_channel
+
+SBUS channel (1-16) used as head tracker tilt when `headtracker_type` is `SBUS`
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 14 | 1 | 16 |
+
+---
+
 ### headtracker_tilt_ratio
 
 Head tilt movement vs camera movement ratio
@@ -2333,6 +2373,7 @@ Type of headtrackr dervice
 | NONE | Default |
 | SERIAL |  |
 | MSP |  |
+| SBUS |  |
 
 ---
 

@@ -216,7 +216,7 @@ tables:
     values: ["AUTO", "ON", "OFF"]
     enum: gyroDataReady_e
   - name: headtracker_dev_type
-    values: ["NONE", "SERIAL", "MSP"]
+    values: ["NONE", "SERIAL", "MSP", "SBUS"]
     enum: headTrackerDevType_e
   - name: mavlink_radio_type
     values: ["GENERIC", "ELRS", "SIK", "MLRS"]
@@ -4813,6 +4813,32 @@ groups:
       field: roll_ratio
       min: 0
       max: 5
+    - name: headtracker_sbus_pan_channel
+      description: "SBUS channel (1-16) used as head tracker pan when `headtracker_type` is `SBUS`"
+      type: uint8_t
+      default_value: 15
+      field: sbus_pan_channel
+      min: 1
+      max: 16
+    - name: headtracker_sbus_tilt_channel
+      description: "SBUS channel (1-16) used as head tracker tilt when `headtracker_type` is `SBUS`"
+      type: uint8_t
+      default_value: 14
+      field: sbus_tilt_channel
+      min: 1
+      max: 16
+    - name: headtracker_sbus_roll_channel
+      description: "SBUS channel (1-16) used as head tracker roll when `headtracker_type` is `SBUS`"
+      type: uint8_t
+      default_value: 16
+      field: sbus_roll_channel
+      min: 1
+      max: 16
+    - name: headtracker_sbus_fast
+      description: "Read the SBUS head tracker input at 200000 baud (SBUS Fast) instead of 100000 baud"
+      type: bool
+      default_value: OFF
+      field: sbus_fast
   - name: PG_GEOZONE_CONFIG
     type: geozone_config_t
     headers: ["navigation/navigation.h"]

@@ -41,6 +41,7 @@ typedef enum {
     HEADTRACKER_NONE   = 0,
     HEADTRACKER_SERIAL = 1,
     HEADTRACKER_MSP    = 2,
+    HEADTRACKER_SBUS   = 3,
     HEADTRACKER_UNKNOWN = 0xFF
 } headTrackerDevType_e;
 
@@ -78,6 +79,10 @@ typedef struct headTrackerConfig_s {
     float pan_ratio;
     float tilt_ratio;
     float roll_ratio;
+    uint8_t sbus_pan_channel;   // 1-based SBUS channel, HEADTRACKER_SBUS only
+    uint8_t sbus_tilt_channel;
+    uint8_t sbus_roll_channel;
+    bool sbus_fast;             // 200000 baud SBUS input
 } headTrackerConfig_t;
 
 #ifdef USE_HEADTRACKER

@@ -1,0 +1,51 @@
+# SBUS Head Tracker
+
+INAV can read head tracking from an SBUS stream, for example the head tracker or trainer output of FPV goggles or a radio, and use it to point a camera gimbal.
+
+The decoded pan, tilt and roll are used in two ways:
+
+* As the INAV **head tracker device**, so a [Serial Gimbal](Serial%20Gimbal.md) follows them while the `GIMBAL HEADTRACKER` mode is active.
+* As **SBUS output**: when `servo_protocol` is `SBUS` (or `SBUS_PWM`), the three head tracker channels are written into the SBUS servo frame. If no separate `SBUS Output` port is set up, the frame is sent on the TX pin of the head tracker UART, so one UART can take the goggle SBUS on RX and drive an SBUS gimbal on TX.
+
+## Setup
+
+1. In the **Ports** tab, enable `SBUS Headtracker` on a free UART. The baud rate shown there is not used.
+2. In the **Configuration** tab, set the head tracker type to `SBUS` and pick the SBUS channels that carry pan, tilt and roll.
+3. Save and reboot.
+4. Optional: in the **Modes** tab, assign `SBUS HEADTRACKER CENTER` to a switch.
+
+The UART is set up as inverted SBUS (100000 baud, 8E2). Turn on `headtracker_sbus_fast` if the source sends SBUS Fast (200000 baud).
+
+The **Sensors** tab can show the incoming values and link statistics (frames received, accepted, failsafe and signal-loss frames) to check wiring and channel assignment.
+
+## Behaviour
+
+* **Pan and roll** are treated as wrapping (continuous 360 degree) inputs. Movement from frame to frame is accumulated, so the output follows the head through the point where the input wraps. Half of the input movement is applied: a full input turn moves the output across half of its range, and the output is limited to ±400 around the SBUS center (992).
+* **Tilt** is passed through. After a center capture, it is offset so the captured position becomes the center.
+* `headtracker_pan_ratio`, `headtracker_tilt_ratio` and `headtracker_roll_ratio` scale movement around the center.
+* Frames that have the failsafe or signal-loss flag set, or an unknown end byte, are ignored. If no valid frame arrives for `MAX_HEADTRACKER_DATA_AGE_US`, the head tracker is reported as invalid and the SBUS output keeps the mixer servo values.
+
+## SBUS HEADTRACKER CENTER mode
+
+When this mode is switched on, the current head position becomes the new center: pan and roll restart from center and the current tilt is used as the tilt center. Switch it off and on again to recenter.
+
+## Settings
+
+| Setting | Default | Description |
+| --- | --- | --- |
+| `headtracker_type` | `NONE` | Set to `SBUS` |
+| `headtracker_sbus_pan_channel` | 15 | SBUS channel used for pan (1-16) |
+| `headtracker_sbus_tilt_channel` | 14 | SBUS channel used for tilt (1-16) |
+| `headtracker_sbus_roll_channel` | 16 | SBUS channel used for roll (1-16) |
+| `headtracker_sbus_fast` | `OFF` | Read SBUS Fast (200000 baud) |
+
+Example CLI setup with the head tracker on UART3:
+
+```
+serial 2 1073741824 115200 115200 0 115200
+set headtracker_type = SBUS
+set headtracker_sbus_pan_channel = 15
+set headtracker_sbus_tilt_channel = 14
+set headtracker_sbus_roll_channel = 16
+save
+```

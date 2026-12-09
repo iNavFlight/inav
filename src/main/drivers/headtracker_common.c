@@ -40,13 +40,17 @@
 
 #include "drivers/headtracker_common.h"
 
-PG_REGISTER_WITH_RESET_TEMPLATE(headTrackerConfig_t, headTrackerConfig, PG_HEADTRACKER_CONFIG, 1);
+PG_REGISTER_WITH_RESET_TEMPLATE(headTrackerConfig_t, headTrackerConfig, PG_HEADTRACKER_CONFIG, 2);
 
 PG_RESET_TEMPLATE(headTrackerConfig_t, headTrackerConfig,
     .devType = SETTING_HEADTRACKER_TYPE_DEFAULT,
     .pan_ratio = SETTING_HEADTRACKER_PAN_RATIO_DEFAULT,
     .tilt_ratio = SETTING_HEADTRACKER_TILT_RATIO_DEFAULT,
     .roll_ratio = SETTING_HEADTRACKER_ROLL_RATIO_DEFAULT,
+    .sbus_pan_channel = SETTING_HEADTRACKER_SBUS_PAN_CHANNEL_DEFAULT,
+    .sbus_tilt_channel = SETTING_HEADTRACKER_SBUS_TILT_CHANNEL_DEFAULT,
+    .sbus_roll_channel = SETTING_HEADTRACKER_SBUS_ROLL_CHANNEL_DEFAULT,
+    .sbus_fast = SETTING_HEADTRACKER_SBUS_FAST_DEFAULT,
 );
 
 static headTrackerDevice_t *commonHeadTrackerDevice = NULL;

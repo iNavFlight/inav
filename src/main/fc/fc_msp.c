@@ -106,6 +106,7 @@
 #include "io/vtx_string.h"
 #include "io/gps_private.h"  //for MSP_SIMULATOR
 #include "io/headtracker_msp.h"
+#include "io/headtracker_sbus.h"
 
 #include "io/osd/custom_elements.h"
 
@@ -1761,6 +1762,37 @@ static bool mspFcProcessOutCommand(uint16_t cmdMSP, sbuf_t *dst, mspPostProcessF
 #endif
         }
         break;
+
+#if defined(USE_HEADTRACKER) && defined(USE_HEADTRACKER_SBUS)
+    case MSP2_INAV_HEADTRACKER_SBUS:
+        {
+            headTrackerSbusStatus_t status;
+            sbusHeadTrackerGetStatus(&status);
+            sbufWriteU8(dst, status.valid);
+            for (int i = 0; i < HEADTRACKER_SBUS_AXIS_COUNT; i++) {
+                sbufWriteU8(dst, status.axis[i].channel);
+                sbufWriteU16(dst, status.axis[i].raw);
+            }
+            for (int i = 0; i < HEADTRACKER_SBUS_AXIS_COUNT; i++) {
+                sbufWriteU16(dst, status.axis[i].min);
+                sbufWriteU16(dst, status.axis[i].max);
+            }
+            sbufWriteU8(dst, status.minMaxValid);
+            for (int i = 0; i < HEADTRACKER_SBUS_AXIS_COUNT; i++) {
+                sbufWriteU16(dst, status.axis[i].output);
+            }
+            sbufWriteU32(dst, status.bytesReceived);
+            sbufWriteU32(dst, status.framesReceived);
+            sbufWriteU32(dst, status.framesAccepted);
+            sbufWriteU32(dst, status.framesFailsafe);
+            sbufWriteU32(dst, status.framesSignalLoss);
+            sbufWriteU32(dst, status.framesBadEndByte);
+            sbufWriteU8(dst, status.lastFlags);
+            sbufWriteU8(dst, status.lastEndByte);
+            sbufWriteU32(dst, status.frameGapResets);
+        }
+        break;
+#endif
 
     case MSP2_INAV_MIXER:
         sbufWriteU8(dst, mixerConfig()->motorDirectionInverted);
