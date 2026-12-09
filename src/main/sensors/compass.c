@@ -88,6 +88,9 @@ PG_RESET_TEMPLATE(compassConfig_t, compassConfig,
 static bool magUpdatedAtLeastOnce = false;
 static timeUs_t calStartedAt = 0;
 
+// Fewer samples than this: the aircraft barely moved and the fit is degenerate or close to it
+#define MAG_CALIBRATION_MIN_SAMPLES 6
+
 bool compassDetect(magDev_t *dev, magSensor_e magHardwareToUse)
 {
     magSensor_e magHardware = MAG_NONE;
@@ -446,10 +449,10 @@ void compassUpdate(timeUs_t currentTimeUs)
 #if defined(SITL_BUILD)
     ENABLE_STATE(COMPASS_CALIBRATED);
 #else
-    // Check magZero
-    if (
+    // Check magZero; a calibration in progress counts as none, so arming and the heading don't trust it
+    if (calStartedAt != 0 || (
         compassConfig()->magZero.raw[X] == 0 && compassConfig()->magZero.raw[Y] == 0 && compassConfig()->magZero.raw[Z] == 0 &&
-        compassConfig()->magGain[X] == 1024 && compassConfig()->magGain[Y] == 1024 && compassConfig()->magGain[Z] == 1024  
+        compassConfig()->magGain[X] == 1024 && compassConfig()->magGain[Y] == 1024 && compassConfig()->magGain[Z] == 1024)
     ) {
         DISABLE_STATE(COMPASS_CALIBRATED);
     }
@@ -473,9 +476,8 @@ void compassUpdate(timeUs_t currentTimeUs)
     if (STATE(CALIBRATE_MAG)) {
         calStartedAt = currentTimeUs;
 
+        // The stored calibration stays until a valid result replaces it
         for (int axis = 0; axis < 3; axis++) {
-            compassConfigMutable()->magZero.raw[axis] = 0;
-            compassConfigMutable()->magGain[axis] = 1024;
             magPrev[axis] = 0;
             magAxisDeviation[axis] = 0;  // Gain is based on the biggest absolute deviation from the mag zero point. Gain computation starts at 0
         }
@@ -523,36 +525,52 @@ void compassUpdate(timeUs_t currentTimeUs)
             }
         } else {
             float magZerof[3];
+            int16_t zero[XYZ_AXIS_COUNT];
+            int16_t gain[XYZ_AXIS_COUNT];
+            // Read before the solve, which overwrites the sums
+            bool calibrationValid = calState.XtX[3][3] >= MAG_CALIBRATION_MIN_SAMPLES;
             sensorCalibrationSolveForOffset(&calState, magZerof);
-
-            for (int axis = 0; axis < 3; axis++) {
-                compassConfigMutable()->magZero.raw[axis] = lrintf(magZerof[axis]);
-            }
+            calStartedAt = 0;
 
             /*
              * Scale calibration
              * We use max absolute value of each axis as scale calibration with constant 1024 as base
              * It is dirty, but worth checking if this will solve the problem of changing mag vector when UAV is tilted
              */
-            for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
-                compassConfigMutable()->magGain[axis] = ABS(magAxisDeviation[axis] - compassConfig()->magZero.raw[axis]);
-            }
-
-            if (autoDetectOrientationThisSpin) {
-                int16_t detectedRollDD, detectedPitchDD, detectedYawDD;
-                float confidence = 0.0f;
-                // magZerof (float, pre-rounding) rather than the already-rounded
-                // compassConfig()->magZero.raw is deliberate - the more precise
-                // value is available here, use it.
-                if (compassOrientationDetect(magZerof, compassConfig()->magGain, COMPASS_ORIENTATION_CONFIDENCE_MIN,
-                                              &detectedRollDD, &detectedPitchDD, &detectedYawDD, &confidence)) {
-                    compassApplyDetectedOrientation(detectedRollDD, detectedPitchDD, detectedYawDD);
+            for (int axis = 0; calibrationValid && axis < XYZ_AXIS_COUNT; axis++) {
+                // A degenerate fit gives NaN or offsets past int16 (both fail here), and a gain past int16 wraps negative
+                calibrationValid = fabsf(magZerof[axis]) < INT16_MAX;
+                if (calibrationValid) {
+                    zero[axis] = lrintf(magZerof[axis]);
+                    const int axisGain = ABS(magAxisDeviation[axis] - zero[axis]);
+                    calibrationValid = axisGain > 0 && axisGain <= INT16_MAX;
+                    gain[axis] = axisGain;
                 }
-                DEBUG_SET(DEBUG_MAG_CALIB, 0, lrintf(confidence * 100.0f));
             }
 
-            calStartedAt = 0;
-            saveConfigAndNotify();
+            if (!calibrationValid) {
+                beeper(BEEPER_ACTION_FAIL);
+            } else {
+                for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+                    compassConfigMutable()->magZero.raw[axis] = zero[axis];
+                    compassConfigMutable()->magGain[axis] = gain[axis];
+                }
+
+                if (autoDetectOrientationThisSpin) {
+                    int16_t detectedRollDD, detectedPitchDD, detectedYawDD;
+                    float confidence = 0.0f;
+                    // magZerof (float, pre-rounding) rather than the already-rounded
+                    // compassConfig()->magZero.raw is deliberate - the more precise
+                    // value is available here, use it.
+                    if (compassOrientationDetect(magZerof, compassConfig()->magGain, COMPASS_ORIENTATION_CONFIDENCE_MIN,
+                                                  &detectedRollDD, &detectedPitchDD, &detectedYawDD, &confidence)) {
+                        compassApplyDetectedOrientation(detectedRollDD, detectedPitchDD, detectedYawDD);
+                    }
+                    DEBUG_SET(DEBUG_MAG_CALIB, 0, lrintf(confidence * 100.0f));
+                }
+
+                saveConfigAndNotify();
+            }
         }
     }
     else {
