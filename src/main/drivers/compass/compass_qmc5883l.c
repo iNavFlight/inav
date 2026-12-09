@@ -69,26 +69,27 @@
 
 #define QMC5883L_OSR_512 (0x00 << 6)
 #define QMC5883L_OSR_256 (0x01 << 6)
-#define QMC5883L_OSR_128	(0x10 << 6)
-#define QMC5883L_OSR_64	(0x11	<< 6)
+#define QMC5883L_OSR_128 (0x02 << 6)
+#define QMC5883L_OSR_64  (0x03 << 6)
 
 #define QMC5883L_RST 0x80
 
 #define QMC5883L_REG_DATA_OUTPUT_X 0x00
 #define QMC5883L_REG_STATUS 0x06
+#define QMC5883L_REG_SET_RESET_PERIOD 0x0B
 #define QMC5883L_STATUS_DRDY 0x01
 
 #define QMC5883L_REG_ID 0x0D
 #define QMC5883_ID_VAL 0xFF
 
+#define QMC5883L_CONF1_VALUE (QMC5883L_MODE_CONTINUOUS | QMC5883L_ODR_200HZ | QMC5883L_OSR_512 | QMC5883L_RNG_8G)
+
 static bool qmc5883Init(magDev_t * mag)
 {
     bool ack = true;
 
-    ack = ack && busWrite(mag->busDev, 0x0B, 0x01);
-    // ack = ack && i2cWrite(busWrite(mag->busDev, 0x20, 0x40);
-    // ack = ack && i2cWrite(busWrite(mag->busDev, 0x21, 0x01);
-    ack = ack && busWrite(mag->busDev, QMC5883L_REG_CONF1, QMC5883L_MODE_CONTINUOUS | QMC5883L_ODR_200HZ | QMC5883L_OSR_512 | QMC5883L_RNG_8G);
+    ack = ack && busWrite(mag->busDev, QMC5883L_REG_SET_RESET_PERIOD, 0x01);
+    ack = ack && busWrite(mag->busDev, QMC5883L_REG_CONF1, QMC5883L_CONF1_VALUE);
 
     return ack;
 }
@@ -101,9 +102,11 @@ static uint8_t qmc5883Data[6];
 static busReadStepResult_e qmc5883ReadStart(magDev_t * mag, bool firstStep)
 {
     static bool statusStarted = false;
+    static bool periodWritten = false;
 
     if (firstStep) {
         statusStarted = false;
+        periodWritten = false;
         qmc5883Status = 0;
     }
 
@@ -115,8 +118,17 @@ static busReadStepResult_e qmc5883ReadStart(magDev_t * mag, bool firstStep)
         return BUS_READ_STEP_NEXT;
     }
 
+    if (periodWritten) {
+        return busWriteStart(mag->busDev, QMC5883L_REG_CONF1, QMC5883L_CONF1_VALUE) ? BUS_READ_STEP_LAST : BUS_READ_STEP_BUSY;
+    }
+
     if ((qmc5883Status & QMC5883L_STATUS_DRDY) == 0) {
-        return BUS_READ_STEP_LAST;     // nothing new to fetch, qmc5883Read() reports the miss
+        // At 200 Hz it never misses a 10-40 Hz poll: a reset left it in standby. CONF1 once the period went through
+        if (!busWriteStart(mag->busDev, QMC5883L_REG_SET_RESET_PERIOD, 0x01)) {
+            return BUS_READ_STEP_BUSY;
+        }
+        periodWritten = true;
+        return BUS_READ_STEP_NEXT;
     }
 
     if (!busReadBufStart(mag->busDev, QMC5883L_REG_DATA_OUTPUT_X, qmc5883Data, sizeof(qmc5883Data))) {
@@ -126,13 +138,15 @@ static busReadStepResult_e qmc5883ReadStart(magDev_t * mag, bool firstStep)
     return BUS_READ_STEP_LAST;
 }
 
+// The rails rather than the OVL bit, which may belong to an older sample: 32767 maps to 0, -32768 to 1
+static bool qmc5883Saturated(int16_t value)
+{
+    return (uint16_t)(value - INT16_MAX) <= 1;
+}
+
 static bool qmc5883Read(magDev_t * mag)
 {
     if ((qmc5883Status & QMC5883L_STATUS_DRDY) == 0) {
-        // set magData to zero for case of failed read
-        mag->magADCRaw[X] = 0;
-        mag->magADCRaw[Y] = 0;
-        mag->magADCRaw[Z] = 0;
         return false;
     }
 
@@ -140,7 +154,8 @@ static bool qmc5883Read(magDev_t * mag)
     mag->magADCRaw[Y] = (int16_t)(qmc5883Data[3] << 8 | qmc5883Data[2]);
     mag->magADCRaw[Z] = (int16_t)(qmc5883Data[5] << 8 | qmc5883Data[4]);
 
-    return true;
+    return !qmc5883Saturated(mag->magADCRaw[X]) && !qmc5883Saturated(mag->magADCRaw[Y])
+        && !qmc5883Saturated(mag->magADCRaw[Z]);
 }
 
 #define DETECTION_MAX_RETRY_COUNT   5

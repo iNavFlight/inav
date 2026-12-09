@@ -173,6 +173,9 @@ Converted so far: QMC5883L and QMC5883P, two transfers per sample. The status
 byte is read first; the six data bytes only when `DRDY` confirms a fresh
 sample, otherwise `read()` reports the miss as before. A sample costs three
 task runs about 1 ms apart, then the task sleeps for the rest of the period.
+Without `DRDY` the QMC5883L writes its configuration back instead, two
+transfers in place of the data (four task runs): at 200 Hz it never misses a
+poll, so a miss means a reset left it in standby.
 
 ## Converting a driver
 
