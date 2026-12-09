@@ -4311,6 +4311,14 @@ groups:
         type: string
         field: pilotName
         max: MAX_NAME_LENGTH
+      - name: programming_framework_rate_hz
+        description: "Programming Framework / Logic Conditions update rate in Hz (10-100)"
+        default_value: 10
+        min: 10
+        max: 100
+        field: programmingFrameworkRateHz
+        type: uint8_t
+        condition: USE_PROGRAMMING_FRAMEWORK
 
   - name: PG_MODE_ACTIVATION_OPERATOR_CONFIG
     type: modeActivationOperatorConfig_t
