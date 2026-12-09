@@ -38,9 +38,16 @@ bool ug2864hsweg01InitI2C(void);
 
 void i2c_OLED_set_xy(uint8_t col, uint8_t row);
 void i2c_OLED_set_line(uint8_t row);
-void i2c_OLED_send_char(unsigned char ascii);
-void i2c_OLED_send_string(const char *string);
-bool i2c_OLED_send_byte(uint8_t val);
+void i2c_OLED_send_char(unsigned char ascii);    // a code without a glyph shows as a blank
+void i2c_OLED_send_string(const char *string);  // clipped at the end of the row
+
+// Shows an RLE compressed bitmap from page startRow on, wrapping from the last page to the first. The data starts with
+// the width, which must be SCREEN_WIDTH, and the height, a multiple of 8 up to SCREEN_HEIGHT; a bitmap of any other
+// size and one starting below the last page are not drawn. Pixel bytes follow page by page, each one a
+// column of 8 pixels, a byte that repeats written twice and followed by its repeat count. The decoder compares every
+// byte with the one after it, so the data must not end with a single byte. The data must stay valid until the bitmap
+// is out. Text written afterwards is drawn over the bitmap. Every call streams the whole bitmap again.
+void i2c_OLED_show_bitmap(const uint8_t *rle, uint8_t startRow);
 bool i2c_OLED_clear_display(void);          // blocking, initialisation only
 void i2c_OLED_clear_display_quick(void);
 

@@ -282,7 +282,7 @@ void taskDashboardUpdate(timeUs_t currentTimeUs)
 {
     if (feature(FEATURE_DASHBOARD)) {
         dashboardUpdate(currentTimeUs);
-        // The display is drawn into a shadow frame, stream the changed columns quickly while there are any
+        // The drawing only updates the driver's text buffer, stream the changed columns quickly while there are any
         rescheduleTask(TASK_SELF, i2c_OLED_pump() ? OLED_PUMP_RETRY_US : TASK_PERIOD_HZ(10));
     }
 }

@@ -18,12 +18,16 @@
 /*
  * Non-blocking OLED driver (drivers/display_ug2864hsweg01.c).
  *
- * The real driver is linked against a fake bus. Drawing goes into the driver's
- * shadow frame; i2c_OLED_pump() must stream only the changed columns as address
+ * The real driver is linked against a fake bus. Text goes into the driver's
+ * text buffer; i2c_OLED_pump() must stream only the changed columns as address
  * runs plus data chunks, survive a refused start and a lost chunk, and the
- * blocking initialisation must blank the whole panel.
+ * blocking initialisation must blank the whole panel. A bitmap is streamed
+ * from its RLE data, also across a lost chunk, and gets along with the text
+ * drawn before, during and after it.
  */
 
+#include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -44,6 +48,48 @@ struct transfer_t {
     std::vector<uint8_t> data;
 };
 
+typedef std::array<std::array<uint8_t, 128>, 8> panel_t;    // the panel's pixels: 8 pages of 128 columns
+
+// 128 x 64 test bitmap, 1024 pixel bytes: runs from 2 bytes up to more than a page, single bytes in between
+static std::vector<uint8_t> testBitmapPixels(void)
+{
+    std::vector<uint8_t> pixels;
+    uint8_t value = 1;
+    for (size_t run = 1; pixels.size() < 1024; run = (run * 3 + 1) % 200 + 1) {
+        for (size_t i = 0; i < run && pixels.size() < 1024; i++) {
+            pixels.push_back(value);
+        }
+        value = value * 5 + 3;      // never the same value twice in a row
+    }
+    // The shortest runs the format can hold, at the very end of the data
+    const uint8_t tail[] = { 0xA1, 0xA1, 0xA2, 0xA2, 0xA2, 0xA3, 0xA3, 0xA3, 0xA3 };
+    std::copy(tail, tail + sizeof(tail), pixels.end() - sizeof(tail));
+    return pixels;
+}
+
+// The bitmap format of the driver: width, height, then the pixel bytes with a repeated byte written twice and followed
+// by its repeat count
+static std::vector<uint8_t> rleEncode(const std::vector<uint8_t> &pixels)
+{
+    std::vector<uint8_t> rle = { 128, (uint8_t)(pixels.size() / 128 * 8) };
+    for (size_t i = 0; i < pixels.size(); ) {
+        size_t run = 1;
+        while (i + run < pixels.size() && pixels[i + run] == pixels[i] && run < 255) {
+            run++;
+        }
+        rle.push_back(pixels[i]);
+        if (run > 1) {
+            rle.push_back(pixels[i]);
+            rle.push_back((uint8_t)run);
+        }
+        i += run;
+    }
+    rle.push_back((uint8_t)~rle.back());    // the decoder looks one byte ahead of the last value
+    return rle;
+}
+
+static const std::vector<uint8_t> testBitmapRle = rleEncode(testBitmapPixels());
+
 static busDevice_t fakeBusDevice;
 static std::vector<transfer_t> started;     // accepted busWriteBufStart() calls, data copied at start time
 static std::vector<transfer_t> blocking;    // busWrite() / busWriteBuf() calls
@@ -60,7 +106,9 @@ static const uint8_t *fakeDataPtr;          // buffer of the transfer in flight
 static uint8_t fakeDataLen;
 static std::vector<uint8_t> fakeLastOnWire; // bytes behind the pointer at the latest busIsBusy() poll of a transfer
 static std::vector<transfer_t> onWire;      // bytes behind the pointer when each transfer ended, same order as started
+static std::vector<uint8_t> fakeStartCopy;  // the bytes of the transfer in flight as they were at its start
 static bool fakeAddressChangedInFlight;     // an address run's buffer differed from its start-time copy during a poll
+static bool fakeChunkChangedInFlight;       // the same for any transfer, address run or data
 
 // Refused starts take time, and a driver that never gives up on a refused start must fail the test, not hang it
 static timeUs_t fakeRefusedStartStepUs;     // time added by every refused start
@@ -117,6 +165,7 @@ extern "C" {
         started.push_back({reg, std::vector<uint8_t>(data, data + length)});
         fakeDataPtr = data;
         fakeDataLen = length;
+        fakeStartCopy.assign(data, data + length);
         fakeTransferPending = true;
         return true;
     }
@@ -131,6 +180,9 @@ extern "C" {
         fakeLastOnWire.assign(fakeDataPtr, fakeDataPtr + fakeDataLen);
         if (started.back().reg == 0x00 && fakeLastOnWire != started.back().data) {
             fakeAddressChangedInFlight = true;
+        }
+        if (fakeLastOnWire != fakeStartCopy) {
+            fakeChunkChangedInFlight = true;
         }
         if (fakeBusyPolls > 0) {
             fakeBusyPolls--;
@@ -163,6 +215,7 @@ protected:
         fakeLastOnWire.clear();
         onWire.clear();
         fakeAddressChangedInFlight = false;
+        fakeChunkChangedInFlight = false;
         fakeRefusedStartStepUs = 0;
         fakeRefusedStarts = 0;
 
@@ -172,6 +225,11 @@ protected:
         started.clear();
         blocking.clear();
         onWire.clear();
+    }
+
+    // Whatever a test does, no chunk may change between its start and the end of its transfer
+    void TearDown() override {
+        EXPECT_FALSE(fakeChunkChangedInFlight);
     }
 
     // Address runs live in a driver buffer that must not change while on the bus: what the fake read behind the
@@ -194,7 +252,7 @@ protected:
         }
     }
 
-    void draw(uint8_t col, uint8_t row, char c) {
+    void draw(uint8_t col, uint8_t row, unsigned char c) {
         i2c_OLED_set_xy(col, row);
         i2c_OLED_send_char(c);
     }
@@ -222,10 +280,53 @@ protected:
         }
         return n;
     }
+
+    // What an SSD1306 in page addressing mode shows after the transfers: an address run sets the page and the
+    // column, every data byte lands on the column and moves on by one. hiddenCols: the columns of an SH1106 left of
+    // the visible ones
+    static panel_t panelAfter(const std::vector<transfer_t> &v, panel_t panel = panel_t{}, size_t hiddenCols = 0) {
+        size_t page = 0;
+        size_t col = 0;
+        for (const transfer_t &t : v) {
+            if (t.reg == 0x00) {
+                EXPECT_EQ(3u, t.data.size());
+                page = t.data[0] - 0xB0;
+                col = (t.data[1] & 0x0F) | ((t.data[2] & 0x0F) << 4);
+                EXPECT_GE(col, hiddenCols) << "addressed left of the first visible column";
+                col -= hiddenCols;
+            } else {
+                for (uint8_t b : t.data) {
+                    EXPECT_LT(col, 128u) << "data past the last column of page " << page;
+                    if (page < 8 && col < 128) {
+                        panel[page][col] = b;
+                    }
+                    col++;
+                }
+            }
+        }
+        return panel;
+    }
+
+    // The test bitmap as the panel shows it when drawn from page startRow on, wrapping to page 0
+    static panel_t bitmapPanel(uint8_t startRow) {
+        panel_t panel{};
+        const std::vector<uint8_t> pixels = testBitmapPixels();
+        for (size_t i = 0; i < pixels.size(); i++) {
+            panel[(startRow + i / 128) % 8][i % 128] = pixels[i];
+        }
+        return panel;
+    }
+
+    static void putGlyph(panel_t &panel, uint8_t col, uint8_t row, const std::vector<uint8_t> &glyph) {
+        for (size_t i = 0; i < 6; i++) {
+            panel[row][col * 6 + i] = i < glyph.size() ? glyph[i] : 0;
+        }
+    }
 };
 
 // The 5 font columns of 'A'; the gap column after it is already 0 on a blank frame, so it is never sent
 static const std::vector<uint8_t> glyphA = { 0x7E, 0x11, 0x11, 0x11, 0x7E };
+static const std::vector<uint8_t> glyphB = { 0x7F, 0x49, 0x49, 0x49, 0x36 };
 
 TEST_F(OledAsync, InitBlanksThePanelWithBlockingWritesAndIsIdleAfterwards) {
     // Display off on its own, the command table, off/normal/start line around the clear, contrast and on
@@ -372,15 +473,15 @@ TEST_F(OledAsync, AColumnChangedWhileOnTheWireIsSentAgain) {
     ASSERT_EQ(2u, started.size());
 
     fakeBusyPolls = 2;
-    i2c_OLED_set_xy(0, 0);
-    i2c_OLED_send_byte(0x55);                         // first column of the chunk on the wire
+    draw(0, 0, 'B');                                  // the character whose chunk is on the wire
     EXPECT_TRUE(i2c_OLED_pump());
     EXPECT_TRUE(i2c_OLED_pump());
     EXPECT_EQ(2u, started.size());
     drain();
     ASSERT_EQ(4u, started.size());
     EXPECT_EQ(addressRun(0, 0), started[2].data);
-    EXPECT_EQ(std::vector<uint8_t>{ 0x55 }, started[3].data);
+    EXPECT_EQ(glyphB, started[3].data);
+    EXPECT_EQ(glyphA, onWire[1].data);                // the chunk in flight was not touched
     expectAddressRunsStable();
 }
 
@@ -405,18 +506,57 @@ TEST_F(OledAsync, Sh1106ColumnsStartTwoColumnsIn) {
     EXPECT_EQ(addressRun(0, 8), started[0].data);
 }
 
-TEST_F(OledAsync, TheCursorWrapsToTheNextPageAfterTheLastColumn) {
-    i2c_OLED_set_line(7);
-    for (int i = 0; i < 130; i++) {
-        i2c_OLED_send_byte(0xFF);
-    }
+TEST_F(OledAsync, AStringIsClippedAtTheEndOfTheRow) {
+    i2c_OLED_set_xy(19, 4);
+    i2c_OLED_send_string("ABAB");                     // two cells are left on the row
     drain();
-    // Page 0 is streamed first (the two columns that wrapped around), then the whole of page 7
-    ASSERT_GE(started.size(), 4u);
-    EXPECT_EQ(addressRun(0, 0), started[0].data);
-    EXPECT_EQ((std::vector<uint8_t>{ 0xFF, 0xFF }), started[1].data);
-    EXPECT_EQ(addressRun(7, 0), started[2].data);
-    EXPECT_EQ(130u, dataBytes(started));
+    panel_t expected{};
+    putGlyph(expected, 19, 4, glyphA);
+    putGlyph(expected, 20, 4, glyphB);
+    EXPECT_EQ(expected, panelAfter(started));
+    ASSERT_EQ(2u, started.size());
+    EXPECT_EQ(addressRun(4, 114), started[0].data);
+    EXPECT_EQ(11u, started[1].data.size());
+
+    // The cursor stays past the end of the row
+    started.clear();
+    i2c_OLED_send_char('A');
+    EXPECT_FALSE(i2c_OLED_isBusy());
+    EXPECT_FALSE(i2c_OLED_pump());
+    EXPECT_TRUE(started.empty());
+}
+
+TEST_F(OledAsync, ACodeWithoutAGlyphIsDrawnAsABlank) {
+    // The font covers the codes 32 to 166
+    i2c_OLED_set_line(1);
+    i2c_OLED_send_string("AAAAAA");
+    drain();
+    started.clear();
+
+    const unsigned char codes[] = { 0, 31, 167, 255 };
+    for (uint8_t i = 0; i < 4; i++) {
+        i2c_OLED_set_xy(i, 1);
+        i2c_OLED_send_char(codes[i]);
+    }
+    draw(4, 1, 166);                                  // the last glyph: the full vertical bargraph
+    drain();
+
+    panel_t expected{};
+    putGlyph(expected, 4, 1, { 0x7A, 0x7E, 0x7E, 0x7E, 0x7A });
+    putGlyph(expected, 5, 1, glyphA);
+    panel_t before{};
+    for (uint8_t i = 0; i < 6; i++) {
+        putGlyph(before, i, 1, glyphA);
+    }
+    EXPECT_EQ(expected, panelAfter(started, before));
+
+    // On a blank cell such a code changes nothing
+    started.clear();
+    draw(10, 1, 255);
+    draw(11, 1, 7);
+    EXPECT_FALSE(i2c_OLED_isBusy());
+    EXPECT_FALSE(i2c_OLED_pump());
+    EXPECT_TRUE(started.empty());
 }
 
 // A row past the last of the 8 pages
@@ -518,9 +658,10 @@ TEST_F(OledAsync, AnAcceptedStartRestartsTheRefusalMeasurement) {
 
 TEST_F(OledAsync, DrawingBelowTheLastPageIsDropped) {
     i2c_OLED_set_line(OLED_ROW_PAST_LAST);
-    EXPECT_FALSE(i2c_OLED_send_byte(0xFF));
+    i2c_OLED_send_char('A');
     i2c_OLED_set_xy(3, OLED_ROW_PAST_LAST + 1);
-    EXPECT_FALSE(i2c_OLED_send_byte(0xFF));
+    i2c_OLED_send_char('A');
+    i2c_OLED_show_bitmap(testBitmapRle.data(), OLED_ROW_PAST_LAST);
     EXPECT_FALSE(i2c_OLED_isBusy());
     EXPECT_FALSE(i2c_OLED_pump());
     EXPECT_TRUE(started.empty());
@@ -535,15 +676,13 @@ TEST_F(OledAsync, DrawingBelowTheLastPageIsDropped) {
 
 TEST_F(OledAsync, DrawingAStringBelowTheLastPageIsDropped) {
     i2c_OLED_set_line(15);      // kept close to the frame: a far row would crash a driver that does not check it
-    EXPECT_FALSE(i2c_OLED_send_byte(0xFF));
     i2c_OLED_send_string("AB");
     EXPECT_FALSE(i2c_OLED_isBusy());
     EXPECT_FALSE(i2c_OLED_pump());
     EXPECT_TRUE(started.empty());
 
-    // A row far past the frame is dropped as well, byte and string alike
+    // A row far past the frame is dropped as well
     i2c_OLED_set_line(200);
-    EXPECT_FALSE(i2c_OLED_send_byte(0xFF));
     i2c_OLED_send_string("AB");
     EXPECT_FALSE(i2c_OLED_isBusy());
     EXPECT_FALSE(i2c_OLED_pump());
@@ -569,4 +708,379 @@ TEST_F(OledAsync, TheAddressRunStaysIntactWhileOnTheBus) {
     ASSERT_FALSE(onWire.empty());
     EXPECT_EQ(addressRun(5, 0), onWire[0].data);
     expectAddressRunsStable();
+}
+
+TEST_F(OledAsync, ABitmapIsStreamedPageByPageFromItsStartRow) {
+    i2c_OLED_show_bitmap(testBitmapRle.data(), 2);
+    EXPECT_TRUE(i2c_OLED_isBusy());
+    drain();
+    EXPECT_FALSE(i2c_OLED_isBusy());
+
+    EXPECT_EQ(bitmapPanel(2), panelAfter(started));
+    EXPECT_EQ(1024u, dataBytes(started));
+    for (const transfer_t &t : started) {
+        EXPECT_LE(t.data.size(), 15u);
+    }
+
+    // One address run per page, in the order of the data: pages 2 to 7, then 0 and 1
+    const uint8_t pageOrder[] = { 2, 3, 4, 5, 6, 7, 0, 1 };
+    std::vector<std::vector<uint8_t>> addressRuns;
+    for (const transfer_t &t : started) {
+        if (t.reg == 0x00) {
+            addressRuns.push_back(t.data);
+        }
+    }
+    ASSERT_EQ(8u, addressRuns.size());
+    for (size_t i = 0; i < 8; i++) {
+        EXPECT_EQ(addressRun(pageOrder[i], 0), addressRuns[i]) << "run " << i;
+    }
+    expectAddressRunsStable();
+}
+
+TEST_F(OledAsync, ABitmapOnAnSh1106StartsTwoColumnsIn) {
+    fakeStatusByte = 0x08;
+    ASSERT_TRUE(ug2864hsweg01InitI2C());
+    started.clear();
+    i2c_OLED_show_bitmap(testBitmapRle.data(), 0);
+    drain();
+    ASSERT_FALSE(started.empty());
+    EXPECT_EQ(addressRun(0, 2), started[0].data);
+    EXPECT_EQ(8u, runsWithControl(started, 0x00));
+    EXPECT_EQ(1024u, dataBytes(started));
+}
+
+TEST_F(OledAsync, ABitmapChunkLostInTheMiddleOfTheRleDataIsDecodedAgain) {
+    i2c_OLED_show_bitmap(testBitmapRle.data(), 2);
+    // Page 2 and a part of page 3, so that the lost chunk starts inside a run of equal bytes and is not the first of its page
+    for (int i = 0; i < 14; i++) {
+        ASSERT_TRUE(i2c_OLED_pump());
+    }
+    ASSERT_EQ(0x40, started.back().reg);
+    const transfer_t lost = started.back();
+    const size_t startedBefore = started.size();
+
+    fakeTransferFails = true;
+    EXPECT_FALSE(i2c_OLED_pump());                    // lost, backing off
+    EXPECT_EQ(startedBefore, started.size());
+    EXPECT_TRUE(i2c_OLED_isBusy());
+    fakeMicros += backoffUs - 1000;
+    EXPECT_FALSE(i2c_OLED_pump());
+    fakeMicros += 1000;
+    drain();
+
+    // Addressed afresh at the first column of the lost chunk, then the very same bytes again
+    const size_t lostCol = dataBytes(std::vector<transfer_t>(started.begin(), started.begin() + startedBefore - 1)) - 128;
+    ASSERT_GT(started.size(), startedBefore + 1);
+    EXPECT_EQ(addressRun(3, lostCol), started[startedBefore].data);
+    EXPECT_EQ(lost.data, started[startedBefore + 1].data);
+
+    EXPECT_EQ(bitmapPanel(2), panelAfter(started));
+    EXPECT_EQ(1024u + lost.data.size(), dataBytes(started));
+    EXPECT_EQ(9u, runsWithControl(started, 0x00));
+    EXPECT_FALSE(i2c_OLED_isBusy());
+}
+
+TEST_F(OledAsync, ABitmapSurvivesManyLostChunks) {
+    i2c_OLED_show_bitmap(testBitmapRle.data(), 2);
+    size_t lost = 0;
+    for (int calls = 0; i2c_OLED_isBusy(); calls++) {
+        ASSERT_LT(calls, 10000);
+        if (fakeTransferPending && started.size() % 4 == 0) {
+            fakeTransferFails = true;                 // every fourth transfer
+            lost++;
+        }
+        i2c_OLED_pump();
+        fakeMicros += backoffUs;
+    }
+    EXPECT_GT(lost, 20u);
+    EXPECT_EQ(bitmapPanel(2), panelAfter(started));
+}
+
+TEST_F(OledAsync, ABitmapChunkRefusedByAHeldBusIsDecodedAgain) {
+    i2c_OLED_show_bitmap(testBitmapRle.data(), 2);
+    for (int i = 0; i < 5; i++) {
+        ASSERT_TRUE(i2c_OLED_pump());
+    }
+    fakeBusTaken = true;
+    for (int calls = 0; i2c_OLED_pump(); calls++) {   // the chunk is given up after the timeout
+        ASSERT_LT(calls, 1000);
+        fakeMicros += 1000;
+    }
+    fakeBusTaken = false;
+    fakeMicros += backoffUs;
+    drain();
+    EXPECT_EQ(bitmapPanel(2), panelAfter(started));
+    EXPECT_EQ(1024u, dataBytes(started));             // the refused chunk never reached the bus
+}
+
+TEST_F(OledAsync, ABitmapDropsTheTextStillToBeSentAndIsDrawnOverIt) {
+    i2c_OLED_set_line(0);
+    i2c_OLED_send_string("AAAAAAAAAAAAAAAAAAAAA");
+    drain();                                          // row 0 is on the panel
+    const panel_t text = panelAfter(started);
+    started.clear();
+
+    i2c_OLED_set_line(5);
+    i2c_OLED_send_string("BBBBBBBBBBBBBBBBBBBBB");
+    EXPECT_TRUE(i2c_OLED_pump());                     // address run of row 5
+    EXPECT_TRUE(i2c_OLED_pump());                     // its first data chunk is on the bus
+    i2c_OLED_show_bitmap(testBitmapRle.data(), 2);
+    drain();
+
+    EXPECT_EQ(bitmapPanel(2), panelAfter(started, text));
+    EXPECT_EQ(15u + 1024u, dataBytes(started));       // nothing of row 5 after the chunk that was in flight
+    EXPECT_FALSE(i2c_OLED_isBusy());
+}
+
+TEST_F(OledAsync, ATextChunkLostAfterABitmapStartedDoesNotComeBack) {
+    draw(0, 5, 'A');
+    EXPECT_TRUE(i2c_OLED_pump());
+    EXPECT_TRUE(i2c_OLED_pump());                     // the character is on the bus
+    i2c_OLED_show_bitmap(testBitmapRle.data(), 2);
+    fakeTransferFails = true;
+    EXPECT_FALSE(i2c_OLED_pump());
+    fakeMicros += backoffUs;
+    started.clear();
+    drain();
+    EXPECT_EQ(bitmapPanel(2), panelAfter(started));
+    EXPECT_EQ(1024u, dataBytes(started));
+    EXPECT_FALSE(i2c_OLED_isBusy());
+}
+
+TEST_F(OledAsync, ClearAfterABitmapBlanksThePanelAndTextIsDrawnAgain) {
+    draw(3, 4, 'A');
+    drain();
+    i2c_OLED_show_bitmap(testBitmapRle.data(), 2);
+    drain();
+    const panel_t bitmap = panelAfter(started);
+    started.clear();
+
+    i2c_OLED_clear_display_quick();
+    draw(3, 4, 'A');                                  // the same character as before the bitmap
+    drain();
+    panel_t expected{};
+    putGlyph(expected, 3, 4, glyphA);
+    EXPECT_EQ(expected, panelAfter(started, bitmap));
+    EXPECT_EQ(1024u, dataBytes(started));
+    EXPECT_FALSE(i2c_OLED_isBusy());
+}
+
+TEST_F(OledAsync, ClearWhileABitmapIsStreamingAbortsIt) {
+    i2c_OLED_show_bitmap(testBitmapRle.data(), 2);
+    for (int i = 0; i < 20; i++) {
+        ASSERT_TRUE(i2c_OLED_pump());                 // somewhere in the second page, a chunk on the bus
+    }
+    const size_t bitmapTransfers = started.size();
+    i2c_OLED_clear_display_quick();
+    draw(0, 0, 'A');
+    drain();
+
+    panel_t expected{};
+    putGlyph(expected, 0, 0, glyphA);
+    EXPECT_EQ(expected, panelAfter(started));
+    // Nothing of the bitmap after the chunk that was in flight: the clear's 8 pages follow
+    const std::vector<transfer_t> afterClear(started.begin() + bitmapTransfers, started.end());
+    EXPECT_EQ(8u, runsWithControl(afterClear, 0x00));
+    EXPECT_EQ(1024u, dataBytes(afterClear));
+    EXPECT_EQ(addressRun(0, 0), afterClear[0].data);
+    EXPECT_FALSE(i2c_OLED_isBusy());
+}
+
+TEST_F(OledAsync, ABitmapChunkLostAfterAClearDoesNotComeBack) {
+    i2c_OLED_show_bitmap(testBitmapRle.data(), 2);
+    for (int i = 0; i < 20; i++) {
+        ASSERT_TRUE(i2c_OLED_pump());
+    }
+    i2c_OLED_clear_display_quick();
+    fakeTransferFails = true;
+    EXPECT_FALSE(i2c_OLED_pump());
+    fakeMicros += backoffUs;
+    const size_t before = started.size();
+    drain();
+    EXPECT_EQ(panel_t{}, panelAfter(started));
+    EXPECT_EQ(1024u, dataBytes(std::vector<transfer_t>(started.begin() + before, started.end())));
+}
+
+TEST_F(OledAsync, ASecondBitmapReplacesTheOneBeingStreamed) {
+    i2c_OLED_show_bitmap(testBitmapRle.data(), 2);
+    for (int i = 0; i < 20; i++) {
+        ASSERT_TRUE(i2c_OLED_pump());
+    }
+    i2c_OLED_show_bitmap(testBitmapRle.data(), 5);
+    drain();
+    EXPECT_EQ(bitmapPanel(5), panelAfter(started));
+    EXPECT_FALSE(i2c_OLED_isBusy());
+}
+
+TEST_F(OledAsync, ACharacterWrittenOverABitmapIsAlwaysSent) {
+    draw(2, 3, 'A');
+    drain();
+    i2c_OLED_show_bitmap(testBitmapRle.data(), 2);
+    drain();
+    started.clear();
+
+    // The cell held 'A' before the bitmap; all six columns go out, the gap included
+    draw(2, 3, 'A');
+    EXPECT_TRUE(i2c_OLED_isBusy());
+    drain();
+    ASSERT_EQ(2u, started.size());
+    EXPECT_EQ(addressRun(3, 12), started[0].data);
+    EXPECT_EQ((std::vector<uint8_t>{ 0x7E, 0x11, 0x11, 0x11, 0x7E, 0x00 }), started[1].data);
+
+    // A blank is a character too
+    started.clear();
+    draw(4, 3, ' ');
+    drain();
+    ASSERT_EQ(2u, started.size());
+    EXPECT_EQ(addressRun(3, 24), started[0].data);
+    EXPECT_EQ(std::vector<uint8_t>(6, 0), started[1].data);
+
+    // Known from now on: the same character costs nothing
+    started.clear();
+    draw(2, 3, 'A');
+    EXPECT_FALSE(i2c_OLED_isBusy());
+    EXPECT_FALSE(i2c_OLED_pump());
+    EXPECT_TRUE(started.empty());
+}
+
+TEST_F(OledAsync, CharactersApartOnABitmapRowLeaveTheBitmapBetweenThem) {
+    i2c_OLED_show_bitmap(testBitmapRle.data(), 2);
+    drain();
+    const panel_t bitmap = panelAfter(started);
+    started.clear();
+
+    draw(1, 6, 'A');
+    draw(18, 6, 'B');
+    drain();
+    panel_t expected = bitmap;
+    putGlyph(expected, 1, 6, glyphA);
+    putGlyph(expected, 18, 6, glyphB);
+    EXPECT_EQ(expected, panelAfter(started, bitmap));
+    ASSERT_EQ(4u, started.size());                    // two cells, each addressed on its own
+    EXPECT_EQ(addressRun(6, 6), started[0].data);
+    EXPECT_EQ(addressRun(6, 108), started[2].data);
+    EXPECT_EQ(12u, dataBytes(started));
+}
+
+TEST_F(OledAsync, TextWrittenWhileABitmapIsStreamingGoesOutAfterIt) {
+    i2c_OLED_show_bitmap(testBitmapRle.data(), 2);
+    for (int i = 0; i < 20; i++) {
+        ASSERT_TRUE(i2c_OLED_pump());
+    }
+    draw(0, 2, 'A');                                  // a page already sent
+    draw(0, 7, 'B');                                  // a page still to come
+    drain();
+
+    panel_t expected = bitmapPanel(2);
+    putGlyph(expected, 0, 2, glyphA);
+    putGlyph(expected, 0, 7, glyphB);
+    EXPECT_EQ(expected, panelAfter(started));
+    EXPECT_EQ(1024u + 12u, dataBytes(started));
+    // The two characters are the last four transfers
+    ASSERT_GE(started.size(), 4u);
+    EXPECT_EQ(addressRun(2, 0), started[started.size() - 4].data);
+    EXPECT_EQ(addressRun(7, 0), started[started.size() - 2].data);
+    EXPECT_FALSE(i2c_OLED_isBusy());
+}
+
+TEST_F(OledAsync, ABitmapFromTheLastPageWrapsToTheFirst) {
+    i2c_OLED_show_bitmap(testBitmapRle.data(), 7);
+    drain();
+    EXPECT_EQ(bitmapPanel(7), panelAfter(started));
+    ASSERT_GT(started.size(), 11u);
+    EXPECT_EQ(addressRun(7, 0), started[0].data);
+    EXPECT_EQ(addressRun(0, 0), started[10].data);    // a page is an address run and nine data chunks
+}
+
+TEST_F(OledAsync, TheLastBitmapChunkOfAPageIsDecodedAgainWhenLost) {
+    i2c_OLED_show_bitmap(testBitmapRle.data(), 2);
+    for (int i = 0; i < 10; i++) {
+        ASSERT_TRUE(i2c_OLED_pump());
+    }
+    const transfer_t lost = started.back();           // columns 120 to 127 of page 2
+    ASSERT_EQ(8u, lost.data.size());
+
+    fakeTransferFails = true;
+    EXPECT_FALSE(i2c_OLED_pump());
+    fakeMicros += backoffUs;
+    drain();
+    EXPECT_EQ(addressRun(2, 120), started[10].data);
+    EXPECT_EQ(lost.data, started[11].data);
+    EXPECT_EQ(addressRun(3, 0), started[12].data);
+    EXPECT_EQ(bitmapPanel(2), panelAfter(started));
+    EXPECT_EQ(1024u + 8u, dataBytes(started));
+}
+
+TEST_F(OledAsync, ClearDropsABitmapChunkTheBusHasNotTakenYet) {
+    i2c_OLED_show_bitmap(testBitmapRle.data(), 2);
+    for (int i = 0; i < 3; i++) {
+        ASSERT_TRUE(i2c_OLED_pump());
+    }
+    fakeBusTaken = true;
+    EXPECT_TRUE(i2c_OLED_pump());                     // the next chunk is built and refused
+    EXPECT_EQ(3u, started.size());
+    i2c_OLED_clear_display_quick();
+    fakeBusTaken = false;
+    drain();
+
+    const std::vector<transfer_t> afterClear(started.begin() + 3, started.end());
+    EXPECT_EQ(addressRun(0, 0), afterClear[0].data);
+    EXPECT_EQ(8u, runsWithControl(afterClear, 0x00));
+    EXPECT_EQ(1024u, dataBytes(afterClear));
+    EXPECT_EQ(panel_t{}, panelAfter(started));
+    EXPECT_FALSE(i2c_OLED_isBusy());
+}
+
+TEST_F(OledAsync, OnAnSh1106EveryRunOfABitmapAndOfTextOverItIsShiftedByTwoColumns) {
+    fakeStatusByte = 0x08;
+    ASSERT_TRUE(ug2864hsweg01InitI2C());
+    started.clear();
+
+    i2c_OLED_show_bitmap(testBitmapRle.data(), 2);
+    for (int i = 0; i < 14; i++) {
+        ASSERT_TRUE(i2c_OLED_pump());
+    }
+    fakeTransferFails = true;                         // a data chunk in the middle of page 3
+    EXPECT_FALSE(i2c_OLED_pump());
+    fakeMicros += backoffUs;
+    drain();
+    draw(1, 6, 'A');
+    draw(18, 6, 'B');
+    drain();
+
+    panel_t expected = bitmapPanel(2);
+    putGlyph(expected, 1, 6, glyphA);
+    putGlyph(expected, 18, 6, glyphB);
+    EXPECT_EQ(expected, panelAfter(started, panel_t{}, 2));
+    EXPECT_EQ(addressRun(3, 30 + 2), started[14].data);   // addressed again after the lost chunk
+    EXPECT_FALSE(i2c_OLED_isBusy());
+}
+
+TEST_F(OledAsync, ABitmapOfAnotherSizeThanThePanelIsNotDrawn) {
+    draw(0, 3, 'A');                                  // must survive the calls below
+    static std::vector<uint8_t> narrow = testBitmapRle;
+    narrow[0] = 64;                                   // its data would end before the pages do
+    i2c_OLED_show_bitmap(narrow.data(), 2);
+    static std::vector<uint8_t> wide = testBitmapRle;
+    wide[0] = 255;
+    i2c_OLED_show_bitmap(wide.data(), 2);
+    static std::vector<uint8_t> high = testBitmapRle;
+    high[1] = 72;                                     // nine pages
+    i2c_OLED_show_bitmap(high.data(), 2);
+    drain();
+
+    panel_t expected{};
+    putGlyph(expected, 0, 3, glyphA);
+    EXPECT_EQ(expected, panelAfter(started));
+    ASSERT_EQ(2u, started.size());
+    EXPECT_FALSE(i2c_OLED_isBusy());
+
+    // A lower bitmap of the right width is fine: its two pages only
+    static std::vector<uint8_t> low = rleEncode(std::vector<uint8_t>(256, 0x3C));
+    started.clear();
+    i2c_OLED_show_bitmap(low.data(), 6);
+    drain();
+    EXPECT_EQ(2u, runsWithControl(started, 0x00));
+    EXPECT_EQ(256u, dataBytes(started));
+    EXPECT_EQ(addressRun(6, 0), started[0].data);
 }

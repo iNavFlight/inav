@@ -30,6 +30,7 @@
 #include "display_ug2864hsweg01.h"
 
 #include "common/log.h"
+#include "common/utils.h"
 
 // OLED controller types (based on ss_oled detection)
 typedef enum {
@@ -41,11 +42,6 @@ typedef enum {
 } oledControllerType_e;
 
 static oledControllerType_e detectedController = OLED_CONTROLLER_UNKNOWN;
-
-#define INVERSE_CHAR_FORMAT 0x7f // 0b01111111
-#define NORMAL_CHAR_FORMAT  0x00 // 0b00000000
-
-unsigned char CHAR_FORMAT = NORMAL_CHAR_FORMAT;
 
 static const uint8_t multiWiiFont[][5] = { // Refer to "Times New Roman" Font Database... 5 x 7 font
         { 0x00, 0x00, 0x00, 0x00, 0x00 }, { 0x00, 0x00, 0x4F, 0x00, 0x00 }, //   (  1)  ! - 0x0021 Exclamation Mark
@@ -189,12 +185,14 @@ static const uint8_t multiWiiFont[][5] = { // Refer to "Times New Roman" Font Da
 static busDevice_t *busDev = NULL;
 
 /*
- * The display is drawn into a shadow of its GDDRAM (8 pages of 128 columns). The drawing calls only touch the
- * shadow and never wait for the bus; i2c_OLED_pump() streams the columns that changed, one non-blocking transfer
- * at a time: a 3 byte page/column address run, then runs of up to OLED_TX_CHUNK_SIZE data bytes sent straight
- * from the shadow. The dashboard task calls the pump every millisecond while there is work. A column written while
- * it is on the wire is marked dirty again and goes out on the next round, a column rewritten with the same value
- * costs nothing.
+ * The display shows text and, on request, one RLE compressed bitmap. The driver keeps the character codes of the
+ * 21 x 8 text cells and no copy of the panel's pixels. The drawing calls only write into the text buffer and never
+ * wait for the bus; i2c_OLED_pump() streams the pixel columns that changed, one non-blocking transfer at a time: a
+ * 3 byte page/column address run, then runs of up to OLED_TX_CHUNK_SIZE data bytes rendered from the text buffer
+ * and the font when the chunk is built. A bitmap is streamed ahead of the text, a page at a time, decoded from its
+ * RLE data chunk by chunk. The dashboard task calls the pump every millisecond while there is work. A character
+ * written while its columns are on the wire is marked dirty again and goes out on the next round, a character
+ * rewritten with the same code costs nothing.
  */
 #define OLED_PAGE_COUNT         (SCREEN_HEIGHT / 8)
 #define OLED_TX_CHUNK_SIZE      15      // with the control byte this fits the smallest I2C controller FIFO (RP2350)
@@ -202,25 +200,40 @@ static busDevice_t *busDev = NULL;
 #define OLED_CONTROL_DATA       0x40    // Co = 0, D/C = 1: a run of display data follows
 #define OLED_ERROR_BACKOFF_US   200000  // after a lost chunk leave the bus alone for a while, a dead display must not hog it
 #define OLED_START_TIMEOUT_US   20000   // starts refused for this long: the bus is held, the chunk counts as lost
+#define OLED_FONT_FIRST_CODE    32      // character code of multiWiiFont[0]
+#define OLED_CELL_UNKNOWN       0       // not a font code: the panel shows something else than a character in the cell
 
-static uint8_t oledFrame[OLED_PAGE_COUNT][SCREEN_WIDTH];
+typedef struct {
+    const uint8_t *next;                // next byte of the RLE data to read
+    uint8_t value;
+    uint8_t count;                      // columns still to be filled with value
+} oledRleState_t;
+
+static uint8_t oledText[OLED_PAGE_COUNT][SCREEN_CHARACTER_COLUMN_COUNT];
 static uint8_t oledDirtyFirst[OLED_PAGE_COUNT];     // first changed column of the page, SCREEN_WIDTH when the page is clean
 static uint8_t oledDirtyLast[OLED_PAGE_COUNT];      // last changed column of the page
 
-// Drawing cursor, advanced by i2c_OLED_send_byte()
-static uint8_t oledCursorPage = 0;
-static uint8_t oledCursorCol = 0;
+// Text cursor, advanced by i2c_OLED_send_char()
+static uint8_t oledCursorRow = 0;
+static uint8_t oledCursorCell = 0;
 
-// The run of dirty columns being streamed and the chunk of it on the wire
+// The bitmap being shown
+static uint8_t oledBitmapPagesLeft = 0;             // pages not yet taken as a run
+static uint8_t oledBitmapPage = 0;                  // the next of them
+static oledRleState_t oledRle;
+static oledRleState_t oledRleAtChunkStart;          // RLE data cannot be re-read from the middle: where a lost chunk resumes
+
+// The run of columns being streamed and the chunk of it on the wire
 static bool oledRunActive = false;
+static bool oledRunIsBitmap = false;
 static bool oledRunNeedsAddress = true;             // the next chunk has to set the page / column address
 static uint8_t oledRunPage = 0;
 static uint8_t oledRunCol = 0;                      // next column of the run to send
 static uint8_t oledRunEnd = 0;                      // one past the last column of the run
-static uint8_t oledAddressCmd[3];                   // the address run, must outlive its transfer
+static uint8_t oledTxBuf[OLED_TX_CHUNK_SIZE];       // the chunk, must outlive its transfer
 static uint8_t oledChunkLen = 0;                    // > 0: chunk built, waiting for the bus or in flight
 static bool oledChunkIsCmd = false;
-static uint8_t oledChunkCol = 0;                    // first column carried by a data chunk, re-dirtied on a bus error
+static uint8_t oledChunkCol = 0;                    // first column carried by a data chunk, redone after a bus error
 static bool oledTransferPending = false;
 static bool oledBackoffActive = false;              // a chunk was lost, oledRetryAtUs is valid
 static timeUs_t oledRetryAtUs = 0;                  // no transfer is started before this time
@@ -235,6 +248,17 @@ static uint8_t oledColumnOffset(void)
     return (detectedController == OLED_CONTROLLER_SH1106) ? 2 : 0;
 }
 
+static bool oledHasGlyph(uint8_t code)
+{
+    return (uint8_t)(code - OLED_FONT_FIRST_CODE) < ARRAYLEN(multiWiiFont);
+}
+
+// A code without a glyph shows as a blank
+static const uint8_t *oledGlyph(uint8_t code)
+{
+    return multiWiiFont[oledHasGlyph(code) ? code - OLED_FONT_FIRST_CODE : 0];
+}
+
 static void oledMarkDirty(uint8_t page, uint8_t first, uint8_t last)
 {
     if (first < oledDirtyFirst[page]) {
@@ -245,19 +269,130 @@ static void oledMarkDirty(uint8_t page, uint8_t first, uint8_t last)
     }
 }
 
+static void oledMarkClean(uint8_t page)
+{
+    oledDirtyFirst[page] = SCREEN_WIDTH;
+    oledDirtyLast[page] = 0;
+}
+
 static void oledResetState(void)
 {
     oledTransferPending = false;
     oledChunkLen = 0;
     oledRunActive = false;
+    oledRunIsBitmap = false;
     oledRunNeedsAddress = true;
+    oledBitmapPagesLeft = 0;
     oledBackoffActive = false;
     oledStartRefused = false;
-    oledCursorPage = 0;
-    oledCursorCol = 0;
+    oledCursorRow = 0;
+    oledCursorCell = 0;
     for (uint8_t page = 0; page < OLED_PAGE_COUNT; page++) {
-        oledDirtyFirst[page] = SCREEN_WIDTH;
-        oledDirtyLast[page] = 0;
+        oledMarkClean(page);
+    }
+}
+
+static uint8_t oledRleNextByte(oledRleState_t *rle)
+{
+    if (rle->count == 0) {
+        rle->value = *rle->next++;
+        if (rle->value == *rle->next) {
+            // A value twice in a row is followed by its repeat count
+            rle->next++;
+            rle->count = *rle->next++;
+        } else {
+            rle->count = 1;
+        }
+    }
+    rle->count--;
+    return rle->value;
+}
+
+// The two columns right of the last cell and the gap after every character are blank
+static void oledRenderText(uint8_t page, uint8_t col, uint8_t len)
+{
+    for (uint8_t i = 0; i < len; i++, col++) {
+        const uint8_t cell = col / CHARACTER_WIDTH_TOTAL;
+        const uint8_t glyphCol = col % CHARACTER_WIDTH_TOTAL;
+        const bool blank = cell >= SCREEN_CHARACTER_COLUMN_COUNT || glyphCol >= FONT_WIDTH;
+        oledTxBuf[i] = blank ? 0 : oledGlyph(oledText[page][cell])[glyphCol];
+    }
+}
+
+static bool oledColumnIsUnknown(uint8_t page, uint8_t col)
+{
+    const uint8_t cell = col / CHARACTER_WIDTH_TOTAL;
+    return cell < SCREEN_CHARACTER_COLUMN_COUNT && oledText[page][cell] == OLED_CELL_UNKNOWN;
+}
+
+// Takes dirty columns of the page as the run to stream. The text buffer does not know what a cell under a bitmap
+// shows, so such a cell is never sent: the run starts after it and ends in front of the next one
+static bool oledTakeTextRun(uint8_t page)
+{
+    uint8_t first = oledDirtyFirst[page];
+    const uint8_t last = oledDirtyLast[page];
+    while (first <= last && oledColumnIsUnknown(page, first)) {
+        first++;
+    }
+    if (first > last) {
+        oledMarkClean(page);
+        return false;
+    }
+
+    uint8_t end = first + 1;
+    while (end <= last && !oledColumnIsUnknown(page, end)) {
+        end++;
+    }
+    if (end <= last) {
+        oledDirtyFirst[page] = end;     // the rest of the page is left for the next run
+    } else {
+        oledMarkClean(page);            // writes from now on mark the page dirty again
+    }
+    oledRunPage = page;
+    oledRunCol = first;
+    oledRunEnd = end;
+    return true;
+}
+
+// The next run: the bitmap's pages first, then the dirty columns of the first changed page
+static bool oledTakeRun(void)
+{
+    oledRunNeedsAddress = true;
+    if (oledBitmapPagesLeft > 0) {
+        oledBitmapPagesLeft--;
+        oledRunIsBitmap = true;
+        oledRunPage = oledBitmapPage;
+        oledBitmapPage = (oledBitmapPage + 1) % OLED_PAGE_COUNT;
+        oledRunCol = 0;
+        oledRunEnd = SCREEN_WIDTH;
+        return true;
+    }
+
+    oledRunIsBitmap = false;
+    for (uint8_t page = 0; page < OLED_PAGE_COUNT; page++) {
+        if (oledTakeTextRun(page)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Forgets the run in progress. A chunk already on the bus cannot be recalled; what is drawn next overwrites it
+static void oledDropRun(void)
+{
+    oledRunActive = false;
+    oledRunIsBitmap = false;
+    if (!oledTransferPending) {
+        oledChunkLen = 0;
+        oledStartRefused = false;
+    }
+}
+
+static void oledAbortBitmap(void)
+{
+    oledBitmapPagesLeft = 0;
+    if (oledRunIsBitmap) {
+        oledDropRun();
     }
 }
 
@@ -266,11 +401,48 @@ static void oledChunkLost(void)
 {
     oledChunkLen = 0;
     if (!oledChunkIsCmd) {
-        oledMarkDirty(oledRunPage, oledChunkCol, oledRunCol - 1);
+        if (oledRunIsBitmap) {
+            oledRle = oledRleAtChunkStart;
+            oledRunCol = oledChunkCol;
+            oledRunActive = true;
+        } else {
+            oledMarkDirty(oledRunPage, oledChunkCol, oledRunCol - 1);
+        }
     }
     oledRunNeedsAddress = true;
     oledRetryAtUs = micros() + OLED_ERROR_BACKOFF_US;
     oledBackoffActive = true;
+}
+
+static void oledBuildAddressChunk(void)
+{
+    const uint8_t pixelCol = oledRunCol + oledColumnOffset();
+    oledTxBuf[0] = 0xB0 + oledRunPage;                  // set page address
+    oledTxBuf[1] = 0x00 + (pixelCol & 0x0F);            // set low column address
+    oledTxBuf[2] = 0x10 + ((pixelCol >> 4) & 0x0F);     // set high column address
+    oledChunkLen = 3;
+    oledChunkIsCmd = true;
+    oledRunNeedsAddress = false;
+}
+
+static void oledBuildDataChunk(void)
+{
+    const uint8_t remaining = oledRunEnd - oledRunCol;
+    oledChunkLen = (remaining > OLED_TX_CHUNK_SIZE) ? OLED_TX_CHUNK_SIZE : remaining;
+    oledChunkIsCmd = false;
+    oledChunkCol = oledRunCol;
+    if (oledRunIsBitmap) {
+        oledRleAtChunkStart = oledRle;
+        for (uint8_t i = 0; i < oledChunkLen; i++) {
+            oledTxBuf[i] = oledRleNextByte(&oledRle);
+        }
+    } else {
+        oledRenderText(oledRunPage, oledRunCol, oledChunkLen);
+    }
+    oledRunCol += oledChunkLen;
+    if (oledRunCol >= oledRunEnd) {
+        oledRunActive = false;                          // the run is complete once this chunk is out
+    }
 }
 
 bool i2c_OLED_pump(void)
@@ -295,53 +467,27 @@ bool i2c_OLED_pump(void)
         // cmpTimeUs() is only good for about 35 minutes around the deadline, so a stale one must not be compared
         if (oledBackoffActive) {
             if (cmpTimeUs(micros(), oledRetryAtUs) < 0) {
-                return false;                       // backing off after a lost chunk, the dirty columns wait
+                return false;                       // backing off after a lost chunk, the rest waits
             }
             oledBackoffActive = false;
         }
 
         if (!oledRunActive) {
-            // Take the dirty columns of the first changed page
-            uint8_t page = 0;
-            while (page < OLED_PAGE_COUNT && oledDirtyFirst[page] >= SCREEN_WIDTH) {
-                page++;
-            }
-            if (page >= OLED_PAGE_COUNT) {
+            if (!oledTakeRun()) {
                 return false;
             }
             oledRunActive = true;
-            oledRunNeedsAddress = true;
-            oledRunPage = page;
-            oledRunCol = oledDirtyFirst[page];
-            oledRunEnd = oledDirtyLast[page] + 1;
-            oledDirtyFirst[page] = SCREEN_WIDTH;        // writes from now on mark the page dirty again
-            oledDirtyLast[page] = 0;
         }
 
         if (oledRunNeedsAddress) {
-            const uint8_t pixelCol = oledRunCol + oledColumnOffset();
-            oledAddressCmd[0] = 0xB0 + oledRunPage;             // set page address
-            oledAddressCmd[1] = 0x00 + (pixelCol & 0x0F);       // set low column address
-            oledAddressCmd[2] = 0x10 + ((pixelCol >> 4) & 0x0F); // set high column address
-            oledChunkLen = sizeof(oledAddressCmd);
-            oledChunkIsCmd = true;
-            oledRunNeedsAddress = false;
-        }
-        else {
-            const uint8_t remaining = oledRunEnd - oledRunCol;
-            oledChunkLen = (remaining > OLED_TX_CHUNK_SIZE) ? OLED_TX_CHUNK_SIZE : remaining;
-            oledChunkIsCmd = false;
-            oledChunkCol = oledRunCol;
-            oledRunCol += oledChunkLen;
-            if (oledRunCol >= oledRunEnd) {
-                oledRunActive = false;                  // the run is complete once this chunk is out
-            }
+            oledBuildAddressChunk();
+        } else {
+            oledBuildDataChunk();
         }
     }
 
-    // The chunk stays here until the bus takes it; data goes out of the shadow itself, which never moves
-    const uint8_t *chunk = oledChunkIsCmd ? oledAddressCmd : &oledFrame[oledRunPage][oledChunkCol];
-    oledTransferPending = busWriteBufStart(busDev, oledChunkIsCmd ? OLED_CONTROL_COMMANDS : OLED_CONTROL_DATA, chunk, oledChunkLen);
+    // The chunk stays in the buffer until the bus takes it
+    oledTransferPending = busWriteBufStart(busDev, oledChunkIsCmd ? OLED_CONTROL_COMMANDS : OLED_CONTROL_DATA, oledTxBuf, oledChunkLen);
     if (oledTransferPending) {
         oledStartRefused = false;
     } else if (!oledStartRefused) {
@@ -357,7 +503,7 @@ bool i2c_OLED_pump(void)
 
 bool i2c_OLED_isBusy(void)
 {
-    if (oledTransferPending || oledChunkLen > 0 || oledRunActive) {
+    if (oledTransferPending || oledChunkLen > 0 || oledRunActive || oledBitmapPagesLeft > 0) {
         return true;
     }
     for (uint8_t page = 0; page < OLED_PAGE_COUNT; page++) {
@@ -368,31 +514,36 @@ bool i2c_OLED_isBusy(void)
     return false;
 }
 
-bool i2c_OLED_send_byte(uint8_t val)
+void i2c_OLED_show_bitmap(const uint8_t *rle, uint8_t startRow)
 {
-    if (oledCursorPage >= OLED_PAGE_COUNT) {
-        return false;                               // below the last page, nothing to draw on
+    if (startRow >= OLED_PAGE_COUNT) {
+        return;                                     // below the last page, nothing to draw on
+    }
+    if (rle[0] != SCREEN_WIDTH || rle[1] > SCREEN_HEIGHT) {
+        return;                                     // the pages are streamed as 128 columns each: any other size would not fit its data
     }
 
-    if (oledCursorCol >= SCREEN_WIDTH) {
-        // Like the horizontal addressing mode the dashboard's armed bitmap was drawn for: on to the next page
-        oledCursorCol = 0;
-        if (++oledCursorPage >= OLED_PAGE_COUNT) {
-            oledCursorPage = 0;
+    oledAbortBitmap();
+    const uint8_t pages = rle[1] / 8;
+    for (uint8_t i = 0; i < pages; i++) {
+        // The bitmap replaces the page: text still to be sent there is dropped and its cells no longer show a known character
+        const uint8_t page = (startRow + i) % OLED_PAGE_COUNT;
+        memset(oledText[page], OLED_CELL_UNKNOWN, sizeof(oledText[page]));
+        oledMarkClean(page);
+        if (oledRunActive && oledRunPage == page) {
+            oledDropRun();
         }
     }
-
-    if (oledFrame[oledCursorPage][oledCursorCol] != val) {
-        oledFrame[oledCursorPage][oledCursorCol] = val;
-        oledMarkDirty(oledCursorPage, oledCursorCol, oledCursorCol);
-    }
-    oledCursorCol++;
-    return true;
+    oledRle.next = rle + 2;
+    oledRle.count = 0;
+    oledBitmapPage = startRow;
+    oledBitmapPagesLeft = pages;
 }
 
 void i2c_OLED_clear_display_quick(void)
 {
-    memset(oledFrame, 0, sizeof(oledFrame));
+    oledAbortBitmap();
+    memset(oledText, ' ', sizeof(oledText));
     for (uint8_t page = 0; page < OLED_PAGE_COUNT; page++) {
         oledMarkDirty(page, 0, SCREEN_WIDTH - 1);   // the panel may hold anything, send the whole frame
     }
@@ -418,26 +569,39 @@ bool i2c_OLED_clear_display(void)
 
 void i2c_OLED_set_xy(uint8_t col, uint8_t row)
 {
-    oledCursorPage = row;
-    oledCursorCol = CHARACTER_WIDTH_TOTAL * col;    // the SH1106 column offset is applied when the panel is addressed
+    oledCursorRow = row;
+    oledCursorCell = col;
 }
 
 void i2c_OLED_set_line(uint8_t row)
 {
-    oledCursorPage = row;
-    oledCursorCol = 0;
+    oledCursorRow = row;
+    oledCursorCell = 0;
 }
 
 void i2c_OLED_send_char(unsigned char ascii)
 {
-    unsigned char i;
-    uint8_t buffer;
-    for (i = 0; i < 5; i++) {
-        buffer = multiWiiFont[ascii - 32][i];
-        buffer ^= CHAR_FORMAT;  // apply
-        i2c_OLED_send_byte(buffer);
+    if (oledCursorRow >= OLED_PAGE_COUNT || oledCursorCell >= SCREEN_CHARACTER_COLUMN_COUNT) {
+        return;                                     // below the last page or right of the last cell: clipped
     }
-    i2c_OLED_send_byte(CHAR_FORMAT);    // the gap
+
+    const uint8_t code = oledHasGlyph(ascii) ? ascii : ' ';
+    uint8_t *cell = &oledText[oledCursorRow][oledCursorCell];
+    const uint8_t firstCol = oledCursorCell * CHARACTER_WIDTH_TOTAL;
+    if (*cell == OLED_CELL_UNKNOWN) {
+        oledMarkDirty(oledCursorRow, firstCol, firstCol + CHARACTER_WIDTH_TOTAL - 1);
+    } else if (*cell != code) {
+        // Only the columns in which the two glyphs differ have to be sent
+        const uint8_t *was = oledGlyph(*cell);
+        const uint8_t *now = oledGlyph(code);
+        for (uint8_t i = 0; i < FONT_WIDTH; i++) {
+            if (was[i] != now[i]) {
+                oledMarkDirty(oledCursorRow, firstCol + i, firstCol + i);
+            }
+        }
+    }
+    *cell = code;
+    oledCursorCell++;
 }
 
 void i2c_OLED_send_string(const char *string)
