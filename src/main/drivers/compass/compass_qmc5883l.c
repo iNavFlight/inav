@@ -84,9 +84,6 @@
 
 #define QMC5883L_CONF1_VALUE (QMC5883L_MODE_CONTINUOUS | QMC5883L_ODR_200HZ | QMC5883L_OSR_512 | QMC5883L_RNG_8G)
 
-// Sampled at 200 Hz and read at 10 or 40 Hz: a run of misses means a reset left it in standby
-#define QMC5883L_DRDY_MISSES_BEFORE_REINIT 5
-
 static bool qmc5883Init(magDev_t * mag)
 {
     bool ack = true;
@@ -106,7 +103,6 @@ static busReadStepResult_e qmc5883ReadStart(magDev_t * mag, bool firstStep)
 {
     static bool statusStarted = false;
     static bool periodWritten = false;
-    static uint8_t drdyMisses = 0;
 
     if (firstStep) {
         statusStarted = false;
@@ -127,11 +123,7 @@ static busReadStepResult_e qmc5883ReadStart(magDev_t * mag, bool firstStep)
     }
 
     if ((qmc5883Status & QMC5883L_STATUS_DRDY) == 0) {
-        if (drdyMisses < QMC5883L_DRDY_MISSES_BEFORE_REINIT) {
-            drdyMisses++;
-            return BUS_READ_STEP_LAST;     // nothing new to fetch, qmc5883Read() reports the miss
-        }
-        // Standby after a reset: both registers again on every miss, CONF1 only once the period went through
+        // At 200 Hz it never misses a 10-40 Hz poll: a reset left it in standby. CONF1 once the period went through
         if (!busWriteStart(mag->busDev, QMC5883L_REG_SET_RESET_PERIOD, 0x01)) {
             return BUS_READ_STEP_BUSY;
         }
@@ -139,7 +131,6 @@ static busReadStepResult_e qmc5883ReadStart(magDev_t * mag, bool firstStep)
         return BUS_READ_STEP_NEXT;
     }
 
-    drdyMisses = 0;
     if (!busReadBufStart(mag->busDev, QMC5883L_REG_DATA_OUTPUT_X, qmc5883Data, sizeof(qmc5883Data))) {
         return BUS_READ_STEP_BUSY;
     }
@@ -147,35 +138,24 @@ static busReadStepResult_e qmc5883ReadStart(magDev_t * mag, bool firstStep)
     return BUS_READ_STEP_LAST;
 }
 
-// The rails rather than the OVL bit: the status comes from an earlier transfer and may belong to an older sample
+// The rails rather than the OVL bit, which may belong to an older sample: 32767 maps to 0, -32768 to 1
 static bool qmc5883Saturated(int16_t value)
 {
-    return value == INT16_MIN || value == INT16_MAX;
+    return (uint16_t)(value - INT16_MAX) <= 1;
 }
 
 static bool qmc5883Read(magDev_t * mag)
 {
     if ((qmc5883Status & QMC5883L_STATUS_DRDY) == 0) {
-        // set magData to zero for case of failed read
-        mag->magADCRaw[X] = 0;
-        mag->magADCRaw[Y] = 0;
-        mag->magADCRaw[Z] = 0;
         return false;
     }
 
-    const int16_t x = (int16_t)(qmc5883Data[1] << 8 | qmc5883Data[0]);
-    const int16_t y = (int16_t)(qmc5883Data[3] << 8 | qmc5883Data[2]);
-    const int16_t z = (int16_t)(qmc5883Data[5] << 8 | qmc5883Data[4]);
+    mag->magADCRaw[X] = (int16_t)(qmc5883Data[1] << 8 | qmc5883Data[0]);
+    mag->magADCRaw[Y] = (int16_t)(qmc5883Data[3] << 8 | qmc5883Data[2]);
+    mag->magADCRaw[Z] = (int16_t)(qmc5883Data[5] << 8 | qmc5883Data[4]);
 
-    if (qmc5883Saturated(x) || qmc5883Saturated(y) || qmc5883Saturated(z)) {
-        return false;
-    }
-
-    mag->magADCRaw[X] = x;
-    mag->magADCRaw[Y] = y;
-    mag->magADCRaw[Z] = z;
-
-    return true;
+    return !qmc5883Saturated(mag->magADCRaw[X]) && !qmc5883Saturated(mag->magADCRaw[Y])
+        && !qmc5883Saturated(mag->magADCRaw[Z]);
 }
 
 #define DETECTION_MAX_RETRY_COUNT   5
