@@ -62,6 +62,9 @@ PG_RESET_TEMPLATE(terrainConfig_t, terrainConfig,
                   .terrainEnabled = false,
 );
 
+// about one metre of latitude, in the 1e-7 degree units of the coordinates
+#define TERRAIN_HOME_LOCATION_NEAR 100
+
 
 static struct {
     timeMs_t lastUpdate;
@@ -154,14 +157,11 @@ static bool isHomeLocationCurrent(void)
         && terrainHomePos.homeLocation.lon == posControl.altZeroLocation.lon;
 }
 
-// about one metre of latitude, in the 1e-7 degree units of the coordinates
-#define TERRAIN_HOME_LOCATION_NEAR 100
-
 // true while the stored reference was read within about a metre of the position where the
-// altitude was last zeroed. While the altitude resets run, that position moves with every GPS
-// sample, by the receiver's own noise even when the aircraft stands still, and the task follows
-// it at its own rate. Over such a step the map height barely changes. A real move (carried
-// away, zero restored by an emergency rearm) is far beyond it
+// altitude was last zeroed. Used on the ground only: while the altitude resets run, that
+// position moves with every GPS sample, by the receiver's own noise even when the aircraft
+// stands still, and the task follows it at its own rate. Over such a step the map height
+// barely changes. A real move (carried away) is far beyond it
 static bool isHomeLocationNear(void)
 {
     return ABS((int64_t)terrainHomePos.homeLocation.lat - posControl.altZeroLocation.lat) <= TERRAIN_HOME_LOCATION_NEAR
@@ -170,9 +170,11 @@ static bool isHomeLocationNear(void)
 
 bool terrainGetHomeAltitudeM(float *heightM)
 {
-    // the task follows a moved zero position at its own rate; until it has caught up with
-    // a real move, the stored height belongs to another place and must not be used
-    if (!posControl.altZeroLocation.valid || terrainHomePos.homeAltitudeStatus != TERRAIN_HEIGHT_OK || !isHomeLocationNear()) {
+    // the task follows a moved zero position at its own rate; until it has caught up, the
+    // stored height belongs to another place and must not be used. Armed, the zero position
+    // is frozen and the match has to be exact. On the ground it moves with every GPS sample,
+    // so a reference read within about a metre is accepted
+    if (!posControl.altZeroLocation.valid || terrainHomePos.homeAltitudeStatus != TERRAIN_HEIGHT_OK || (ARMING_FLAG(ARMED) ? !isHomeLocationCurrent() : !isHomeLocationNear())) {
         return false;
     }
 
