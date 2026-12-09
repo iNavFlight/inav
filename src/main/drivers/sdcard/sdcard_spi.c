@@ -63,7 +63,7 @@ static void sdcardSpi_deselect(void)
     //spiTransferByte(SDCARD_SPI_INSTANCE, 0xFF);
 
     int timeout = 100000;
-    while (busIsBusy(sdcard.dev)) {
+    while (busIsBusy(sdcard.dev, NULL)) {
         if (timeout-- == 0) {
             sdcard.failureCount++;
             if (sdcard.failureCount >= SDCARD_MAX_CONSECUTIVE_FAILURES) {
@@ -868,11 +868,14 @@ void sdcardSpi_init(void)
     // Transmit at least 74 dummy clock cycles with CS high so the SD card can start up
     IOHi(sdcard.dev->busdev.spi.csnPin);
     SPI_TypeDef * instance = spiInstanceByDevice(sdcard.dev->busdev.spi.spiBus);
+    // No device is selected for these, so the bus is taken here
+    spiBusAcquire(sdcard.dev->busdev.spi.spiBus);
     spiTransfer(instance, NULL, NULL, SDCARD_INIT_NUM_DUMMY_BYTES);
+    spiBusRelease(sdcard.dev->busdev.spi.spiBus);
 
     // Wait for that transmission to finish before we enable the SDCard, so it receives the required number of cycles:
     int time = 100000;
-    while (busIsBusy(sdcard.dev)) {
+    while (busIsBusy(sdcard.dev, NULL)) {
         if (time-- == 0) {
             busSetSpeed(sdcard.dev, BUS_SPEED_STANDARD);
             busDeviceDeInit(sdcard.dev);

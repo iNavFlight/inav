@@ -1388,7 +1388,12 @@ Useful debug modes:
 ### Weathervaning diagnostics (no automatic yaw control)
 
 Select `debug_mode = VTOL_WEATHERVANE` and record Blackbox. No other setting is
-needed. This observer requires a build with `USE_AUTO_TRANSITION`; it is not
+needed. After upgrading from a build predating the `next-10.1` merge, select this
+mode again by name and save: upstream `I2C` occupies its former numeric slot
+in the standalone VTOL branch. In the PL branch, `MARKER_GUIDANCE` moves instead;
+re-select that mode by name when recording PL diagnostics.
+`VTOL_TRANSITION` and `VTOL_MC_PROTECT` keep their existing IDs.
+This observer requires a build with `USE_AUTO_TRANSITION`; it is not
 available on small-flash builds without that feature. Before flight, check task
 load and unchanged outputs on the bench with diagnostics off/on. Hardware timing
 has not been validated by the host tests. This mode does not modify heading targets, motor/servo commands, PID

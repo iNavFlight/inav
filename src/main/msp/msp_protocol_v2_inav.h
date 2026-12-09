@@ -166,3 +166,5 @@
 #define MSP2_INAV_ESC_SRXL2_CALIBRATE           0x2234
 
 #define MSP2_INAV_SET_MARKER_GUIDANCE_TARGET    0x2235  //in message  NE pose, yaw error, AGL, capture time/age (20 bytes)
+#define MSP2_INAV_SERIAL_PADS                   0x2236
+#define MSP2_INAV_SET_SERIAL_PAD                0x2237

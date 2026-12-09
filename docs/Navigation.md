@@ -59,6 +59,10 @@ review it explicitly instead of replaying that obsolete CLI line. Re-select
 `set debug_mode = MARKER_GUIDANCE` by name because upstream added debug modes.
 The receiver also needs the command ID change described below.
 
+After the next-10.1 merge, re-select `set debug_mode = MARKER_GUIDANCE`
+and save again: upstream `I2C` now occupies its former numeric slot.
+This merge does not change the marker MSP command ID or payload.
+
 ### MSP payload
 `MSP2_INAV_SET_MARKER_GUIDANCE_TARGET` (`8757 / 0x2235`) has one fixed 20-byte little-endian request:
 

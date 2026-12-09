@@ -43,6 +43,11 @@ lead.
 
 No motor pad is reserved for a Smart ESC: the servos take the pads that can drive a servo from the first one, as if the model had no motor. A board set up on 10.0.0-rc1 or rc2, where the first motor pad and its timer were still taken, has its servos one or two pads further along: after updating, check every servo output before flying, or set `timer_output_mode` to MOTORS for the timer of that old motor pad to keep the layout the model was wired for.
 
+On many boards the processor can also connect a UART's TX to a motor or servo pad, so
+the ESC can stay on the pad it is plugged into: choose that pad as the port's TX in the
+Pins column of the Ports tab, or with `serialpad` in the CLI (see
+[Serial](Serial.md#uart-pins-on-output-pads)).
+
 ## Setting it up
 
 1. **Ports tab**: assign `Spektrum Smart ESC (SRXL2)` to a spare UART, one per
@@ -60,8 +65,7 @@ means the motor is never driven. The Outputs tab warns when that is the case.
 
 If your firmware was not built with this support the protocol does not appear in the
 list at all, and neither does the port function. It is enabled by default on F405, H7
-and AT32 targets, which is where the flash to spare is: the driver costs about 3.5 KB,
-and an F405 board typically uses three quarters of its flash. The F7 family is left out
+and AT32 targets, which is where the flash to spare is. The F7 family is left out
 because some of its targets are close to full, so an F7 board with room can turn it on
 with a `#define USE_MOTOR_SRXL2` in its `target.h`, as can any other target.
 
@@ -206,6 +210,49 @@ of magnitude separate the two, so:
   milder version of the same recommendation.
 * INAV's own advice for this setting applies unchanged: turn it on only once ESC
   telemetry is working and the reported rpm looks right.
+
+## Smart Battery telemetry
+
+A Smart Battery connected to a compatible Avian ESC can report individual cell
+voltages and pack temperature over the existing throttle wire. Leave
+`esc_srxl2_telemetry` enabled; the battery pages arrive with the normal ESC
+telemetry, without another request or setting.
+
+The ESC needs the third battery-data wire between it and the battery. Avian Lite
+ESCs, including the 70 A and 85 A, do not have it. They still report their own
+voltage, current and temperature, but cannot read the battery's cells or temperature.
+
+The master address is `0x21`, a receiver identity, so battery replies from the
+Avian pass the normal destination check. Control frames and telemetry scheduling
+are unchanged. Power-cycle the ESC after updating from firmware using `0x31`.
+
+`smartbattery` in the CLI shows cell voltages in mV and pack temperature in tenths
+of a degree Celsius. `smartbattery raw` also shows the received pages and their
+ages. The decoder holds up to eighteen cells and two battery sources per ESC;
+INAV's main battery-source selection is unchanged.
+
+The Lite 85 A sends battery pages even without battery data: equal cell values
+and a zero temperature. Those are placeholders. INAV requires fresh capacity
+metadata before publishing battery readings, and drops readings after ten seconds
+or a link interruption. Capacity is used for that check, not published as a new
+capacity or state-of-charge reading.
+
+Cells and temperature go to the radio through native CRSF Voltage Group and
+Temperature frames. Cell frames require a complete, fresh pack of up to eight
+cells; larger packs remain available through the CLI. Use **EdgeTX 2.11.2 or
+newer** and **ExpressLRS 3.5.5 or newer**, as described in the
+[EdgeTX release notes](https://github.com/EdgeTX/edgetx/releases/tag/v2.11.2).
+No Lua application or additional Configurator setting is needed.
+
+Checked with a 6S Avian Smart 100 A and a Spektrum Smart 4000 mAh 6S 30C Gen 1
+pack: the cells and temperature matched the received payloads. Normal ESC
+telemetry and FC-only restart recovery also worked on the 100 A and Lite 85 A;
+the Lite's battery placeholders remained unavailable. The bench setup used local
+NEXUS support separate from this feature.
+
+The sensor `0x42` page layout follows the behavioral references in
+[EdgeTX](https://github.com/EdgeTX/edgetx/blob/73652d0a99e51e37a0a8dc9159a3ec1ea4219ae9/radio/src/telemetry/spektrum.cpp)
+and [MSRC](https://github.com/dgatf/msrc/blob/master/board/project/sensor/smart_esc.c).
 
 ## Reverse
 

@@ -803,8 +803,9 @@ Defines debug values exposed in debug variables (developer / debugging setting)
 | ESC |  |
 | FW_TURN |  |
 | MAG |  |
-| MARKER_GUIDANCE |  |
+| I2C |  |
 | VTOL_WEATHERVANE |  |
+| MARKER_GUIDANCE |  |
 
 ---
 
@@ -2137,6 +2138,18 @@ Gyro processing anti-aliasing filter cutoff frequency. In normal operation this 
 | Default | Min | Max |
 | --- | --- | --- |
 | 250 |  | 1000 |
+
+---
+
+### gyro_data_ready
+
+Read the gyro when it signals a new sample, on its data-ready interrupt, instead of polling it: every sample once, and the CPU no longer waits on the bus. Needs a supported IMU (ICM-42605, ICM-42688-P) and a target that declares the interrupt pin; without interrupts the gyro is read as before. AUTO and ON do it, OFF polls the gyro.
+
+| Allowed Values |  |
+| --- | --- |
+| AUTO | Default |
+| ON |  |
+| OFF |  |
 
 ---
 
