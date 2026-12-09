@@ -51,45 +51,16 @@
 #define HMC58X3_CONFA_VALUE     0x78    // 8 samples averaged, 75 Hz, normal measurement
 #define HMC58X3_CONFB_VALUE     0x20    // gain 1.3 Ga
 #define HMC58X3_MODE_CONTINUOUS 0x00
-#define HMC58X3_MODE_MASK       0x03
 #define HMC58X3_DATA_OVERFLOW   (-4096)
 
 // A reset or brownout leaves it in single measurement mode: the data freezes but still looks valid
-#define HMC58X3_MODE_CHECK_INTERVAL 10
-// A part whose mode never reads back as written keeps working as before instead of failing every sample
-#define HMC58X3_MODE_FIXES_BEFORE_GIVING_UP 10
-
-static void hmc5883lConfigure(magDev_t * mag)
-{
-    busWrite(mag->busDev, HMC58X3_R_CONFA, HMC58X3_CONFA_VALUE);
-    busWrite(mag->busDev, HMC58X3_R_CONFB, HMC58X3_CONFB_VALUE);
-    busWrite(mag->busDev, HMC58X3_R_MODE, HMC58X3_MODE_CONTINUOUS);
-}
+#define HMC58X3_CONFIG_REFRESH_INTERVAL 10
 
 static bool hmc5883lRead(magDev_t * mag)
 {
-    static uint8_t samplesSinceModeCheck = 0;
-    static uint8_t failedModeFixes = 0;
+    static uint8_t samplesSinceConfig = 0;
     uint8_t buf[6];
     bool ack;
-
-    mag->magADCRaw[X] = 0;
-    mag->magADCRaw[Y] = 0;
-    mag->magADCRaw[Z] = 0;
-
-    if (samplesSinceModeCheck >= HMC58X3_MODE_CHECK_INTERVAL && failedModeFixes < HMC58X3_MODE_FIXES_BEFORE_GIVING_UP) {
-        uint8_t mode;
-        if (!busRead(mag->busDev, HMC58X3_R_MODE, &mode)) {
-            return false;
-        }
-        if ((mode & HMC58X3_MODE_MASK) != HMC58X3_MODE_CONTINUOUS) {
-            failedModeFixes++;
-            hmc5883lConfigure(mag);     // the next sample checks the mode again
-            return false;
-        }
-        failedModeFixes = 0;
-        samplesSinceModeCheck = 0;
-    }
 
     if (mag->busDev->busType == BUSTYPE_SPI) {
         ack = busReadBuf(mag->busDev, MAG_DATA_REGISTER_SPI, buf, 6);
@@ -98,26 +69,29 @@ static bool hmc5883lRead(magDev_t * mag)
         ack = busReadBuf(mag->busDev, MAG_DATA_REGISTER, buf, 6);
     }
 
+    // After the read: a write restarts the measurement, which is ready by the next sample
+    if (++samplesSinceConfig >= HMC58X3_CONFIG_REFRESH_INTERVAL) {
+        samplesSinceConfig = 0;
+        // CRB resets to the gain used here; continuous mode only once CRA is back
+        if (busWrite(mag->busDev, HMC58X3_R_CONFA, HMC58X3_CONFA_VALUE)) {
+            busWrite(mag->busDev, HMC58X3_R_MODE, HMC58X3_MODE_CONTINUOUS);
+        }
+    }
+
     if (!ack) {
-        return false;
-    }
-    if (samplesSinceModeCheck < HMC58X3_MODE_CHECK_INTERVAL) {
-        samplesSinceModeCheck++;
-    }
-
-    const int16_t x = (int16_t)(buf[0] << 8 | buf[1]);
-    const int16_t z = (int16_t)(buf[2] << 8 | buf[3]);
-    const int16_t y = (int16_t)(buf[4] << 8 | buf[5]);
-
-    if (x == HMC58X3_DATA_OVERFLOW || y == HMC58X3_DATA_OVERFLOW || z == HMC58X3_DATA_OVERFLOW) {
+        mag->magADCRaw[X] = 0;
+        mag->magADCRaw[Y] = 0;
+        mag->magADCRaw[Z] = 0;
         return false;
     }
 
-    mag->magADCRaw[X] = x;
-    mag->magADCRaw[Y] = y;
-    mag->magADCRaw[Z] = z;
+    mag->magADCRaw[X] = (int16_t)(buf[0] << 8 | buf[1]);
+    mag->magADCRaw[Z] = (int16_t)(buf[2] << 8 | buf[3]);
+    mag->magADCRaw[Y] = (int16_t)(buf[4] << 8 | buf[5]);
 
-    return true;
+    // An overflowed axis reads -4096
+    return mag->magADCRaw[X] != HMC58X3_DATA_OVERFLOW && mag->magADCRaw[Y] != HMC58X3_DATA_OVERFLOW
+        && mag->magADCRaw[Z] != HMC58X3_DATA_OVERFLOW;
 }
 
 static bool hmc5883lInit(magDev_t * mag)
@@ -131,7 +105,6 @@ static bool hmc5883lInit(magDev_t * mag)
     busWrite(mag->busDev, HMC58X3_R_MODE, HMC58X3_MODE_CONTINUOUS);
     delay(100);
 
-    // The read's mode check catches a lost mode write; failing here would drop the compass until reboot
     return true;
 }
 
