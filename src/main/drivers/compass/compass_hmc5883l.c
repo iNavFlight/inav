@@ -56,37 +56,48 @@
 // A reset or brownout leaves it in single measurement mode: the data freezes but still looks valid
 #define HMC58X3_CONFIG_REFRESH_INTERVAL 10
 
+// Target of the non-blocking read, filled by the bus driver in the background
+static uint8_t hmc5883Data[6];
+static uint8_t samplesSinceConfig;
+static bool confAWritten;
+
+// The data first; every ten samples CRA and continuous mode follow, since a write restarts the measurement
+static busReadStepResult_e hmc5883lReadStart(magDev_t * mag, bool firstStep)
+{
+    if (firstStep) {
+        if (!busReadBufStart(mag->busDev, mag->busDev->busType == BUSTYPE_SPI ? MAG_DATA_REGISTER_SPI : MAG_DATA_REGISTER, hmc5883Data, sizeof(hmc5883Data))) {
+            return BUS_READ_STEP_BUSY;
+        }
+        confAWritten = false;
+        if (samplesSinceConfig < HMC58X3_CONFIG_REFRESH_INTERVAL - 1) {
+            samplesSinceConfig++;
+            return BUS_READ_STEP_LAST;
+        }
+        return BUS_READ_STEP_NEXT;
+    }
+
+    // CRB resets to the gain used here. A failed write ends the sample, and the next one tries again from CRA
+    if (!busWriteStart(mag->busDev, confAWritten ? HMC58X3_R_MODE : HMC58X3_R_CONFA, confAWritten ? HMC58X3_MODE_CONTINUOUS : HMC58X3_CONFA_VALUE)) {
+        return BUS_READ_STEP_BUSY;
+    }
+    if (confAWritten) {
+        return BUS_READ_STEP_LAST;
+    }
+    confAWritten = true;
+    return BUS_READ_STEP_NEXT;
+}
+
 static bool hmc5883lRead(magDev_t * mag)
 {
-    static uint8_t samplesSinceConfig = 0;
-    uint8_t buf[6];
-    bool ack;
-
-    if (mag->busDev->busType == BUSTYPE_SPI) {
-        ack = busReadBuf(mag->busDev, MAG_DATA_REGISTER_SPI, buf, 6);
-    }
-    else {
-        ack = busReadBuf(mag->busDev, MAG_DATA_REGISTER, buf, 6);
+    if (confAWritten) {
+        samplesSinceConfig = 0;     // read() only runs once every transfer went through, the mode write included
     }
 
-    // After the read, since a write restarts the measurement
-    if (++samplesSinceConfig >= HMC58X3_CONFIG_REFRESH_INTERVAL) {
-        samplesSinceConfig = 0;
-        // CRB resets to the gain used here; continuous mode only once CRA is back
-        if (busWrite(mag->busDev, HMC58X3_R_CONFA, HMC58X3_CONFA_VALUE)) {
-            busWrite(mag->busDev, HMC58X3_R_MODE, HMC58X3_MODE_CONTINUOUS);
-        }
-    }
+    mag->magADCRaw[X] = (int16_t)(hmc5883Data[0] << 8 | hmc5883Data[1]);
+    mag->magADCRaw[Z] = (int16_t)(hmc5883Data[2] << 8 | hmc5883Data[3]);
+    mag->magADCRaw[Y] = (int16_t)(hmc5883Data[4] << 8 | hmc5883Data[5]);
 
-    if (!ack) {
-        return false;
-    }
-
-    mag->magADCRaw[X] = (int16_t)(buf[0] << 8 | buf[1]);
-    mag->magADCRaw[Z] = (int16_t)(buf[2] << 8 | buf[3]);
-    mag->magADCRaw[Y] = (int16_t)(buf[4] << 8 | buf[5]);
-
-    return buf[0] != HMC58X3_OVERFLOW_MSB && buf[2] != HMC58X3_OVERFLOW_MSB && buf[4] != HMC58X3_OVERFLOW_MSB;
+    return hmc5883Data[0] != HMC58X3_OVERFLOW_MSB && hmc5883Data[2] != HMC58X3_OVERFLOW_MSB && hmc5883Data[4] != HMC58X3_OVERFLOW_MSB;
 }
 
 static bool hmc5883lInit(magDev_t * mag)
@@ -133,6 +144,7 @@ bool hmc5883lDetect(magDev_t * mag)
     }
 
     mag->init = hmc5883lInit;
+    mag->readStart = hmc5883lReadStart;
     mag->read = hmc5883lRead;
 
     return true;
