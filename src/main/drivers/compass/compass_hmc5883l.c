@@ -51,7 +51,7 @@
 #define HMC58X3_CONFA_VALUE     0x78    // 8 samples averaged, 75 Hz, normal measurement
 #define HMC58X3_CONFB_VALUE     0x20    // gain 1.3 Ga
 #define HMC58X3_MODE_CONTINUOUS 0x00
-#define HMC58X3_DATA_OVERFLOW   (-4096)
+#define HMC58X3_OVERFLOW_MSB    0xF0    // -4096, outside the -2048..2047 of valid data
 
 // A reset or brownout leaves it in single measurement mode: the data freezes but still looks valid
 #define HMC58X3_CONFIG_REFRESH_INTERVAL 10
@@ -69,7 +69,7 @@ static bool hmc5883lRead(magDev_t * mag)
         ack = busReadBuf(mag->busDev, MAG_DATA_REGISTER, buf, 6);
     }
 
-    // After the read: a write restarts the measurement, which is ready by the next sample
+    // After the read, since a write restarts the measurement
     if (++samplesSinceConfig >= HMC58X3_CONFIG_REFRESH_INTERVAL) {
         samplesSinceConfig = 0;
         // CRB resets to the gain used here; continuous mode only once CRA is back
@@ -79,9 +79,6 @@ static bool hmc5883lRead(magDev_t * mag)
     }
 
     if (!ack) {
-        mag->magADCRaw[X] = 0;
-        mag->magADCRaw[Y] = 0;
-        mag->magADCRaw[Z] = 0;
         return false;
     }
 
@@ -89,9 +86,7 @@ static bool hmc5883lRead(magDev_t * mag)
     mag->magADCRaw[Z] = (int16_t)(buf[2] << 8 | buf[3]);
     mag->magADCRaw[Y] = (int16_t)(buf[4] << 8 | buf[5]);
 
-    // An overflowed axis reads -4096
-    return mag->magADCRaw[X] != HMC58X3_DATA_OVERFLOW && mag->magADCRaw[Y] != HMC58X3_DATA_OVERFLOW
-        && mag->magADCRaw[Z] != HMC58X3_DATA_OVERFLOW;
+    return buf[0] != HMC58X3_OVERFLOW_MSB && buf[2] != HMC58X3_OVERFLOW_MSB && buf[4] != HMC58X3_OVERFLOW_MSB;
 }
 
 static bool hmc5883lInit(magDev_t * mag)
