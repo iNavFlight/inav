@@ -22,303 +22,212 @@
  * along with this program. If not, see http://www.gnu.org/licenses/.
  */
 
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
-#include <string.h>
 
 #include <platform.h>
 
-#include "build/build_config.h"
-#include "build/debug.h"
+#include "common/maths.h"
 #include "common/utils.h"
 
-#include "drivers/io.h"
 #include "drivers/bus.h"
 #include "drivers/time.h"
 #include "drivers/barometer/barometer.h"
 #include "drivers/barometer/barometer_dps310.h"
 
-// See datasheet at https://www.infineon.com/dgdl/Infineon-DPS310-DataSheet-v01_02-EN.pdf?fileId=5546d462576f34750157750826c42242
+// One chip family: ID 0x10 is DPS310, DPS368, SPL06-001 and SPL06-007, ID 0x11 is SPA06-003 and SPL07-003 (adds c31, c40)
 
-#if defined(USE_BARO) && defined(USE_BARO_DPS310)
+#if defined(USE_BARO) && (defined(USE_BARO_DPS310) || defined(USE_BARO_SPL06))
 
 #define DPS310_REG_PSR_B2           0x00
-#define DPS310_REG_PSR_B1           0x01
-#define DPS310_REG_PSR_B0           0x02
 #define DPS310_REG_TMP_B2           0x03
-#define DPS310_REG_TMP_B1           0x04
-#define DPS310_REG_TMP_B0           0x05
 #define DPS310_REG_PRS_CFG          0x06
 #define DPS310_REG_TMP_CFG          0x07
 #define DPS310_REG_MEAS_CFG         0x08
 #define DPS310_REG_CFG_REG          0x09
-
 #define DPS310_REG_RESET            0x0C
 #define DPS310_REG_ID               0x0D
-
 #define DPS310_REG_COEF             0x10
-#define DPS310_REG_COEF_SRCE        0x28
+#define DPS310_REG_COEF_SRCE        0x28    // ID 0x10 only
 
+#define DPS310_ID                   0x10
+#define SPA06_ID                    0x11
 
-#define DPS310_ID_REV_AND_PROD_ID       (0x10)
-#define SPL07_003_CHIP_ID               (0x11)
+#define DPS310_COEF_LEN             18
+#define SPA06_COEF_LEN              21
 
-#define DPS310_RESET_BIT_SOFT_RST       (0x09)    // 0b1001
+#define DPS310_RESET_SOFT_RST       0x09
 
-#define DPS310_MEAS_CFG_COEF_RDY        (1 << 7)
-#define DPS310_MEAS_CFG_SENSOR_RDY      (1 << 6)
-#define DPS310_MEAS_CFG_TMP_RDY         (1 << 5)
-#define DPS310_MEAS_CFG_PRS_RDY         (1 << 4)
+#define DPS310_MEAS_CFG_COEF_RDY    (1 << 7)
+#define DPS310_MEAS_CFG_SENSOR_RDY  (1 << 6)
+#define DPS310_MEAS_CFG_TMP_RDY     (1 << 5)
+#define DPS310_MEAS_CFG_PRS_RDY     (1 << 4)
+#define DPS310_MEAS_CFG_TMP_SINGLE  0x02
+#define DPS310_MEAS_CFG_CONTINUOUS  0x07    // bit 3 = 0 picks the internal temperature sensor on ID 0x11, as recommended
 
-#define DPS310_MEAS_CFG_MEAS_CTRL_MASK  (0x7)
-#define DPS310_MEAS_CFG_MEAS_CTRL_CONT  (0x7)
-#define DPS310_MEAS_CFG_MEAS_TEMP_SING  (0x2)
-#define DPS310_MEAS_CFG_MEAS_IDLE       (0x0)
+// 32 x 27.6 ms of pressure and 4 x 3.6 ms of temperature: 898 ms of measuring per second, the datasheet limit is 1 s
+#define DPS310_PRS_CFG_32HZ_16X     0x54
+#define DPS310_TMP_CFG_4HZ_1X       0x20
+#define DPS310_CFG_REG_P_SHIFT      0x04    // required above 8x
+#define DPS310_TMP_EXT              0x80    // same bit in COEF_SRCE and TMP_CFG
 
-#define DPS310_PRS_CFG_BIT_PM_RATE_32HZ (0x50)      //  101 - 32 measurements pr. sec.
-#define DPS310_PRS_CFG_BIT_PM_PRC_16    (0x04)      // 0100 - 16 times (Standard).
+#define DPS310_KP_16X               253952.0f
+#define DPS310_KT_1X                524288.0f
 
-#define DPS310_TMP_CFG_BIT_TMP_EXT          (0x80)
-#define DPS310_TMP_CFG_BIT_TMP_RATE_32HZ    (0x50)  //  101 - 32 measurements pr. sec.
-#define DPS310_TMP_CFG_BIT_TMP_PRC_16       (0x04)  // 0100 - 16 times (Standard).
+// The temperature phase only waits: status reads start 3 ms before the next result is due, to absorb clock drift
+#define DPS310_SAMPLE_PERIOD_US     31250
+#define DPS310_POLL_US              1000
+#define DPS310_POLL_EARLY_US        3000
 
-#define DPS310_CFG_REG_BIT_P_SHIFT          (0x04)
-#define DPS310_CFG_REG_BIT_T_SHIFT          (0x08)
+#define DETECTION_MAX_RETRY_COUNT   5
+#define DPS310_ADDRESS_COUNT        2
 
-#define DPS310_COEF_SRCE_BIT_TMP_COEF_SRCE  (0x80)
+// In register order: the coefficients are one big-endian bit stream
+typedef enum {
+    COEF_C0, COEF_C1, COEF_C00, COEF_C10, COEF_C01, COEF_C11, COEF_C20, COEF_C21, COEF_C30, COEF_C31, COEF_C40,
+    COEF_COUNT
+} dps310Coef_e;
 
-typedef struct {
-    int16_t c0;     // 12bit
-    int16_t c1;     // 12bit
-    int32_t c00;    // 20bit
-    int32_t c10;    // 20bit
-    int16_t c01;    // 16bit
-    int16_t c11;    // 16bit
-    int16_t c20;    // 16bit
-    int16_t c21;    // 16bit
-    int16_t c30;    // 16bit
-    int16_t c31;    // 12bit
-    int16_t c40;    // 12bit
-} calibrationCoefficients_t;
+static const uint8_t coefBits[COEF_COUNT] = { 12, 12, 20, 20, 16, 16, 16, 16, 16, 12, 12 };
 
-typedef struct {
-    calibrationCoefficients_t   calib;
-    float                       pressure;       // Pa
-    float                       temperature;    // DegC
-} baroState_t;
+static float coef[COEF_COUNT];
+static float temperatureScaled;
+static int32_t pressureRaw;
 
-static baroState_t  baroState;
-static uint8_t chipId[1];
+// Targets of the non-blocking reads
+static uint8_t measCfg;
+static uint8_t resultBuf[6];
+static bool resultReady;
+static timeUs_t statusReadAtUs;
 
-// Targets of the non-blocking reads, filled by the bus driver in the background
-static uint8_t measurementStatus;   // MEAS_CFG, polled for PRS_RDY before the data is fetched
-static uint8_t measurementBuf[6];
-
-
-// Helper functions
-static uint8_t registerRead(busDevice_t * busDev, uint8_t reg)
+static int32_t signExtend(uint32_t raw, unsigned bits)
 {
-    uint8_t buf;
-    busRead(busDev, reg, &buf);
-    return buf;
+    const uint32_t sign = 1U << (bits - 1);
+    return (int32_t)((raw ^ sign) - sign);
 }
 
-static void registerWrite(busDevice_t * busDev, uint8_t reg, uint8_t value)
+static int32_t read24(const uint8_t *buf)
 {
-    busWrite(busDev, reg, value);
+    return signExtend(((uint32_t)buf[0] << 16) | ((uint32_t)buf[1] << 8) | buf[2], 24);
 }
 
-static void registerWriteBits(busDevice_t * busDev, uint8_t reg, uint8_t mask, uint8_t bits)
+static void setTemperature(const uint8_t *buf)
 {
-    uint8_t val = registerRead(busDev, reg);
+    temperatureScaled = read24(buf) * (1.0f / DPS310_KT_1X);
+}
 
-    if ((val & mask) != bits) {
-        val = (val & (~mask)) | bits;
-        registerWrite(busDev, reg, val);
+static bool waitForStatus(busDevice_t *busDev, uint8_t flags)
+{
+    // Coefficients come 40 ms after a reset, a 1x temperature measurement takes 3.6 ms
+    for (int i = 0; i < 20; i++) {
+        delay(5);
+        uint8_t status;
+        if (busRead(busDev, DPS310_REG_MEAS_CFG, &status) && (status & flags) == flags) {
+            return true;
+        }
     }
+
+    return false;
 }
 
-static void registerSetBits(busDevice_t * busDev, uint8_t reg, uint8_t setbits)
+static bool deviceConfigure(busDevice_t *busDev, uint8_t chipId)
 {
-    registerWriteBits(busDev, reg, setbits, setbits);
-}
+    // The chip may not acknowledge its own reset
+    busWrite(busDev, DPS310_REG_RESET, DPS310_RESET_SOFT_RST);
 
-static int32_t getTwosComplement(uint32_t raw, uint8_t length)
-{
-    if (raw & ((int)1 << (length - 1))) {
-        return ((int32_t)raw) - ((int32_t)1 << length);
-    }
-    else {
-        return raw;
-    }
-}
-
-static bool deviceConfigure(busDevice_t * busDev)
-{
-    // Trigger a chip reset
-    registerSetBits(busDev, DPS310_REG_RESET, DPS310_RESET_BIT_SOFT_RST);
-
-    // Sleep 40ms
-    delay(40);
-
-    uint8_t status = registerRead(busDev, DPS310_REG_MEAS_CFG);
-
-    // Check if coefficients are available
-    if ((status & DPS310_MEAS_CFG_COEF_RDY) == 0) {
+    if (!waitForStatus(busDev, DPS310_MEAS_CFG_COEF_RDY | DPS310_MEAS_CFG_SENSOR_RDY)) {
         return false;
     }
 
-    // Check if sensor initialization is complete
-    if ((status & DPS310_MEAS_CFG_SENSOR_RDY) == 0) {
+    // ID 0x10 has no c31 and c40: their bytes stay 0
+    uint8_t raw[SPA06_COEF_LEN] = { 0 };
+    if (!busReadBuf(busDev, DPS310_REG_COEF, raw, chipId == SPA06_ID ? SPA06_COEF_LEN : DPS310_COEF_LEN)) {
         return false;
     }
 
-    // 1. Read the pressure calibration coefficients (c00, c10, c20, c30, c01, c11, and c21) from the Calibration Coefficient register.
-    //   Note: The coefficients read from the coefficient register are 2's complement numbers.
+    const uint8_t *src = raw;
+    uint32_t stream = 0;
+    unsigned streamBits = 0;
+    for (int i = 0; i < COEF_COUNT; i++) {
+        while (streamBits < coefBits[i]) {
+            stream = (stream << 8) | *src++;
+            streamBits += 8;
+        }
+        streamBits -= coefBits[i];
+        coef[i] = signExtend((stream >> streamBits) & ((1U << coefBits[i]) - 1), coefBits[i]);
+    }
 
-    unsigned coefficientLength = chipId[0] == SPL07_003_CHIP_ID ? 21 : 18;
-    uint8_t coef[coefficientLength];
+    uint8_t tmpCfg = DPS310_TMP_CFG_4HZ_1X;
 
-    if (!busReadBuf(busDev, DPS310_REG_COEF, coef, sizeof(coef))) {
+    if (chipId != SPA06_ID) {
+        // The coefficients belong to one of the two temperature sensors, the other one reads about 27 degC off
+        uint8_t coefSrce;
+        if (!busRead(busDev, DPS310_REG_COEF_SRCE, &coefSrce)) {
+            return false;
+        }
+        tmpCfg |= coefSrce & DPS310_TMP_EXT;
+
+        // Infineon's fix for DPS310 parts whose fuses give a wrong temperature, harmless on the others
+        static const uint8_t fuseFix[][2] = {
+            { 0x0E, 0xA5 }, { 0x0F, 0x96 }, { 0x62, 0x02 }, { 0x0E, 0x00 }, { 0x0F, 0x00 }
+        };
+        for (unsigned i = 0; i < ARRAYLEN(fuseFix); i++) {
+            busWrite(busDev, fuseFix[i][0], fuseFix[i][1]);
+        }
+    }
+
+    if (!busWrite(busDev, DPS310_REG_PRS_CFG, DPS310_PRS_CFG_32HZ_16X) ||
+        !busWrite(busDev, DPS310_REG_TMP_CFG, tmpCfg) ||
+        !busWrite(busDev, DPS310_REG_CFG_REG, DPS310_CFG_REG_P_SHIFT)) {
         return false;
     }
 
-    // 0x11 c0 [3:0] + 0x10 c0 [11:4]
-    baroState.calib.c0 = getTwosComplement(((uint32_t)coef[0] << 4) | (((uint32_t)coef[1] >> 4) & 0x0F), 12);
+    // One temperature before the background mode, so that the first pressure is compensated too
+    uint8_t tmp[3];
+    if (!busWrite(busDev, DPS310_REG_MEAS_CFG, DPS310_MEAS_CFG_TMP_SINGLE) ||
+        !waitForStatus(busDev, DPS310_MEAS_CFG_TMP_RDY) ||
+        !busReadBuf(busDev, DPS310_REG_TMP_B2, tmp, sizeof(tmp))) {
+        return false;
+    }
+    setTemperature(tmp);
 
-    // 0x11 c1 [11:8] + 0x12 c1 [7:0]
-    baroState.calib.c1 = getTwosComplement((((uint32_t)coef[1] & 0x0F) << 8) | (uint32_t)coef[2], 12);
+    resultReady = false;
 
-    // 0x13 c00 [19:12] + 0x14 c00 [11:4] + 0x15 c00 [3:0]
-    baroState.calib.c00 = getTwosComplement(((uint32_t)coef[3] << 12) | ((uint32_t)coef[4] << 4) | (((uint32_t)coef[5] >> 4) & 0x0F), 20);
+    return busWrite(busDev, DPS310_REG_MEAS_CFG, DPS310_MEAS_CFG_CONTINUOUS);
+}
 
-    // 0x15 c10 [19:16] + 0x16 c10 [15:8] + 0x17 c10 [7:0]
-    baroState.calib.c10 = getTwosComplement((((uint32_t)coef[5] & 0x0F) << 16) | ((uint32_t)coef[6] << 8) | (uint32_t)coef[7], 20);
-
-    // 0x18 c01 [15:8] + 0x19 c01 [7:0]
-    baroState.calib.c01 = getTwosComplement(((uint32_t)coef[8] << 8) | (uint32_t)coef[9], 16);
-
-    // 0x1A c11 [15:8] + 0x1B c11 [7:0]
-    baroState.calib.c11 = getTwosComplement(((uint32_t)coef[10] << 8) | (uint32_t)coef[11], 16);
-
-    // 0x1C c20 [15:8] + 0x1D c20 [7:0]
-    baroState.calib.c20 = getTwosComplement(((uint32_t)coef[12] << 8) | (uint32_t)coef[13], 16);
-
-    // 0x1E c21 [15:8] + 0x1F c21 [7:0]
-    baroState.calib.c21 = getTwosComplement(((uint32_t)coef[14] << 8) | (uint32_t)coef[15], 16);
-
-    // 0x20 c30 [15:8] + 0x21 c30 [7:0]
-    baroState.calib.c30 = getTwosComplement(((uint32_t)coef[16] << 8) | (uint32_t)coef[17], 16);
-
-    if (chipId[0] == SPL07_003_CHIP_ID) {
-        // 0x23 c31 [3:0] + 0x22 c31 [11:4]
-        baroState.calib.c31 = getTwosComplement(((uint32_t)coef[18] << 4) | (((uint32_t)coef[19] >> 4) & 0x0F), 12);
-
-        // 0x23 c40 [11:8] + 0x24 c40 [7:0]
-        baroState.calib.c40 = getTwosComplement((((uint32_t)coef[19] & 0x0F) << 8) | (uint32_t)coef[20], 12);
-    } else {
-        baroState.calib.c31 = 0;
-        baroState.calib.c40 = 0; 
+static bool deviceStartRead(baroDev_t *baro)
+{
+    if (!resultReady) {
+        statusReadAtUs = micros();
+        return busReadBufStart(baro->busDev, DPS310_REG_MEAS_CFG, &measCfg, sizeof(measCfg));
     }
 
-    // MEAS_CFG: Make sure the device is in IDLE mode
-    registerWriteBits(busDev, DPS310_REG_MEAS_CFG, DPS310_MEAS_CFG_MEAS_CTRL_MASK, DPS310_MEAS_CFG_MEAS_IDLE);
+    // The temperature is measured right after the pressure: read it only once TMP_RDY said it is complete
+    const uint8_t length = (measCfg & DPS310_MEAS_CFG_TMP_RDY) ? 6 : 3;
+    return busReadBufStart(baro->busDev, DPS310_REG_PSR_B2, resultBuf, length);
+}
 
-    // Fix IC with a fuse bit problem, which lead to a wrong temperature
-    // Should not affect ICs without this problem
-    registerWrite(busDev, 0x0E, 0xA5);
-    registerWrite(busDev, 0x0F, 0x96);
-    registerWrite(busDev, 0x62, 0x02);
-    registerWrite(busDev, 0x0E, 0x00);
-    registerWrite(busDev, 0x0F, 0x00);
-
-    // Make ONE temperature measurement and flush it
-    registerWriteBits(busDev, DPS310_REG_MEAS_CFG, DPS310_MEAS_CFG_MEAS_CTRL_MASK, DPS310_MEAS_CFG_MEAS_TEMP_SING);
-    delay(40);
-
-    // PRS_CFG: pressure measurement rate (32 Hz) and oversampling (16 time standard)
-    registerSetBits(busDev, DPS310_REG_PRS_CFG, DPS310_PRS_CFG_BIT_PM_RATE_32HZ | DPS310_PRS_CFG_BIT_PM_PRC_16);
-
-    // TMP_CFG: temperature measurement rate (32 Hz) and oversampling (16 times)
-    if (chipId[0] == SPL07_003_CHIP_ID) {
-        registerSetBits(busDev, DPS310_REG_TMP_CFG, DPS310_TMP_CFG_BIT_TMP_RATE_32HZ | DPS310_TMP_CFG_BIT_TMP_PRC_16);
-    } else {
-        const uint8_t TMP_COEF_SRCE = registerRead(busDev, DPS310_REG_COEF_SRCE) & DPS310_COEF_SRCE_BIT_TMP_COEF_SRCE;
-        registerSetBits(busDev, DPS310_REG_TMP_CFG, DPS310_TMP_CFG_BIT_TMP_RATE_32HZ | DPS310_TMP_CFG_BIT_TMP_PRC_16 | TMP_COEF_SRCE);
+static bool deviceReadResult(baroDev_t *baro)
+{
+    if (!resultReady) {
+        // A status read: the phase restarts and reads the result next, or the status again
+        resultReady = (measCfg & DPS310_MEAS_CFG_PRS_RDY) != 0;
+        return false;
     }
 
-    // CFG_REG: set pressure and temperature result bit-shift (required when the oversampling rate is >8 times)
-    registerSetBits(busDev, DPS310_REG_CFG_REG, DPS310_CFG_REG_BIT_T_SHIFT | DPS310_CFG_REG_BIT_P_SHIFT);
-
-    // MEAS_CFG: Continuous pressure and temperature measurement
-    registerWriteBits(busDev, DPS310_REG_MEAS_CFG, DPS310_MEAS_CFG_MEAS_CTRL_MASK, DPS310_MEAS_CFG_MEAS_CTRL_CONT);
-
-    return true;
-}
-
-// The temperature phase of the measurement cycle is used to poll MEAS_CFG, the pressure phase fetches the data
-static bool deviceStartReadStatus(baroDev_t *baro)
-{
-    return busReadBufStart(baro->busDev, DPS310_REG_MEAS_CFG, &measurementStatus, sizeof(measurementStatus));
-}
-
-static bool deviceCheckStatus(baroDev_t *baro)
-{
-    UNUSED(baro);
-
-    // No new pressure result yet, the cycle restarts after ut_delay
-    return (measurementStatus & DPS310_MEAS_CFG_PRS_RDY) != 0;
-}
-
-static bool deviceStartReadMeasurement(baroDev_t *baro)
-{
-    // Kick off the read of PSR_B2, PSR_B1, PSR_B0, TMP_B2, TMP_B1, TMP_B0
-    return busReadBufStart(baro->busDev, DPS310_REG_PSR_B2, measurementBuf, sizeof(measurementBuf));
-}
-
-static bool deviceReadMeasurement(baroDev_t *baro)
-{
-    UNUSED(baro);
-
-    // 1. Choose scaling factors kT (for temperature) and kP (for pressure) based on the chosen precision rate.
-    // The scaling factors are listed in Table 9.
-    static float kT = 253952; // 16 times (Standard)
-    static float kP = 253952; // 16 times (Standard)
-
-    // 2. Pick the pressure and temperature result from the buffer filled by deviceStartReadMeasurement()
-    const uint8_t *buf = measurementBuf;
-    const int32_t Praw = getTwosComplement((buf[0] << 16) + (buf[1] << 8) + buf[2], 24);
-    const int32_t Traw = getTwosComplement((buf[3] << 16) + (buf[4] << 8) + buf[5], 24);
-
-    // 4. Calculate scaled measurement results.
-    const float Praw_sc = Praw / kP;
-    const float Traw_sc = Traw / kT;
-
-    // 5. Calculate compensated measurement results.
-    const float c00 = baroState.calib.c00;
-    const float c01 = baroState.calib.c01;
-    const float c10 = baroState.calib.c10;
-    const float c11 = baroState.calib.c11;
-    const float c20 = baroState.calib.c20;
-    const float c21 = baroState.calib.c21;
-    const float c30 = baroState.calib.c30;
-    const float c31 = baroState.calib.c31;
-    const float c40 = baroState.calib.c40;
-
-    // See section 4.9.1, How to Calculate Compensated Pressure Values, of datasheet
-    // baroState.pressure = c00 + Praw_sc * (c10 + Praw_sc * (c20 + Praw_sc * c30)) + Traw_sc * c01 + Traw_sc * Praw_sc * (c11 + Praw_sc * c21);
-    if (chipId[0] == SPL07_003_CHIP_ID) {
-        baroState.pressure = c00 + Praw_sc * (c10 + Praw_sc * (c20 + Praw_sc * (c30 + Praw_sc * c40))) + Traw_sc * c01 + Traw_sc * Praw_sc * (c11 + Praw_sc * (c21 + Praw_sc * c31));
-    } else {
-        baroState.pressure = c00 + Praw_sc * (c10 + Praw_sc * (c20 + Praw_sc * c30)) + Traw_sc * c01 + Traw_sc * Praw_sc * (c11 + Praw_sc * c21);
+    resultReady = false;
+    pressureRaw = read24(&resultBuf[0]);
+    if (measCfg & DPS310_MEAS_CFG_TMP_RDY) {
+        setTemperature(&resultBuf[3]);
     }
 
-
-    const float c0 = baroState.calib.c0;
-    const float c1 = baroState.calib.c1;
-    
-    // See section 4.9.2, How to Calculate Compensated Temperature Values, of datasheet
-    baroState.temperature = c0 * 0.5f + c1 * Traw_sc;
+    // The next result is due one period after the status read that found this one; baroUpdate adds up_delay to ut_delay.
+    // At least half a period: HITL keeps publishing at the last ut_delay + up_delay, this holds it between 32 and 60 Hz
+    const timeDelta_t untilPoll = cmpTimeUs(statusReadAtUs + DPS310_SAMPLE_PERIOD_US - DPS310_POLL_EARLY_US, micros());
+    baro->ut_delay = constrain(untilPoll - DPS310_POLL_US, DPS310_SAMPLE_PERIOD_US / 2,
+                               DPS310_SAMPLE_PERIOD_US - DPS310_POLL_US);
 
     return true;
 }
@@ -327,53 +236,45 @@ static bool deviceCalculate(baroDev_t *baro, int32_t *pressure, int32_t *tempera
 {
     UNUSED(baro);
 
-    if (pressure) {
-        *pressure = baroState.pressure; 
-    }
+    const float p = pressureRaw * (1.0f / DPS310_KP_16X);
+    const float t = temperatureScaled;
 
-    if (temperature) {
-        *temperature = (baroState.temperature * 100);   // to centidegrees
-    }
+    // c31 and c40 are 0 on the ID 0x10 chips, which leaves their formula
+    *pressure = lrintf(coef[COEF_C00] +
+                       p * (coef[COEF_C10] + p * (coef[COEF_C20] + p * (coef[COEF_C30] + p * coef[COEF_C40]))) +
+                       t * (coef[COEF_C01] + p * (coef[COEF_C11] + p * (coef[COEF_C21] + p * coef[COEF_C31]))));
+    *temperature = lrintf((coef[COEF_C0] * 0.5f + coef[COEF_C1] * t) * 100);
 
     return true;
 }
 
-
-
-#define DETECTION_MAX_RETRY_COUNT   5
-#define DPS310_ADDRESS_COUNT        2
-
-static bool deviceDetect(busDevice_t * busDev)
+static bool deviceDetect(baroDev_t *baro, devHardwareType_e firstHw, int count)
 {
-    bool ack = busReadBuf(busDev, DPS310_REG_ID, chipId, 1);
-
-    return ack && (chipId[0] == DPS310_ID_REV_AND_PROD_ID || chipId[0] == SPL07_003_CHIP_ID);
-}
-
-bool baroDPS310Detect(baroDev_t *baro)
-{
-    busDevice_t * candidates[DPS310_ADDRESS_COUNT];
+    busDevice_t *candidates[DPS310_ADDRESS_COUNT] = { NULL };
     int candidateCount = 0;
 
-    for (int index = 0; index < DPS310_ADDRESS_COUNT; index++) {
-        candidates[index] = busDeviceInit(BUSTYPE_ANY, DEVHW_DPS310_0 + index, 0, OWNER_BARO);
+    for (int index = 0; index < count; index++) {
+        candidates[index] = busDeviceInit(BUSTYPE_ANY, firstHw + index, 0, OWNER_BARO);
         if (candidates[index]) {
+            busSetSpeed(candidates[index], BUS_SPEED_STANDARD);
             candidateCount++;
         }
     }
 
     baro->busDev = NULL;
 
-    // Both addresses share one retry window: a late chip keeps the full window and 0x77 adds no boot delay
+    // All addresses share one retry window: a late chip keeps the full window and a second address adds no boot delay
     for (int retry = 0; retry < DETECTION_MAX_RETRY_COUNT && candidateCount > 0 && !baro->busDev; retry++) {
         delay(100);
 
-        for (int index = 0; index < DPS310_ADDRESS_COUNT && !baro->busDev; index++) {
-            if (!candidates[index] || !deviceDetect(candidates[index])) {
+        for (int index = 0; index < count && !baro->busDev; index++) {
+            uint8_t chipId;
+            if (!candidates[index] || !busRead(candidates[index], DPS310_REG_ID, &chipId) ||
+                (chipId != DPS310_ID && chipId != SPA06_ID)) {
                 continue;
             }
 
-            if (deviceConfigure(candidates[index])) {
+            if (deviceConfigure(candidates[index], chipId)) {
                 baro->busDev = candidates[index];
             } else {
                 busDeviceDeInit(candidates[index]);
@@ -383,7 +284,7 @@ bool baroDPS310Detect(baroDev_t *baro)
         }
     }
 
-    for (int index = 0; index < DPS310_ADDRESS_COUNT; index++) {
+    for (int index = 0; index < count; index++) {
         if (candidates[index] && candidates[index] != baro->busDev) {
             busDeviceDeInit(candidates[index]);
         }
@@ -393,25 +294,36 @@ bool baroDPS310Detect(baroDev_t *baro)
         return false;
     }
 
-    const uint32_t baroDelay = 1000000 / 32 / 2;      // twice the sample rate to capture all new data
-
-    // Continuous mode, nothing needs to be triggered. The temperature phase polls PRS_RDY every baroDelay,
-    // the pressure phase reads the result right after the flag was seen.
     baro->combined_read = false;
 
-    baro->ut_delay = baroDelay;
+    baro->ut_delay = DPS310_SAMPLE_PERIOD_US - DPS310_POLL_US;
     baro->start_ut = NULL;
-    baro->read_ut = deviceStartReadStatus;
-    baro->get_ut = deviceCheckStatus;
+    baro->read_ut = NULL;
+    baro->get_ut = NULL;
 
-    baro->up_delay = 1000;      // one scheduler step between the status check and the data read
+    baro->up_delay = DPS310_POLL_US;
     baro->start_up = NULL;
-    baro->read_up = deviceStartReadMeasurement;
-    baro->get_up = deviceReadMeasurement;
+    baro->read_up = deviceStartRead;
+    baro->get_up = deviceReadResult;
 
     baro->calculate = deviceCalculate;
 
     return true;
 }
+
+// baro_hardware DPS310 and SPL06 only differ in the bus devices they probe
+#if defined(USE_BARO_DPS310)
+bool baroDPS310Detect(baroDev_t *baro)
+{
+    return deviceDetect(baro, DEVHW_DPS310_0, DPS310_ADDRESS_COUNT);
+}
+#endif
+
+#if defined(USE_BARO_SPL06)
+bool baroSPL06Detect(baroDev_t *baro)
+{
+    return deviceDetect(baro, DEVHW_SPL06, 1);
+}
+#endif
 
 #endif
