@@ -389,6 +389,12 @@ bool compassIsHealthy(void)
 
 bool compassIsReady(void)
 {
+#ifdef USE_SIMULATOR
+    // The simulator writes magADC, and on a board without a compass compassUpdate() never runs
+    if (ARMING_FLAG(SIMULATOR_MODE_HITL)) {
+        return true;
+    }
+#endif
     return magUpdatedAtLeastOnce;
 }
 
