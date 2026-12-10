@@ -4839,6 +4839,11 @@ groups:
       type: bool
       default_value: OFF
       field: sbus_fast
+    - name: headtracker_sbus_inverted
+      description: "The SBUS head tracker UART uses inverted (standard) SBUS, on both RX and TX. Turn OFF to read non-inverted SBUS, for example through an external inverter on a UART that cannot invert, or from a source that sends it non-inverted"
+      type: bool
+      default_value: ON
+      field: sbus_inverted
     - name: headtracker_sbus_dji_g3_fix
       description: "Ignore the 180 degree pan and roll flips that head trackers such as the DJI Goggles 3 report near straight up or down, and hold pan and roll while tilt is over 75 degrees from center or the goggles are upside down"
       type: bool

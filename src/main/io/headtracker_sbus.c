@@ -650,7 +650,7 @@ bool sbusHeadTrackerInit(void)
             headTrackerSbusReceive, NULL,
             headTrackerConfig()->sbus_fast ? SBUS_BAUDRATE_FAST : SBUS_BAUDRATE,
             MODE_RXTX,
-            SBUS_PORT_OPTIONS | SERIAL_INVERTED);
+            SBUS_PORT_OPTIONS | (headTrackerConfig()->sbus_inverted ? SERIAL_INVERTED : SERIAL_NOT_INVERTED));
         if (!headTrackerSbusPort) {
             return false;
         }

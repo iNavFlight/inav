@@ -40,7 +40,7 @@
 
 #include "drivers/headtracker_common.h"
 
-PG_REGISTER_WITH_RESET_TEMPLATE(headTrackerConfig_t, headTrackerConfig, PG_HEADTRACKER_CONFIG, 2);
+PG_REGISTER_WITH_RESET_TEMPLATE(headTrackerConfig_t, headTrackerConfig, PG_HEADTRACKER_CONFIG, 3);
 
 PG_RESET_TEMPLATE(headTrackerConfig_t, headTrackerConfig,
     .devType = SETTING_HEADTRACKER_TYPE_DEFAULT,
@@ -52,6 +52,7 @@ PG_RESET_TEMPLATE(headTrackerConfig_t, headTrackerConfig,
     .sbus_roll_channel = SETTING_HEADTRACKER_SBUS_ROLL_CHANNEL_DEFAULT,
     .sbus_fast = SETTING_HEADTRACKER_SBUS_FAST_DEFAULT,
     .sbus_dji_g3_fix = SETTING_HEADTRACKER_SBUS_DJI_G3_FIX_DEFAULT,
+    .sbus_inverted = SETTING_HEADTRACKER_SBUS_INVERTED_DEFAULT,
 );
 
 static headTrackerDevice_t *commonHeadTrackerDevice = NULL;

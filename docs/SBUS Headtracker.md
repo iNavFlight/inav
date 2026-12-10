@@ -24,7 +24,7 @@ If the head tracking already reaches the flight controller through the normal re
 * `headtracker_sbus_fast` is not used. For the SBUS output, set up a port as `SBUS Output`, since there is no head tracker UART to share.
 * The resolution is that of the radio link: 1 us is about 0.36 degrees. Use a full-resolution channel mode; some links send the higher channels with only a few bits.
 
-The UART is set up as inverted SBUS (100000 baud, 8E2). Turn on `headtracker_sbus_fast` if the source sends SBUS Fast (200000 baud).
+The UART is set up as inverted SBUS (100000 baud, 8E2). Turn on `headtracker_sbus_fast` if the source sends SBUS Fast (200000 baud). Turn off `headtracker_sbus_inverted` if the signal reaches the UART non-inverted, for example through an external inverter on a UART that cannot invert (F4 and AT32 boards); this also makes the SBUS output on that UART's TX non-inverted.
 
 The **Sensors** tab can show the incoming values and link statistics (frames received, accepted, failsafe and signal-loss frames) to check wiring and channel assignment.
 

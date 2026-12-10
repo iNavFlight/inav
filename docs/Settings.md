@@ -2334,6 +2334,16 @@ Read the SBUS head tracker input at 200000 baud (SBUS Fast) instead of 100000 ba
 
 ---
 
+### headtracker_sbus_inverted
+
+The SBUS head tracker UART uses inverted (standard) SBUS, on both RX and TX. Turn OFF to read non-inverted SBUS, for example through an external inverter on a UART that cannot invert, or from a source that sends it non-inverted
+
+| Default | Min | Max |
+| --- | --- | --- |
+| ON | OFF | ON |
+
+---
+
 ### headtracker_sbus_pan_channel
 
 Channel used as head tracker pan: SBUS channel 1-16 when `headtracker_type` is `SBUS`, receiver channel when it is `RX_CHANNELS`
