@@ -86,7 +86,7 @@ Selection of acc hardware. See Wiki Sensor auto detect and hardware failure dete
 | BMI160 |  |
 | ICM20689 |  |
 | BMI088 |  |
-| ICM42605 |  |
+| IXM426XX |  |
 | BMI270 |  |
 | LSM6DXX |  |
 | ICM45686 |  |
