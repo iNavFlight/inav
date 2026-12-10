@@ -503,13 +503,26 @@ uint32_t compassUpdate(timeUs_t currentTimeUs)
     // Check magZero
     if (
         compassConfig()->magZero.raw[X] == 0 && compassConfig()->magZero.raw[Y] == 0 && compassConfig()->magZero.raw[Z] == 0 &&
-        compassConfig()->magGain[X] == 1024 && compassConfig()->magGain[Y] == 1024 && compassConfig()->magGain[Z] == 1024  
+        compassConfig()->magGain[X] == 1024 && compassConfig()->magGain[Y] == 1024 && compassConfig()->magGain[Z] == 1024
+#ifdef USE_MAG_GUIDED_CAL
+        && compassConfig()->magGainCross[0] == 0 && compassConfig()->magGainCross[1] == 0 && compassConfig()->magGainCross[2] == 0
+#endif
     ) {
         DISABLE_STATE(COMPASS_CALIBRATED);
     }
     else {
         ENABLE_STATE(COMPASS_CALIBRATED);
     }
+#endif
+
+#ifdef USE_MAG_GUIDED_CAL
+    // Before the read, so a compass that stops answering neither keeps a run going nor lets one survive an arming:
+    // a logic condition can ask in flight, and an emergency rearm skips the arming block
+    if (ARMING_FLAG(ARMED)) {
+        DISABLE_STATE(CALIBRATE_MAG);
+        magCalibrationCancel();
+    }
+    magCalibrationCheckTimeout(currentTimeUs);
 #endif
 
     // Non-blocking drivers deliver a sample over one or more bus transfers spread across calls
@@ -559,14 +572,10 @@ uint32_t compassUpdate(timeUs_t currentTimeUs)
     }
 
 #ifdef USE_MAG_GUIDED_CAL
-    // Never while armed: a logic condition can ask in flight, and an emergency rearm skips the arming block
-    if (ARMING_FLAG(ARMED)) {
+    // Ignored while collecting (a logic condition held true asks on every pass), and without an accelerometer for the sides
+    if (STATE(CALIBRATE_MAG)) {
         DISABLE_STATE(CALIBRATE_MAG);
-        magCalibrationCancel();
-    } else if (STATE(CALIBRATE_MAG)) {
-        DISABLE_STATE(CALIBRATE_MAG);
-        // Ignored while collecting: a logic condition held true asks on every pass
-        if (!magCalibrationIsActive()) {
+        if (!magCalibrationIsActive() && sensors(SENSOR_ACC)) {
             autoDetectOrientationThisSpin = !STATE(COMPASS_CALIBRATED) && !STATE(ACCELEROMETER_CALIBRATED);
             if (autoDetectOrientationThisSpin) {
                 compassOrientationBufferReset();

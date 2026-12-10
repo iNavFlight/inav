@@ -46,7 +46,8 @@ typedef enum {
     MAG_CAL_FAIL_SIDES,         // fewer than two sides asked for
     MAG_CAL_FAIL_FIT,           // the fit did not converge
     MAG_CAL_FAIL_RANGE,         // scales, cross terms or offsets out of range
-    MAG_CAL_FAIL_RESIDUAL,      // the samples are off the fitted ellipsoid by more than 10 % of the field
+    MAG_CAL_FAIL_RESIDUAL,      // the samples are off the fitted ellipsoid by more than 10 % of the field (RMS)
+    MAG_CAL_FAIL_UNCONSTRAINED, // the sides done leave the offsets uncertain where the field points this way
 } magCalFailure_e;
 
 // Laid out as the MSP2_INAV_MAG_CALIBRATION_STATUS payload, which sends it whole
@@ -73,6 +74,7 @@ void magCalibrationStart(uint8_t sidesRequired);
 void magCalibrationCancel(void);
 bool magCalibrationIsActive(void);
 magCalUpdate_e magCalibrationUpdate(timeUs_t currentTimeUs, const int16_t raw[XYZ_AXIS_COUNT]);
+void magCalibrationCheckTimeout(timeUs_t currentTimeUs);
 const magCalStatus_t *magCalibrationGetStatus(void);
 
 #endif

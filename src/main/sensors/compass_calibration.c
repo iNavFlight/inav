@@ -47,6 +47,7 @@
 #define MAG_CAL_CROSS_MAX           1.0f                // of the mean scale, as ArduPilot
 #define MAG_CAL_FULL_FIT_SIDES      3                   // fewer leave the cross terms unknown: offset and radius only
 #define MAG_CAL_RESIDUAL_MAX        0.1f                // of the field: loose, a hand calibration in a clean place gives 1-3 %
+#define MAG_CAL_OFFSET_ERROR_MAX    0.05f               // of the field: good sets of sides stay below 4 %, degenerate ones above 8 %
 
 static magCalStatus_t status = { .side = -1, .binsPerSide = MAG_CAL_BINS_PER_SIDE, .binsForSide = MAG_CAL_BINS_FOR_SIDE };
 STATIC_ASSERT(sizeof(magCalStatus_t) == 10, magCalStatus_t_size);
@@ -150,6 +151,8 @@ static void magCalSolve(void)
     // Steel or a powered circuit nearby bends the samples off any ellipsoid
     if (!(residual >= 0.0f && residual <= MAG_CAL_RESIDUAL_MAX)) {
         magCalFinish(MAG_CAL_FAIL_RESIDUAL);
+    } else if (!(fit.offsetError <= MAG_CAL_OFFSET_ERROR_MAX)) {
+        magCalFinish(MAG_CAL_FAIL_UNCONSTRAINED);
     } else if (!magCalStore(&fit)) {
         magCalFinish(MAG_CAL_FAIL_RANGE);
     } else {
@@ -192,6 +195,13 @@ bool magCalibrationIsActive(void)
 const magCalStatus_t *magCalibrationGetStatus(void)
 {
     return &status;
+}
+
+void magCalibrationCheckTimeout(timeUs_t currentTimeUs)
+{
+    if (status.phase == MAG_CAL_COLLECTING && cmpTimeUs(currentTimeUs, lastSampleAt) > MAG_CAL_TIMEOUT_US) {
+        magCalFinish(MAG_CAL_FAIL_TIMEOUT);
+    }
 }
 
 magCalUpdate_e magCalibrationUpdate(timeUs_t currentTimeUs, const int16_t raw[XYZ_AXIS_COUNT])

@@ -337,3 +337,30 @@ TEST_F(CompassCalibrationTest, ADeadCompassSavesNothing)
     EXPECT_EQ(compassConfig()->magGain[2], 444);
     EXPECT_EQ(saves, 0);
 }
+// Near the magnetic equator two opposite sides trace the same circle and leave the vertical offset free
+TEST_F(CompassCalibrationTest, OppositeSidesInAHorizontalFieldAreRefused)
+{
+    const Compass equator = { { 300, -150, 80 }, { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } }, { 450, 0, 0 } };
+    compassConfigMutable()->magGain[2] = 444;
+    magCalibrationStart(BIT(0) | BIT(1));
+    turn(equator, 0, 400);
+    turn(equator, 1, 400);
+
+    EXPECT_EQ(magCalibrationGetStatus()->phase, MAG_CAL_FAILED);
+    EXPECT_EQ(magCalibrationGetStatus()->failure, MAG_CAL_FAIL_UNCONSTRAINED);
+    EXPECT_EQ(compassConfig()->magGain[2], 444);
+    EXPECT_EQ(saves, 0);
+}
+
+// The timeout also runs without samples, as compassUpdate calls it when the compass stops answering
+TEST_F(CompassCalibrationTest, TimeoutRunsWithoutSamples)
+{
+    magCalibrationStart(0);
+    nowUs += 59 * 1000000;
+    magCalibrationCheckTimeout(nowUs);
+    EXPECT_EQ(magCalibrationGetStatus()->phase, MAG_CAL_COLLECTING);
+    nowUs += 2 * 1000000;
+    magCalibrationCheckTimeout(nowUs);
+    EXPECT_EQ(magCalibrationGetStatus()->phase, MAG_CAL_FAILED);
+    EXPECT_EQ(magCalibrationGetStatus()->failure, MAG_CAL_FAIL_TIMEOUT);
+}

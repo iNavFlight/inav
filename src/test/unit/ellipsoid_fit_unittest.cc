@@ -251,4 +251,32 @@ TEST(EllipsoidFitTest, SymmetricInverse)
     float untouched[6] = { 7, 7, 7, 7, 7, 7 };
     EXPECT_EQ(symmetric3x3Inverse(singular, 1.0f, untouched), 0.0f);
     EXPECT_EQ(untouched[0], 7.0f);
+
+    // Invertible but indefinite: it would reverse the field along one direction
+    const float indefinite[6] = { 1024, 1024, 1024, 2048, 0, 0 };
+    EXPECT_EQ(symmetric3x3Inverse(indefinite, 1024.0f, untouched), 0.0f);
+    EXPECT_EQ(untouched[0], 7.0f);
+}
+
+// Two opposite sides in a horizontal field turn through the same circle: the offset across it is not measured
+TEST(EllipsoidFitTest, OffsetErrorShowsAnOffsetTheSidesLeaveFree)
+{
+    Sensor sensor = {
+        { 300, -150, 80 },
+        { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } },
+        450, 0.0, 2,
+    };
+    int16_t samples[SIDES_MAX * SAMPLES_PER_SIDE][3];
+    ellipsoidFit_t fit;
+    int n = makeSamples(sensor, 2, samples);
+    const bool solved = ellipsoidFitSolve(samples, n, false, &fit);
+    EXPECT_TRUE(!solved || fit.offsetError > 0.1f) << fit.offsetError;
+
+    sensor.inclination = 60 * M_PI / 180;
+    n = makeSamples(sensor, 2, samples);
+    ASSERT_TRUE(ellipsoidFitSolve(samples, n, false, &fit));
+    EXPECT_LT(fit.offsetError, 0.02f);
+    n = makeSamples(sensor, 6, samples);
+    ASSERT_TRUE(ellipsoidFitSolve(samples, n, true, &fit));
+    EXPECT_LT(fit.offsetError, 0.01f);
 }
