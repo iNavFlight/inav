@@ -111,6 +111,7 @@
 #include "sensors/battery.h"
 #include "sensors/boardalignment.h"
 #include "sensors/compass.h"
+#include "sensors/compass_calibration.h"
 #include "sensors/diagnostics.h"
 #include "sensors/pitotmeter.h"
 #include "sensors/temperature.h"
@@ -6464,6 +6465,20 @@ textAttributes_t osdGetSystemMessage(char *buff, size_t buff_size, bool isCenter
                     ADD_MSG(OSD_MESSAGE_STR(OSD_MSG_MENU_NAV_REQ));
                 }
             }
+#endif
+#ifdef USE_MAG_GUIDED_CAL
+        } else if (magCalibrationIsActive()) {
+            // In place of the arming blockers: radio or GPS ones would hide the calibration it raises
+            const magCalStatus_t *calStatus = magCalibrationGetStatus();
+            const unsigned done = __builtin_popcount(calStatus->sidesDone);
+            const unsigned required = __builtin_popcount(calStatus->sidesRequired);
+            if (calStatus->side < 0) {
+                tfp_sprintf(messageBuf, "COMPASS CAL %u/%u NEXT SIDE", done, required);
+            } else {
+                tfp_sprintf(messageBuf, "COMPASS CAL %u/%u TURN %u%%", done, required,
+                    calStatus->sideBins * 100U / MAG_CAL_BINS_FOR_SIDE);
+            }
+            ADD_MSG(messageBuf);
 #endif
         } else if (ARMING_FLAG(ARMING_DISABLED_ALL_FLAGS)) {    /* ADDS MAXIMUM OF 2 MESSAGES TO TOTAL */
             unsigned invalidIndex;

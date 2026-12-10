@@ -672,7 +672,7 @@ groups:
         min: 0
         max: 63
       - name: mag_calibration_time
-        description: "Adjust how long time the Calibration of mag will last."
+        description: "Adjust how long time the Calibration of mag will last. Not used by the guided calibration (targets with more than 512 KB of flash)"
         default_value: 30
         field: magCalibrationTimeLimit
         min: 20

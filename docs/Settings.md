@@ -2864,7 +2864,7 @@ Sides of the guided compass calibration, one bit each by the body axis pointing 
 
 ### mag_calibration_time
 
-Adjust how long time the Calibration of mag will last.
+Adjust how long time the Calibration of mag will last. Not used by the guided calibration (targets with more than 512 KB of flash)
 
 | Default | Min | Max |
 | --- | --- | --- |

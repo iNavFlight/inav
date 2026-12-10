@@ -2,7 +2,7 @@
     "version": {
         "major": 2,
         "minor": 1,
-        "patch": 3
+        "patch": 4
     },
     "messages": {
         "MSP_API_VERSION": {
@@ -111,7 +111,7 @@
                     {
                         "name": "commCapabilities",
                         "ctype": "uint8_t",
-                        "desc": "Bitmask: Communication capabilities: Bit 0=VCP support (`USE_VCP`), Bit 1=SoftSerial support (`USE_SOFTSERIAL1`/`2`)",
+                        "desc": "Bitmask: Communication capabilities: Bit 0=VCP support (`USE_VCP`), Bit 1=SoftSerial support (`USE_SOFTSERIAL1`/`2`), Bit 2=compass mounting orientation detected during the compass calibration (`USE_MAG_CALIBRATION_ORIENTATION`), Bit 3=`MSP_MAG_CALIBRATION` starts the guided compass calibration (`USE_MAG_GUIDED_CAL`)",
                         "units": "Bitmask",
                         "bitmask": true
                     },
@@ -5125,7 +5125,7 @@
             "mspv": 1,
             "request": null,
             "reply": null,
-            "notes": "Will fail if armed. Enables the `CALIBRATE_MAG` state flag.",
+            "notes": "Will fail if armed. Enables the `CALIBRATE_MAG` state flag. With USE_MAG_GUIDED_CAL (`MSP_BOARD_INFO` capability bit 3) it starts the guided calibration on the sides in `mag_calibration_sides`: follow it with `MSP2_INAV_MAG_CALIBRATION_STATUS`.",
             "description": "Starts the magnetometer calibration procedure."
         },
         "MSP_SET_MISC": {
@@ -12061,6 +12061,81 @@
             "reply": null,
             "notes": "Requires USE_SERIAL_PADS. Returns an error for a pad `MSP2_INAV_SERIAL_PADS` does not list for that pin. A pad already chosen for another pin is taken from it. Takes effect after a save and reboot; a motor or servo the mixer drives on the chosen pad blocks arming with a PWM output error.",
             "description": "Moves a UART's TX or RX to an output pad, or back to its own pin."
+        },
+        "MSP2_INAV_MAG_CALIBRATION_STATUS": {
+            "code": 8762,
+            "mspv": 2,
+            "request": null,
+            "reply": {
+                "payload": [
+                    {
+                        "name": "phase",
+                        "ctype": "uint8_t",
+                        "desc": "0 idle, 1 collecting, 2 success (the new calibration is saved), 3 failed.",
+                        "units": ""
+                    },
+                    {
+                        "name": "failure",
+                        "ctype": "uint8_t",
+                        "desc": "Why it failed: 0 none, 1 cancelled, 2 no new sample for a minute, 3 fewer than two sides asked for, 4 the fit did not converge, 5 the result is out of range, 6 the samples lie more than 10 % of the field off the fitted ellipsoid.",
+                        "units": ""
+                    },
+                    {
+                        "name": "sidesRequired",
+                        "ctype": "uint8_t",
+                        "desc": "Sides to collect, one bit each, named by the body axis pointing up as in the accelerometer calibration: bit 0 +Z, 1 -Z, 2 +X, 3 -X, 4 +Y, 5 -Y.",
+                        "units": "Bitmask",
+                        "bitmask": true
+                    },
+                    {
+                        "name": "sidesDone",
+                        "ctype": "uint8_t",
+                        "desc": "Sides completed, same bits.",
+                        "units": "Bitmask",
+                        "bitmask": true
+                    },
+                    {
+                        "name": "side",
+                        "ctype": "int8_t",
+                        "desc": "The side being collected, -1 when the aircraft is not held still on a side still to do.",
+                        "units": ""
+                    },
+                    {
+                        "name": "sideBins",
+                        "ctype": "uint8_t",
+                        "desc": "Turn sectors filled on that side.",
+                        "units": ""
+                    },
+                    {
+                        "name": "binsPerSide",
+                        "ctype": "uint8_t",
+                        "desc": "Turn sectors per side (`MAG_CAL_BINS_PER_SIDE`, 30 degrees each).",
+                        "units": ""
+                    },
+                    {
+                        "name": "binsForSide",
+                        "ctype": "uint8_t",
+                        "desc": "Sectors that complete a side (`MAG_CAL_BINS_FOR_SIDE`).",
+                        "units": ""
+                    },
+                    {
+                        "name": "residual",
+                        "ctype": "uint16_t",
+                        "desc": "RMS error of the fit, set whenever the fit converges.",
+                        "units": "0.1 % of the field"
+                    }
+                ]
+            },
+            "notes": "Requires USE_MAG_GUIDED_CAL (`MSP_BOARD_INFO` capability bit 3). The status of a finished calibration stays until the next start. sideBins is meaningful only while side is not -1.",
+            "description": "Reads the progress of the guided compass calibration."
+        },
+        "MSP2_INAV_MAG_CALIBRATION_CANCEL": {
+            "code": 8763,
+            "mspv": 2,
+            "request": null,
+            "reply": null,
+            "notes": "Requires USE_MAG_GUIDED_CAL. Also drops a start the compass task has not taken yet (from MSP, the sticks or a logic condition); the previous calibration stays.",
+            "description": "Stops the guided compass calibration."
         }
     }
 }
