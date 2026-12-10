@@ -237,6 +237,8 @@ static bool gyroDataReadyRead(gyroDev_t *gyro)
 
 #ifdef USE_GYRO_FIFO
     if (d->fifoGaveUp) {
+        // A read started as it gave up may have queued a sample, which would keep gyroUpdate reading
+        gyro->sampleQueueTail = gyro->sampleQueueHead;
         return d->driver->registerRead(gyro);
     }
 
