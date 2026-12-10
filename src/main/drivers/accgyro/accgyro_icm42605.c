@@ -206,8 +206,9 @@ static void icm426xxFifoStart(gyroDev_t *gyro, bool withAccAndTemp, uint8_t samp
 
     // Count in packets; the interrupt again at every sample while `samples` or more are queued,
     // so a read that fell behind catches up. Stream mode keeps the newest if it fills
-    busRead(dev, ICM426XX_RA_INTF_CONFIG0, &intfConfig0Value);
-    busWrite(dev, ICM426XX_RA_INTF_CONFIG0, intfConfig0Value | ICM426XX_FIFO_COUNT_REC);
+    if (busRead(dev, ICM426XX_RA_INTF_CONFIG0, &intfConfig0Value)) {
+        busWrite(dev, ICM426XX_RA_INTF_CONFIG0, intfConfig0Value | ICM426XX_FIFO_COUNT_REC);
+    }
     busWrite(dev, ICM426XX_RA_FIFO_CONFIG1, ICM426XX_FIFO_WM_GT_TH | ICM426XX_FIFO_TEMP_EN | ICM426XX_FIFO_GYRO_EN | (withAccAndTemp ? ICM426XX_FIFO_ACCEL_EN : 0));
     busWrite(dev, ICM426XX_RA_FIFO_CONFIG2, samples);
     busWrite(dev, ICM426XX_RA_FIFO_CONFIG3, 0);
