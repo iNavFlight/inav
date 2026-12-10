@@ -162,6 +162,7 @@ void delay(timeMs_t ms)
     msSinceReset += ms;
 }
 
+// chooseGyroConfig() in accgyro.c logs its choice
 void _logf(logTopic_e topic, unsigned level, const char *fmt, ...)
 {
     UNUSED(topic); UNUSED(level); UNUSED(fmt);
@@ -327,4 +328,22 @@ TEST_F(Icm426xxTest, Icm42686pUses2000dps)
     EXPECT_EQ((1 << 5) | 0x04, regs[0][REG_ACCEL_CONFIG0]);    // and 32 g
     EXPECT_FLOAT_EQ(1.0f / 16.4f, gyro.scale);
     EXPECT_EQ(6, regs[1][0x0C]);
+}
+
+TEST_F(Icm426xxTest, TemperatureInTenthsOfDegree)
+{
+    powerUp(ICM42688P_WHO_AM_I_CONST);
+    ASSERT_TRUE(icm42605GyroDetect(&gyro));
+
+    // TEMP_DATA / 132.48 + 25 degC, truncated toward zero like the double formula it replaces
+    const struct { int16_t raw; int16_t deci; } cases[] = {
+        { 0, 250 }, { -662, 200 }, { 1325, 350 }, { -5000, -127 }, { 32767, 2723 }, { -32768, -2223 },
+    };
+    for (const auto &c : cases) {
+        regs[0][0x1D] = (uint16_t)c.raw >> 8;
+        regs[0][0x1E] = c.raw & 0xFF;
+        int16_t temp = 0;
+        ASSERT_TRUE(gyro.temperatureFn(&gyro, &temp));
+        EXPECT_EQ(c.deci, temp) << "raw " << c.raw;
+    }
 }
