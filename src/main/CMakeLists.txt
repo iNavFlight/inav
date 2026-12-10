@@ -517,6 +517,8 @@ main_sources(COMMON_SRC
     sensors/compass.h
     sensors/compass_calibration.c
     sensors/compass_calibration.h
+    sensors/compass_learn.c
+    sensors/compass_learn.h
     sensors/compass_orientation.c
     sensors/compass_orientation.h
     sensors/diagnostics.c

@@ -73,6 +73,9 @@ typedef struct compassConfig_s {
     int16_t rollDeciDegrees;                // Alignment for external mag on the roll (X) axis (0.1deg)
     int16_t pitchDeciDegrees;               // Alignment for external mag on the pitch (Y) axis (0.1deg)
     int16_t yawDeciDegrees;                 // Alignment for external mag on the yaw (Z) axis (0.1deg)
+#ifdef USE_MAG_LEARN
+    uint8_t magLearn;                       // Refit magZero from the samples of each flight, saved at disarm
+#endif
 #ifdef USE_MAG_GUIDED_CAL
     // At the end with zero defaults: a record stored before reads as no cross terms and all sides
     int16_t magGainCross[XYZ_AXIS_COUNT];   // off-diagonal terms of the gain matrix: xy, xz, yz
