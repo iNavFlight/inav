@@ -21,6 +21,8 @@ main_sources(COMMON_SRC
     common/colorconversion.h
     common/crc.c
     common/crc.h
+    common/ellipsoid_fit.c
+    common/ellipsoid_fit.h
     common/encoding.c
     common/encoding.h
     common/filter.c
@@ -513,6 +515,8 @@ main_sources(COMMON_SRC
     sensors/boardalignment.h
     sensors/compass.c
     sensors/compass.h
+    sensors/compass_calibration.c
+    sensors/compass_calibration.h
     sensors/compass_orientation.c
     sensors/compass_orientation.h
     sensors/diagnostics.c

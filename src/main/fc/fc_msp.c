@@ -136,6 +136,7 @@
 #include "sensors/barometer.h"
 #include "sensors/pitotmeter.h"
 #include "sensors/compass.h"
+#include "sensors/compass_calibration.h"
 #include "sensors/gyro.h"
 #include "sensors/opflow.h"
 #include "sensors/temperature.h"
@@ -1752,6 +1753,12 @@ static bool mspFcProcessOutCommand(uint16_t cmdMSP, sbuf_t *dst, mspPostProcessF
 #endif
         break;
 
+#ifdef USE_MAG_GUIDED_CAL
+    case MSP2_INAV_MAG_CALIBRATION_STATUS:
+        sbufWriteData(dst, magCalibrationGetStatus(), sizeof(magCalStatus_t));
+        break;
+#endif
+
     case MSP2_INAV_MAG_UNALIGNED:
         for (int i = 0; i < 3; i++) {
 #ifdef USE_MAG
@@ -3130,6 +3137,13 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
         else
             return MSP_RESULT_ERROR;
         break;
+
+#ifdef USE_MAG_GUIDED_CAL
+    case MSP2_INAV_MAG_CALIBRATION_CANCEL:
+        DISABLE_STATE(CALIBRATE_MAG);   // a start the compass task has not taken yet
+        magCalibrationCancel();
+        break;
+#endif
 
 #ifdef USE_OPFLOW
     case MSP2_INAV_OPFLOW_CALIBRATION:

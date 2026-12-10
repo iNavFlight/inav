@@ -194,6 +194,23 @@ static bool fitRun(const fitSamples_t *in, fitState_t *st, bool full, float *cos
     return isfinite(*cost);
 }
 
+float symmetric3x3Inverse(const float m[6], float k, float inv[6])
+{
+    const float xx = m[0], yy = m[1], zz = m[2], xy = m[3], xz = m[4], yz = m[5];
+    const float cofactor[6] = {
+        yy * zz - yz * yz, xx * zz - xz * xz, xx * yy - xy * xy,
+        xz * yz - xy * zz, xy * yz - xz * yy, xy * xz - xx * yz,
+    };
+    const float det = xx * cofactor[0] + xy * cofactor[3] + xz * cofactor[4];
+    if (det != 0.0f) {
+        const float scale = k / det;
+        for (int i = 0; i < 6; i++) {
+            inv[i] = cofactor[i] * scale;
+        }
+    }
+    return det;
+}
+
 bool ellipsoidFitSolve(const int16_t samples[][XYZ_AXIS_COUNT], uint16_t count, bool full, ellipsoidFit_t *fit)
 {
     if (count <= (full ? 9 : 4)) {

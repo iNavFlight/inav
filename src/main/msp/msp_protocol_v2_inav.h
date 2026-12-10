@@ -168,3 +168,7 @@
 
 #define MSP2_INAV_SERIAL_PADS                   0x2236
 #define MSP2_INAV_SET_SERIAL_PAD                0x2237
+
+// 0x2238 and 0x2239 are taken on open branches
+#define MSP2_INAV_MAG_CALIBRATION_STATUS        0x223A  //out message  guided compass calibration: phase, failure, sides asked and done, current side and its bins, residual
+#define MSP2_INAV_MAG_CALIBRATION_CANCEL        0x223B  //in message   stop the guided compass calibration, the previous one stays; payload: none

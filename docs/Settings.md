@@ -2852,6 +2852,16 @@ Defines the LTM update rate (use of bandwidth [NORMAL/MEDIUM/SLOW]). See Telemet
 
 ---
 
+### mag_calibration_sides
+
+Sides of the guided compass calibration, one bit each by the body axis pointing up: 1 = +Z (level), 2 = -Z (upside down), 4 = +X, 8 = -X, 16 = +Y, 32 = -Y. 0 asks for all six. At least two; with three or more the calibration also corrects soft iron. Fewer sides suit aircraft too large to turn on all of them
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 0 | 0 | 63 |
+
+---
+
 ### mag_calibration_time
 
 Adjust how long time the Calibration of mag will last.
@@ -2919,6 +2929,26 @@ Magnetometer calibration X gain. If 1024, no calibration or calibration failed
 
 ---
 
+### maggain_xy
+
+Cross term XY of the magnetometer gain matrix, in the raw units of maggain_x. Set by the guided calibration, 0 without soft iron correction
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 0 | -32768 | 32767 |
+
+---
+
+### maggain_xz
+
+Cross term XZ of the magnetometer gain matrix, in the raw units of maggain_x. Set by the guided calibration, 0 without soft iron correction
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 0 | -32768 | 32767 |
+
+---
+
 ### maggain_y
 
 Magnetometer calibration Y gain. If 1024, no calibration or calibration failed
@@ -2926,6 +2956,16 @@ Magnetometer calibration Y gain. If 1024, no calibration or calibration failed
 | Default | Min | Max |
 | --- | --- | --- |
 | 1024 | -32768 | 32767 |
+
+---
+
+### maggain_yz
+
+Cross term YZ of the magnetometer gain matrix, in the raw units of maggain_x. Set by the guided calibration, 0 without soft iron correction
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 0 | -32768 | 32767 |
 
 ---
 

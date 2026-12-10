@@ -227,3 +227,28 @@ TEST(EllipsoidFitTest, ThreeSidesAreEnoughForTheFullFit)
     }
     expectUndoesSoftIron(fit, sensor, 0.02);
 }
+
+TEST(EllipsoidFitTest, SymmetricInverse)
+{
+    // xx, yy, zz, xy, xz, yz
+    const float m[6] = { 549, 459, 519, 25, -15, 10 };
+    const int row[3][3] = { { 0, 3, 4 }, { 3, 1, 5 }, { 4, 5, 2 } };
+    float inv[6];
+    const float det = symmetric3x3Inverse(m, 1024.0f, inv);
+    ASSERT_GT(det, 0.0f);
+    for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 3; j++) {
+            float product = 0;
+            for (int k = 0; k < 3; k++) {
+                product += m[row[i][k]] * inv[row[k][j]];
+            }
+            EXPECT_NEAR(product, i == j ? 1024.0f : 0.0f, 1e-3f) << i << "," << j;
+        }
+    }
+
+    // Singular: two equal rows, the output is left alone
+    const float singular[6] = { 1, 1, 1, 1, 0, 0 };
+    float untouched[6] = { 7, 7, 7, 7, 7, 7 };
+    EXPECT_EQ(symmetric3x3Inverse(singular, 1.0f, untouched), 0.0f);
+    EXPECT_EQ(untouched[0], 7.0f);
+}
