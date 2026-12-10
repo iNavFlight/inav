@@ -148,7 +148,6 @@ void processAirmode(void);
 bool isUsingNavigationModes(void);
 bool isRangeActive(uint8_t auxChannelIndex, const channelRange_t *range);
 bool setModeActivationCondition(uint8_t index, boxId_e modeId, uint8_t auxChannelIndex, uint8_t startStep, uint8_t endStep);
-void validateAndFixModeActivationConditions(void);
 
 void updateActivatedModes(void);
 void updateUsedModeActivationConditionFlags(void);

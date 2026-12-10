@@ -219,12 +219,15 @@ TEST(RCModeTest, ActivationOverrideClearsWhenDisarmed)
 TEST(RCModeTest, IsRangeActiveRejectsOutOfRangeAuxChannel)
 {
     const channelRange_t range = { 36, 42 };
+    const channelRange_t badStepRange = { 44, MAX_MODE_RANGE_STEP + 1 };
     rxChannelOutOfBoundsAccessed = false;
     rcData[MAX_SUPPORTED_RC_CHANNEL_COUNT - 1] = MODE_STEP_TO_CHANNEL_VALUE(38);
+    rcData[NON_AUX_CHANNEL_COUNT] = MODE_STEP_TO_CHANNEL_VALUE(46);
 
     EXPECT_TRUE(isRangeActive(MAX_AUX_CHANNEL_COUNT - 1, &range));
     EXPECT_FALSE(isRangeActive(MAX_AUX_CHANNEL_COUNT, &range));
     EXPECT_FALSE(isRangeActive(255, &range));
+    EXPECT_FALSE(isRangeActive(0, &badStepRange));
     EXPECT_FALSE(rxChannelOutOfBoundsAccessed);
 }
 
@@ -258,48 +261,51 @@ TEST(RCModeTest, SetModeActivationConditionValidatesFieldsAtomically)
     EXPECT_FALSE(isModeActivationConditionPresent(BOXARM));
 }
 
-TEST(RCModeTest, ValidateAndFixModeActivationConditionsClearsInvalidEntries)
+TEST(RCModeTest, MalformedSavedConditionsRemainConfiguredAndInactive)
 {
+    resetRcModeActivationForTest();
     memset(modeActivationConditionsMutable(0), 0, sizeof(modeActivationCondition_t) * MAX_MODE_ACTIVATION_CONDITION_COUNT);
+    rxChannelOutOfBoundsAccessed = false;
 
-    modeActivationCondition_t *valid = modeActivationConditionsMutable(0);
-    valid->modeId = BOXARM;
-    valid->auxChannelIndex = 0;
-    valid->range.startStep = 36;
-    valid->range.endStep = 42;
+    // A sole malformed PREARM condition must remain configured (blocking arming) and never activate
+    modeActivationCondition_t *badPrearm = modeActivationConditionsMutable(0);
+    badPrearm->modeId = BOXPREARM;
+    badPrearm->auxChannelIndex = 255;
+    badPrearm->range.startStep = 36;
+    badPrearm->range.endStep = 42;
 
-    modeActivationCondition_t *badAux = modeActivationConditionsMutable(1);
-    badAux->modeId = BOXANGLE;
-    badAux->auxChannelIndex = 255;
-    badAux->range.startStep = 36;
-    badAux->range.endStep = 42;
+    // Under AND logic, a malformed second ARM condition must prevent ARM from activating
+    modeActivationCondition_t *validArm = modeActivationConditionsMutable(1);
+    validArm->modeId = BOXARM;
+    validArm->auxChannelIndex = 0;
+    validArm->range.startStep = 36;
+    validArm->range.endStep = 42;
 
-    modeActivationCondition_t *badStep = modeActivationConditionsMutable(2);
-    badStep->modeId = BOXHORIZON;
-    badStep->auxChannelIndex = 1;
-    badStep->range.startStep = 0;
-    badStep->range.endStep = MAX_MODE_RANGE_STEP + 1;
+    modeActivationCondition_t *badStepArm = modeActivationConditionsMutable(2);
+    badStepArm->modeId = BOXARM;
+    badStepArm->auxChannelIndex = 1;
+    badStepArm->range.startStep = 44;
+    badStepArm->range.endStep = MAX_MODE_RANGE_STEP + 1;
+
+    rcData[NON_AUX_CHANNEL_COUNT] = MODE_STEP_TO_CHANNEL_VALUE(38);
+    rcData[NON_AUX_CHANNEL_COUNT + 1] = MODE_STEP_TO_CHANNEL_VALUE(46);
+
+    const modeActivationOperator_e savedOp = modeActivationOperatorConfig()->modeActivationOperator;
+    modeActivationOperatorConfigMutable()->modeActivationOperator = MODE_OPERATOR_AND;
 
     updateUsedModeActivationConditionFlags();
+    updateActivatedModes();
+
+    EXPECT_TRUE(isModeActivationConditionPresent(BOXPREARM));
+    EXPECT_FALSE(IS_RC_MODE_ACTIVE(BOXPREARM));
     EXPECT_TRUE(isModeActivationConditionPresent(BOXARM));
-    EXPECT_FALSE(isModeActivationConditionPresent(BOXANGLE));
+    EXPECT_FALSE(IS_RC_MODE_ACTIVE(BOXARM));
+    EXPECT_FALSE(rxChannelOutOfBoundsAccessed);
 
-    validateAndFixModeActivationConditions();
-    updateUsedModeActivationConditionFlags();
-
-    EXPECT_EQ(modeActivationConditions(0)->modeId, BOXARM);
-    EXPECT_EQ(modeActivationConditions(0)->range.startStep, 36);
-    EXPECT_EQ(modeActivationConditions(0)->range.endStep, 42);
-    EXPECT_EQ(modeActivationConditions(1)->auxChannelIndex, 0);
-    EXPECT_EQ(modeActivationConditions(1)->range.startStep, 0);
-    EXPECT_EQ(modeActivationConditions(1)->range.endStep, 0);
-    EXPECT_EQ(modeActivationConditions(2)->range.endStep, 0);
-    EXPECT_TRUE(isModeActivationConditionPresent(BOXARM));
-    EXPECT_FALSE(isModeActivationConditionPresent(BOXANGLE));
-    EXPECT_FALSE(isModeActivationConditionPresent(BOXHORIZON));
-
+    modeActivationOperatorConfigMutable()->modeActivationOperator = savedOp;
     memset(modeActivationConditionsMutable(0), 0, sizeof(modeActivationCondition_t) * MAX_MODE_ACTIVATION_CONDITION_COUNT);
     updateUsedModeActivationConditionFlags();
+    resetRcModeActivationForTest();
 }
 
 TEST(RCDeviceTest, TestRCSplitInitWithoutPortConfigurated)

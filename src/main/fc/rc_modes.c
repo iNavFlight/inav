@@ -238,7 +238,10 @@ bool isModeActivationConditionPresent(boxId_e modeId)
 
 bool isRangeActive(uint8_t auxChannelIndex, const channelRange_t *range)
 {
-    if (auxChannelIndex >= MAX_AUX_CHANNEL_COUNT || !IS_RANGE_USABLE(range)) {
+    if (auxChannelIndex >= MAX_AUX_CHANNEL_COUNT ||
+        range->startStep > MAX_MODE_RANGE_STEP ||
+        range->endStep > MAX_MODE_RANGE_STEP ||
+        !IS_RANGE_USABLE(range)) {
         return false;
     }
 
@@ -273,16 +276,6 @@ bool setModeActivationCondition(uint8_t index, boxId_e modeId, uint8_t auxChanne
 
     updateUsedModeActivationConditionFlags();
     return true;
-}
-
-void validateAndFixModeActivationConditions(void)
-{
-    for (int index = 0; index < MAX_MODE_ACTIVATION_CONDITION_COUNT; index++) {
-        modeActivationCondition_t *mac = modeActivationConditionsMutable(index);
-        if (!isModeActivationConditionValid(mac->modeId, mac->auxChannelIndex, mac->range.startStep, mac->range.endStep)) {
-            memset(mac, 0, sizeof(modeActivationCondition_t));
-        }
-    }
 }
 
 void updateActivatedModes(void)
@@ -336,7 +329,6 @@ void updateUsedModeActivationConditionFlags(void)
     for (int index = 0; index < MAX_MODE_ACTIVATION_CONDITION_COUNT; index++) {
         const modeActivationCondition_t *mac = modeActivationConditions(index);
         if ((unsigned)mac->modeId < CHECKBOX_ITEM_COUNT &&
-            mac->auxChannelIndex < MAX_AUX_CHANNEL_COUNT &&
             IS_RANGE_USABLE(&mac->range)) {
             specifiedConditionCountPerMode[mac->modeId]++;
         }

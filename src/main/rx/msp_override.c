@@ -92,7 +92,10 @@ void mspOverrideInit(void)
     // Initialize ARM switch to OFF position when arming via switch is defined
     for (int i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
         const modeActivationCondition_t *mac = modeActivationConditions(i);
-        if (mac->auxChannelIndex >= MAX_AUX_CHANNEL_COUNT || !IS_RANGE_USABLE(&mac->range)) {
+        if (mac->auxChannelIndex >= MAX_AUX_CHANNEL_COUNT ||
+            mac->range.startStep > MAX_MODE_RANGE_STEP ||
+            mac->range.endStep > MAX_MODE_RANGE_STEP ||
+            !IS_RANGE_USABLE(&mac->range)) {
             continue;
         }
 
