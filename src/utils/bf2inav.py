@@ -414,7 +414,7 @@ def writeTargetH(folder, map):
     file.write("// Gyro & ACC\n")
     for supportedgyro in ['BMI160', 'BMI270', 'ICM20689', 'ICM42605', 'MPU6000', 'MPU6500', 'MPU9250']:
         found = False
-        for var in ['USE_ACCGYRO_', 'USE_ACC_', 'USE_ACC_SPI', 'USE_GYRO_', 'USE_GYRO_SPI_']:
+        for var in ['USE_ACCGYRO_', 'USE_ACC_', 'USE_ACC_SPI_', 'USE_GYRO_', 'USE_GYRO_SPI_']:
                 val = var + supportedgyro
                 if val in map['empty_defines']:
                     found = True
