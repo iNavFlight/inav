@@ -23,6 +23,9 @@ The **Sensors** tab can show the incoming values and link statistics (frames rec
 * **Pan and roll** are treated as wrapping (continuous 360 degree) inputs. Movement from frame to frame is accumulated, so the output follows the head through the point where the input wraps. Half of the input movement is applied: a full input turn moves the output across half of its range, and the output is limited to ±400 around the SBUS center (992).
 * **Tilt** is passed through. After a center capture, it is offset so the captured position becomes the center.
 * `headtracker_pan_ratio`, `headtracker_tilt_ratio` and `headtracker_roll_ratio` scale movement around the center.
+* Pan and roll are Euler angles, which are poorly defined when you look nearly straight up or down, and are reported mirrored by 180° when the goggles are turned past vertical. Head trackers then flip pan and roll by about 180° in one frame. To keep the gimbal from swinging to an end stop:
+  * a pan or roll change of more than 45° between two frames is ignored, since no head turns that fast;
+  * pan and roll are held while tilt is more than 75° from center, or roll is more than 90° from center. When the head comes back, the net pan and roll change since the hold began is applied (if it is under 90°), so turning while looking up or down is not lost.
 * Frames that have the failsafe or signal-loss flag set, or an unknown end byte, are ignored. If no valid frame arrives for `MAX_HEADTRACKER_DATA_AGE_US`, the head tracker is reported as invalid and the SBUS output keeps the mixer servo values.
 
 ## SBUS HEADTRACKER CENTER mode
