@@ -266,7 +266,8 @@ static uint64_t bmp388CompensatePressure(uint32_t uncomp_pressure)
     partial_data2 = bmp388_cal.P10 * t_lin;
     partial_data3 = partial_data2 + (65536 * bmp388_cal.P9);
     partial_data4 = (partial_data3 * uncomp_pressure) / 8192;
-    partial_data5 = (partial_data4 * uncomp_pressure) / 512;
+    // The whole product overflows int64 at low pressure. Bosch's current code divides by 10 first, 16 does it with a shift
+    partial_data5 = (uncomp_pressure * (partial_data4 / 16)) / 32;
     partial_data6 = (int64_t)((uint64_t)uncomp_pressure * (uint64_t)uncomp_pressure);
     partial_data2 = (bmp388_cal.P11 * partial_data6) / 65536;
     partial_data3 = (partial_data2 * uncomp_pressure) / 128;

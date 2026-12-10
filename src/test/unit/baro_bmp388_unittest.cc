@@ -94,6 +94,20 @@ typedef struct {
 
 static const trimming_t sample = { 27772, 18638, -10, 878, -2023, 35, 0, 24476, 30501, -13, -10, 16545, 21, -60 };
 
+// Bosch's floating point compensation (bmp3.c with BMP3_FLOAT_COMPENSATION), in Pa
+static double floatPressure(const trimming_t &c, uint32_t up, uint32_t ut)
+{
+    const double d = ut - c.T1 * 256.0;
+    const double t = d * (c.T2 / 1073741824.0) + d * d * (c.T3 / 281474976710656.0);
+
+    const double out1 = c.P5 * 8.0 + t * (c.P6 / 64.0) + t * t * (c.P7 / 256.0) + t * t * t * (c.P8 / 32768.0);
+    const double out2 = up * ((c.P1 - 16384) / 1048576.0 + t * (c.P2 - 16384) / 536870912.0 +
+                              t * t * (c.P3 / 4294967296.0) + t * t * t * (c.P4 / 137438953472.0));
+    const double out3 = (double)up * up * (c.P9 / 281474976710656.0 + t * (c.P10 / 281474976710656.0)) +
+                        (double)up * up * up * (c.P11 / 36893488147419103232.0);
+    return out1 + out2 + out3;
+}
+
 static const uint32_t sampleUp = 7323488;
 static const uint32_t sampleUt = 9937920;           // 48.80 degC
 
@@ -140,4 +154,34 @@ TEST_F(BaroBmp388Test, AltitudeStepHasItsRealSize)
     EXPECT_EQ(100211, lower);
     const float altitudeCm = (powf((float)ground / 101325.0f, 0.190295f) - powf((float)lower / 101325.0f, 0.190295f)) * 4433000.0f;
     EXPECT_NEAR(8366.5f, altitudeCm, 1.0f);         // 1000 Pa below 1012 hPa
+}
+
+// About 1100 m above sea level at this temperature: Bosch's older code, which the driver had, overflowed int64 here
+TEST_F(BaroBmp388Test, LowPressureDoesNotOverflow)
+{
+    int32_t pressure, temperature;
+    measure(8105000, sampleUt, &pressure, &temperature);
+
+    EXPECT_NEAR(floatPressure(sample, 8105000, sampleUt), pressure, 1.5);     // truncation + integer vs float
+}
+
+TEST_F(BaroBmp388Test, MatchesTheFloatFormulaOverTheWholeRange)
+{
+    const uint32_t temperatures[] = { 8300000, 9000000, sampleUt };    // about 21, 33 and 49 degC
+    int checked = 0;
+
+    for (uint32_t ut : temperatures) {
+        for (uint32_t up = 5000000; up < (1 << 24); up += 20000) {
+            const double expected = floatPressure(sample, up, ut);
+            if (expected < 30000 || expected > 125000) {
+                continue;                               // outside the 300-1250 hPa the sensor covers
+            }
+            int32_t pressure, temperature;
+            measure(up, ut, &pressure, &temperature);
+            ASSERT_NEAR(expected, pressure, 1.5) << "up " << up << " ut " << ut;   // truncation + integer vs float
+            checked++;
+        }
+    }
+
+    EXPECT_GT(checked, 300);
 }
