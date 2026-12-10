@@ -86,6 +86,11 @@ void mspBaroReceiveNewData(uint8_t * bufferPtr, unsigned int dataSize)
 
     const mspSensorBaroDataMessage_t * pkt = (const mspSensorBaroDataMessage_t *)bufferPtr;
 
+    // A NaN or an absurd value passes the calibration's variance check, or overflows the altitude conversion
+    if (!(pkt->pressurePa > 0.0f && pkt->pressurePa < 200000.0f)) {
+        return;
+    }
+
     mspBaroPressure = pkt->pressurePa;
     mspBaroTemperature = pkt->temp;
     mspBaroLastUpdateMs = millis();
