@@ -201,6 +201,9 @@ static void icm426xxFifoStart(gyroDev_t *gyro, bool withAccAndTemp, uint8_t samp
     busDevice_t *dev = gyro->busDev;
     uint8_t intfConfig0Value;
 
+    // Only rate, range and mode may change while the sensors run ("Register values modification")
+    busWrite(dev, ICM42605_RA_PWR_MGMT0, 0);
+
     // Count in packets; the interrupt again at every sample while `samples` or more are queued,
     // so a read that fell behind catches up. Stream mode keeps the newest if it fills
     busRead(dev, ICM426XX_RA_INTF_CONFIG0, &intfConfig0Value);
@@ -209,8 +212,12 @@ static void icm426xxFifoStart(gyroDev_t *gyro, bool withAccAndTemp, uint8_t samp
     busWrite(dev, ICM426XX_RA_FIFO_CONFIG2, samples);
     busWrite(dev, ICM426XX_RA_FIFO_CONFIG3, 0);
     busWrite(dev, ICM426XX_RA_FIFO_CONFIG, ICM426XX_FIFO_MODE_STREAM);
-    icm426xxFifoFlush(gyro);
     busWrite(dev, ICM42605_RA_INT_SOURCE0, ICM426XX_FIFO_THS_INT1_EN);
+
+    busWrite(dev, ICM42605_RA_PWR_MGMT0, ICM42605_PWR_MGMT0_TEMP_DISABLE_OFF | ICM42605_PWR_MGMT0_ACCEL_MODE_LN | ICM42605_PWR_MGMT0_GYRO_MODE_LN);
+    // Valid gyro data 30 ms after it is turned on; the flush, a command, drops what came before
+    delay(30);
+    icm426xxFifoFlush(gyro);
 }
 
 static gyroFifoPacket_e icm426xxFifoParse(const uint8_t *packet, bool withAccAndTemp, int16_t *gyro, int16_t *acc, int16_t *temp)
