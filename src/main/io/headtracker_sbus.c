@@ -22,10 +22,11 @@
  * trainer output) on a UART assigned to FUNCTION_SBUS_HEADTRACKER. Three
  * configurable channels are used as pan, tilt and roll.
  *
- * Pan and roll are treated as wrapping (360 degree) inputs: frame-to-frame
- * deltas are accumulated so the output follows the head through the wrap
- * point. The "SBUS HEADTRACKER CENTER" mode captures the current head
- * position as the new center.
+ * Pan and roll are treated as wrapping (360 degree) inputs: each is taken
+ * relative to its captured center and unwrapped, so the output follows the
+ * head through the wrap point and returns to center when the head does.
+ * The "SBUS HEADTRACKER CENTER" mode captures the current head position as
+ * the new center.
  *
  * The decoded values feed the common head tracker device (used by the serial
  * gimbal) and are also written into the SBUS servo output frame when the
@@ -79,14 +80,12 @@
 // where they jump around even without a full flip, and while roll is more
 // than 90 degrees from center, which only happens when the goggles are
 // turned past vertical (upside down) and pan and roll are reported mirrored.
-// On the way out, the net change since the hold began is applied: flips on
-// the way in and out cancel, so that is the head's real turn while it was
-// held.
+// On the way out, pan and roll carry on from where the goggles then point.
 #define HEADTRACKER_SBUS_TILT_POLE_HOLD         (HEADTRACKER_SBUS_PAN_ROLL_PERIOD * 75 / 360)
 #define HEADTRACKER_SBUS_ROLL_INVERTED_HOLD     (HEADTRACKER_SBUS_PAN_ROLL_PERIOD / 4)
-// A net change bigger than this across a hold is not trusted (for example
-// after tilting over the top), and is dropped.
-#define HEADTRACKER_SBUS_POLE_MAX_NET_CHANGE    (HEADTRACKER_SBUS_PAN_ROLL_PERIOD / 4)
+// A jump is ignored for at most this many frames in a row; one that lasts
+// longer is real (for example after the input was lost for a while).
+#define HEADTRACKER_SBUS_MAX_REJECTED_FRAMES    10
 // Gap that marks the start of a new frame. SBUS frames are sent back to back
 // within a frame (120us/byte at 100000 baud, 60us at 200000) and are separated
 // by several milliseconds, so 500us is safe at both rates.
@@ -137,23 +136,19 @@ static uint8_t headTrackerSbusTrackedRollChannel;
 
 static uint16_t headTrackerSbusTiltCenter;
 static uint16_t headTrackerSbusRollCenter = HEADTRACKER_SBUS_CENTER_VALUE;
-// Keep the accumulated position separate from the bounded value sent to the
-// gimbal. Clamping this accumulator at the output limits would lose movement
-// and stop it returning to center after a large excursion.
 static int32_t headTrackerSbusPanOutput = HEADTRACKER_SBUS_CENTER_VALUE;
 static int32_t headTrackerSbusRollOutput = HEADTRACKER_SBUS_CENTER_VALUE;
-static uint16_t headTrackerSbusLastPanRaw;
-static uint16_t headTrackerSbusLastRollRaw;
-static int8_t headTrackerSbusPanScaleRemainder;
-static int8_t headTrackerSbusRollScaleRemainder;
+// Unwrapped pan and roll, in input counts from their center raw values
+static int32_t headTrackerSbusPanPosition;
+static int32_t headTrackerSbusRollPosition;
+static uint16_t headTrackerSbusPanCenterRaw = HEADTRACKER_SBUS_CENTER_VALUE;
 static bool headTrackerSbusPanRollTrackingInitialized;
 static bool headTrackerSbusPanRollSafetyResetPending;
+static bool headTrackerSbusPanRollHold;
+static uint8_t headTrackerSbusPanRollRejectedFrames;
 static bool headTrackerSbusCenterCaptured;
 static bool headTrackerSbusCenterCapturePending;
 static bool headTrackerSbusCenterModeActive;
-static bool headTrackerSbusPoleHold;
-static uint16_t headTrackerSbusPoleHoldPanRaw;
-static uint16_t headTrackerSbusPoleHoldRollRaw;
 
 
 static uint16_t headTrackerSbusCenteredValue(uint16_t value, uint16_t center)
@@ -173,71 +168,72 @@ static int32_t headTrackerSbusCircularDelta(uint16_t value, uint16_t center)
 }
 
 
-static uint16_t headTrackerSbusInitialPanRollOutput(uint16_t value)
+// Pan or roll position for a raw value, in input counts from its center,
+// unwrapped to the turn nearest the current position, so the output does
+// not jump when the head turns through the back.
+static int32_t headTrackerSbusUnwrappedPosition(uint16_t raw, uint16_t centerRaw, int32_t currentPosition)
 {
-    const int32_t circularDelta = headTrackerSbusCircularDelta(value, HEADTRACKER_SBUS_CENTER_VALUE);
-    return constrain(HEADTRACKER_SBUS_CENTER_VALUE + circularDelta / 2,
-        HEADTRACKER_SBUS_PAN_ROLL_OUT_MIN, HEADTRACKER_SBUS_PAN_ROLL_OUT_MAX);
-}
-
-// Accumulate half of the input movement: a full 360 degree input turn
-// (HEADTRACKER_SBUS_PAN_ROLL_PERIOD) maps to half the output range.
-static void headTrackerSbusAddPanRollDelta(int32_t delta, int32_t *output, int8_t *scaleRemainder)
-{
-    const int32_t scaledDelta = delta + *scaleRemainder;
-    const int32_t outputDelta = scaledDelta / 2;
-    *scaleRemainder = scaledDelta % 2;
-
-    // Bound the accumulator so continuous rotation in one direction cannot
-    // overflow it. The bound is far outside the output range.
-    *output = constrain(*output + outputDelta, -INT16_MAX, INT16_MAX);
-}
-
-static void headTrackerSbusAccumulatePanRoll(uint16_t value, uint16_t *lastRaw,
-    int32_t *output, int8_t *scaleRemainder)
-{
-    const int32_t delta = headTrackerSbusCircularDelta(value, *lastRaw);
-    *lastRaw = value;
-    if (ABS(delta) > HEADTRACKER_SBUS_PAN_ROLL_MAX_STEP) {
-        return;
+    const int32_t relative = headTrackerSbusCircularDelta(raw, centerRaw);
+    int32_t turns = (currentPosition - relative) / HEADTRACKER_SBUS_PAN_ROLL_PERIOD;
+    int32_t position = relative + turns * HEADTRACKER_SBUS_PAN_ROLL_PERIOD;
+    if (position - currentPosition > HEADTRACKER_SBUS_PAN_ROLL_HALF_PERIOD) {
+        position -= HEADTRACKER_SBUS_PAN_ROLL_PERIOD;
+    } else if (currentPosition - position > HEADTRACKER_SBUS_PAN_ROLL_HALF_PERIOD) {
+        position += HEADTRACKER_SBUS_PAN_ROLL_PERIOD;
     }
-    headTrackerSbusAddPanRollDelta(delta, output, scaleRemainder);
+    // Bound it so that continuous rotation in one direction cannot overflow.
+    return constrain(position, -INT16_MAX, INT16_MAX);
 }
 
+static void headTrackerSbusSetPanRollOutputs(void)
+{
+    // Half of the input movement: a full 360 degree input turn
+    // (HEADTRACKER_SBUS_PAN_ROLL_PERIOD) maps to half the output range.
+    headTrackerSbusPanOutput = HEADTRACKER_SBUS_CENTER_VALUE + headTrackerSbusPanPosition / 2;
+    headTrackerSbusRollOutput = HEADTRACKER_SBUS_CENTER_VALUE + headTrackerSbusRollPosition / 2;
+}
+
+static void headTrackerSbusRecenterPanRoll(void)
+{
+    headTrackerSbusPanCenterRaw = headTrackerSbusPanRaw;
+    headTrackerSbusRollCenter = headTrackerSbusRollRaw;
+    headTrackerSbusPanPosition = 0;
+    headTrackerSbusRollPosition = 0;
+}
+
+// Pan and roll are taken from where the goggles point, relative to the
+// captured center, not added up frame by frame. Whatever happens at the
+// extremes, looking back at the center gives the center again.
 static void headTrackerSbusUpdatePanRoll(void)
 {
     if (headTrackerSbusCenterCapturePending) {
         headTrackerSbusTiltCenter = headTrackerSbusTiltRaw;
-        headTrackerSbusRollCenter = headTrackerSbusRollRaw;
         headTrackerSbusCenterCaptured = true;
         headTrackerSbusCenterCapturePending = false;
-        headTrackerSbusPanOutput = HEADTRACKER_SBUS_CENTER_VALUE;
-        headTrackerSbusRollOutput = HEADTRACKER_SBUS_CENTER_VALUE;
-        headTrackerSbusLastPanRaw = headTrackerSbusPanRaw;
-        headTrackerSbusLastRollRaw = headTrackerSbusRollRaw;
-        headTrackerSbusPanScaleRemainder = 0;
-        headTrackerSbusRollScaleRemainder = 0;
+        headTrackerSbusRecenterPanRoll();
         headTrackerSbusPanRollTrackingInitialized = true;
-        headTrackerSbusPoleHold = false;
         headTrackerSbusPanRollSafetyResetPending = false;
+        headTrackerSbusPanRollHold = false;
+        headTrackerSbusPanRollRejectedFrames = 0;
+        headTrackerSbusSetPanRollOutputs();
         return;
     }
 
     if (!headTrackerSbusPanRollTrackingInitialized) {
-        headTrackerSbusLastPanRaw = headTrackerSbusPanRaw;
-        headTrackerSbusLastRollRaw = headTrackerSbusRollRaw;
         if (headTrackerSbusPanRollSafetyResetPending || headTrackerSbusCenterCaptured) {
-            headTrackerSbusPanOutput = HEADTRACKER_SBUS_CENTER_VALUE;
-            headTrackerSbusRollOutput = HEADTRACKER_SBUS_CENTER_VALUE;
+            headTrackerSbusRecenterPanRoll();
         } else {
-            headTrackerSbusPanOutput = headTrackerSbusInitialPanRollOutput(headTrackerSbusPanRaw);
-            headTrackerSbusRollOutput = headTrackerSbusInitialPanRollOutput(headTrackerSbusRollRaw);
+            // Before any center capture, the SBUS mid value is the center
+            headTrackerSbusPanCenterRaw = HEADTRACKER_SBUS_CENTER_VALUE;
+            headTrackerSbusRollCenter = HEADTRACKER_SBUS_CENTER_VALUE;
+            headTrackerSbusPanPosition = headTrackerSbusCircularDelta(headTrackerSbusPanRaw, HEADTRACKER_SBUS_CENTER_VALUE);
+            headTrackerSbusRollPosition = headTrackerSbusCircularDelta(headTrackerSbusRollRaw, HEADTRACKER_SBUS_CENTER_VALUE);
         }
-        headTrackerSbusPanScaleRemainder = 0;
-        headTrackerSbusRollScaleRemainder = 0;
         headTrackerSbusPanRollTrackingInitialized = true;
-        headTrackerSbusPoleHold = false;
         headTrackerSbusPanRollSafetyResetPending = false;
+        headTrackerSbusPanRollHold = false;
+        headTrackerSbusPanRollRejectedFrames = 0;
+        headTrackerSbusSetPanRollOutputs();
         return;
     }
 
@@ -245,34 +241,29 @@ static void headTrackerSbusUpdatePanRoll(void)
     const bool nearPole = ABS((int32_t)headTrackerSbusTiltRaw - tiltCenter) > HEADTRACKER_SBUS_TILT_POLE_HOLD;
     const bool inverted = ABS(headTrackerSbusCircularDelta(headTrackerSbusRollRaw, headTrackerSbusRollCenter)) > HEADTRACKER_SBUS_ROLL_INVERTED_HOLD;
     if (nearPole || inverted) {
-        // Remember where the hold began and keep following the raw values,
-        // but do not move the outputs.
-        if (!headTrackerSbusPoleHold) {
-            headTrackerSbusPoleHold = true;
-            headTrackerSbusPoleHoldPanRaw = headTrackerSbusLastPanRaw;
-            headTrackerSbusPoleHoldRollRaw = headTrackerSbusLastRollRaw;
-        }
-        headTrackerSbusLastPanRaw = headTrackerSbusPanRaw;
-        headTrackerSbusLastRollRaw = headTrackerSbusRollRaw;
-        return;
-    }
-    if (headTrackerSbusPoleHold) {
-        headTrackerSbusPoleHold = false;
-        const int32_t panNet = headTrackerSbusCircularDelta(headTrackerSbusPanRaw, headTrackerSbusPoleHoldPanRaw);
-        const int32_t rollNet = headTrackerSbusCircularDelta(headTrackerSbusRollRaw, headTrackerSbusPoleHoldRollRaw);
-        if (ABS(panNet) <= HEADTRACKER_SBUS_POLE_MAX_NET_CHANGE && ABS(rollNet) <= HEADTRACKER_SBUS_POLE_MAX_NET_CHANGE) {
-            headTrackerSbusAddPanRollDelta(panNet, &headTrackerSbusPanOutput, &headTrackerSbusPanScaleRemainder);
-            headTrackerSbusAddPanRollDelta(rollNet, &headTrackerSbusRollOutput, &headTrackerSbusRollScaleRemainder);
-        }
-        headTrackerSbusLastPanRaw = headTrackerSbusPanRaw;
-        headTrackerSbusLastRollRaw = headTrackerSbusRollRaw;
+        // Pan and roll are not meaningful here: keep the outputs where they are
+        headTrackerSbusPanRollHold = true;
         return;
     }
 
-    headTrackerSbusAccumulatePanRoll(headTrackerSbusPanRaw, &headTrackerSbusLastPanRaw,
-        &headTrackerSbusPanOutput, &headTrackerSbusPanScaleRemainder);
-    headTrackerSbusAccumulatePanRoll(headTrackerSbusRollRaw, &headTrackerSbusLastRollRaw,
-        &headTrackerSbusRollOutput, &headTrackerSbusRollScaleRemainder);
+    const int32_t panPosition = headTrackerSbusUnwrappedPosition(headTrackerSbusPanRaw, headTrackerSbusPanCenterRaw, headTrackerSbusPanPosition);
+    const int32_t rollPosition = headTrackerSbusUnwrappedPosition(headTrackerSbusRollRaw, headTrackerSbusRollCenter, headTrackerSbusRollPosition);
+    const bool implausibleStep = ABS(panPosition - headTrackerSbusPanPosition) > HEADTRACKER_SBUS_PAN_ROLL_MAX_STEP ||
+        ABS(rollPosition - headTrackerSbusRollPosition) > HEADTRACKER_SBUS_PAN_ROLL_MAX_STEP;
+
+    // Coming out of a hold, the head may have turned since: take the new
+    // position as it is. Otherwise a jump too fast for a head is a flip and
+    // is ignored, unless it lasts, as after the input was lost for a while.
+    if (!headTrackerSbusPanRollHold && implausibleStep &&
+        ++headTrackerSbusPanRollRejectedFrames <= HEADTRACKER_SBUS_MAX_REJECTED_FRAMES) {
+        return;
+    }
+
+    headTrackerSbusPanRollHold = false;
+    headTrackerSbusPanRollRejectedFrames = 0;
+    headTrackerSbusPanPosition = panPosition;
+    headTrackerSbusRollPosition = rollPosition;
+    headTrackerSbusSetPanRollOutputs();
 }
 
 static uint16_t headTrackerSbusApplyMovementRatio(int32_t value, float ratio, uint16_t minimum, uint16_t maximum)
