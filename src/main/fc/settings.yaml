@@ -4844,6 +4844,11 @@ groups:
       type: bool
       default_value: ON
       field: sbus_inverted
+    - name: headtracker_center_on_any_flip
+      description: "With the SBUS and RX_CHANNELS head trackers, SBUS HEADTRACKER CENTER takes the center each time the mode changes, when it is switched off as well as on, so every flip of a toggle switch recenters. OFF: only when it is switched on"
+      type: bool
+      default_value: OFF
+      field: center_on_any_flip
     - name: headtracker_sbus_dji_g3_fix
       description: "Ignore the 180 degree pan and roll flips that head trackers such as the DJI Goggles 3 report near straight up or down, and hold pan and roll while tilt is over 75 degrees from center or the goggles are upside down"
       type: bool

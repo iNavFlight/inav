@@ -86,6 +86,7 @@ typedef struct headTrackerConfig_s {
     bool sbus_fast;             // 200000 baud SBUS input
     bool sbus_dji_g3_fix;       // Ignore pan/roll flips near straight up/down
     bool sbus_inverted;         // SBUS UART inverted (standard SBUS); OFF for non-inverted input
+    bool center_on_any_flip;    // SBUS HEADTRACKER CENTER recenters when switched off too
 } headTrackerConfig_t;
 
 #ifdef USE_HEADTRACKER

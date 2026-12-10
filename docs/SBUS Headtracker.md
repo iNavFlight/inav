@@ -12,7 +12,7 @@ The decoded pan, tilt and roll are used in two ways:
 1. In the **Ports** tab, enable `SBUS Headtracker` on a free hardware UART, with no other function on it. Software serial and USB VCP cannot receive SBUS, and on RP2350 neither can the PIO UARTs (UART3 and UART4); the CLI refuses them, and the head tracker does not start on such a port. The baud rate shown there is not used.
 2. In the **Configuration** tab, set the head tracker type to `SBUS` and pick the SBUS channels that carry pan, tilt and roll.
 3. Save and reboot.
-4. Optional: in the **Modes** tab, assign `SBUS HEADTRACKER CENTER` to a switch. Switching it on makes the current head position the center. If the input is lost at that moment, the center is taken as soon as it returns.
+4. Optional: in the **Modes** tab, assign `SBUS HEADTRACKER CENTER` to a switch. Switching it on makes the current head position the center. If the input is lost at that moment, the center is taken as soon as it returns. With `headtracker_center_on_any_flip` ON, switching it off takes the center too, so each flip of a toggle switch recenters.
 
 ## Head tracking from receiver channels
 

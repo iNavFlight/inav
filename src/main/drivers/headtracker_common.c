@@ -53,6 +53,7 @@ PG_RESET_TEMPLATE(headTrackerConfig_t, headTrackerConfig,
     .sbus_fast = SETTING_HEADTRACKER_SBUS_FAST_DEFAULT,
     .sbus_dji_g3_fix = SETTING_HEADTRACKER_SBUS_DJI_G3_FIX_DEFAULT,
     .sbus_inverted = SETTING_HEADTRACKER_SBUS_INVERTED_DEFAULT,
+    .center_on_any_flip = SETTING_HEADTRACKER_CENTER_ON_ANY_FLIP_DEFAULT,
 );
 
 static headTrackerDevice_t *commonHeadTrackerDevice = NULL;
