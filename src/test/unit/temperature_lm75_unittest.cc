@@ -389,3 +389,127 @@ TEST_F(Lm75Async, BusBusyForTooLongGivesUpOnTheSensor)
     EXPECT_EQ(3, started[0]);
     EXPECT_EQ(320, value(SLOT_CHIP_3));
 }
+
+TEST_F(Lm75Async, BusFreedAfterTheDeadlineDoesNotStartALateRead)
+{
+    setResponse(0, 21, 0x00);
+    setResponse(3, 32, 0x00);
+    fakeBusTaken = true;
+
+    wake();
+    temperatureUpdate();                    // 0 ms
+    fakeMillis += 10;
+    temperatureUpdate();                    // 10 ms
+    fakeMillis += 10;
+    temperatureUpdate();                    // 20 ms, the last try
+    EXPECT_EQ(3, refusedStarts);
+    EXPECT_TRUE(valid(SLOT_CHIP_0));        // still waiting
+
+    fakeMillis += 10;
+    fakeBusTaken = false;                   // the bus is free again, but the time is up
+    temperatureUpdate();                    // 30 ms
+    EXPECT_FALSE(valid(SLOT_CHIP_0));
+    EXPECT_EQ(200, value(SLOT_CHIP_0));
+    EXPECT_EQ(3, refusedStarts);
+
+    park();                                 // the round went on with the next sensor
+    ASSERT_EQ(1u, started.size());
+    EXPECT_EQ(3, started[0]);
+    EXPECT_EQ(320, value(SLOT_CHIP_3));
+}
+
+TEST_F(Lm75Async, SlotMovedToAnotherChipDuringTheTransferDropsTheResult)
+{
+    setResponse(0, 25, 0x00);
+    fakeBusyPolls = 3;             // the starting run takes the first one
+
+    wake();
+    temperatureUpdate();
+    ASSERT_EQ(1u, started.size());
+    EXPECT_EQ(0, started[0]);
+
+    tempSensorConfigMutable(SLOT_CHIP_0)->address = 3;      // the configurator edits the slot
+
+    temperatureUpdate();
+    temperatureUpdate();
+    EXPECT_EQ(0, fakePendingChip);          // the transfer of the old chip is still waited for
+    temperatureUpdate();
+    EXPECT_EQ(-1, fakePendingChip);
+    EXPECT_FALSE(valid(SLOT_CHIP_0));       // chip 0 answered 25.0 C, it is not the slot's sensor any more
+    EXPECT_EQ(200, value(SLOT_CHIP_0));
+
+    park();
+    wake();
+    park();                                 // the next round reads the slot's new chip
+    EXPECT_TRUE(valid(SLOT_CHIP_0));
+    EXPECT_EQ(300, value(SLOT_CHIP_0));
+}
+
+TEST_F(Lm75Async, SlotDisabledDuringTheTransferDropsTheResult)
+{
+    setResponse(0, 25, 0x00);
+    fakeBusyPolls = 1;
+
+    wake();
+    temperatureUpdate();
+    ASSERT_EQ(1u, started.size());
+
+    tempSensorConfigMutable(SLOT_CHIP_0)->type = TEMP_SENSOR_NONE;
+
+    temperatureUpdate();
+    temperatureUpdate();
+    EXPECT_EQ(-1, fakePendingChip);
+    EXPECT_FALSE(valid(SLOT_CHIP_0));
+    EXPECT_EQ(200, value(SLOT_CHIP_0));
+}
+
+TEST_F(Lm75Async, SlotChangedWhileTheStartIsRefusedIsNotStarted)
+{
+    setResponse(0, 25, 0x00);
+    fakeBusTaken = true;
+
+    wake();
+    temperatureUpdate();
+    EXPECT_EQ(1, refusedStarts);
+
+    tempSensorConfigMutable(SLOT_CHIP_0)->address = 5;      // no chip was detected there
+    fakeBusTaken = false;
+    fakeMillis += 10;
+
+    park();
+    EXPECT_EQ(1, refusedStarts);
+    ASSERT_EQ(1u, started.size());          // only the other slot was read, chip 0 never
+    EXPECT_EQ(3, started[0]);
+    EXPECT_FALSE(valid(SLOT_CHIP_0));
+    EXPECT_EQ(200, value(SLOT_CHIP_0));
+}
+
+TEST_F(Lm75Async, TheDeadlineSurvivesAWrapOfTheMillisecondCounter)
+{
+    // Walk the clock up in steps the task's own sleep can follow, a round is run and parked after each
+    fakeMillis = 0x60000000;
+    park();
+    fakeMillis = 0xC0000000;
+    park();
+    fakeMillis = UINT32_MAX - 110;
+    park();
+    started.clear();
+
+    setResponse(0, 21, 0x00);
+    fakeBusTaken = true;
+    wake();                                 // the round starts 9 ms before the counter wraps
+
+    temperatureUpdate();                    // 0 ms
+    fakeMillis += 10;
+    temperatureUpdate();                    // 10 ms, the counter has wrapped
+    EXPECT_LT(fakeMillis, 10u);
+    EXPECT_EQ(2, refusedStarts);
+    EXPECT_TRUE(valid(SLOT_CHIP_0));        // not given up early
+
+    fakeBusTaken = false;
+    fakeMillis += 10;
+    temperatureUpdate();                    // 20 ms, still inside the window
+    park();
+    EXPECT_TRUE(valid(SLOT_CHIP_0));
+    EXPECT_EQ(210, value(SLOT_CHIP_0));
+}

@@ -197,8 +197,29 @@ static bool temperatureUpdateValueValid;
 
 // Protothread state: locals do not survive a wait, so the sensor being read lives here
 static temperatureDev_t *temperatureUpdateDev;
+static timeMs_t temperatureUpdateStartMs;
 static bool temperatureUpdateStarted;
 static bool temperatureUpdateBusError;
+
+// The slot can be reconfigured over MSP while its read waits, the chip selected
+// before the wait may no longer be its sensor
+static bool lm75SlotStillSelected(void)
+{
+    const tempSensorConfig_t *configSlot = tempSensorConfig(temperatureUpdateSensorIndex);
+    return (configSlot->type == TEMP_SENSOR_LM75) && (configSlot->address < 8) && (lm75Dev + configSlot->address == temperatureUpdateDev);
+}
+
+// One attempt to start the read. Returns true when there is nothing left to wait
+// for: the read was started, or it was given up (temperatureUpdateStarted stays
+// false). The time is checked before the bus is asked, a start never comes late.
+static bool lm75StartAttempt(void)
+{
+    if (!lm75SlotStillSelected() || ((millis() - temperatureUpdateStartMs) > LM75_BUS_WAIT_MS)) {
+        return true;
+    }
+    temperatureUpdateStarted = temperatureUpdateDev->readStart(temperatureUpdateDev);
+    return temperatureUpdateStarted;
+}
 #endif
 
 #ifdef DS18B20_DRIVER_AVAILABLE
@@ -241,10 +262,13 @@ PROTOTHREAD(temperatureUpdate)
                     temperatureUpdateDev = lm75Dev + configSlot->address;
                     if (temperatureUpdateDev->readStart) {
                         // Start the read, the transfer runs in the background and is parsed on a later run
-                        ptWaitTimeout((temperatureUpdateStarted = temperatureUpdateDev->readStart(temperatureUpdateDev)), LM75_BUS_WAIT_MS);
+                        temperatureUpdateStartMs = millis();
+                        temperatureUpdateStarted = false;
+                        ptWait(lm75StartAttempt());
                         if (temperatureUpdateStarted) {
+                            // A started transfer is always waited for, its result is dropped when the slot changed
                             ptWait(!busIsBusy(temperatureUpdateDev->busDev, &temperatureUpdateBusError));
-                            if (!temperatureUpdateBusError && temperatureUpdateDev->read(temperatureUpdateDev, &tempSensorValue[temperatureUpdateSensorIndex])) {
+                            if (!temperatureUpdateBusError && lm75SlotStillSelected() && temperatureUpdateDev->read(temperatureUpdateDev, &tempSensorValue[temperatureUpdateSensorIndex])) {
                                 temperatureUpdateValueValid = true;
                             }
                         }

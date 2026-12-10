@@ -189,10 +189,17 @@ of a blocked CPU for the length of the transfer; on the synchronous platforms
 the start call completes the transfer and the sensor is parsed on the same
 run. A start refused because another device holds the bus is retried on the
 following runs while no more than 20 ms have passed, which at the 10 ms task
-period means the run after 20 ms gives up; after that, and after a failed
-transfer (NACK, bus error), the sensor is reported invalid for this round and
-keeps its last value. The 100 ms pause between two rounds is unchanged, a
-round itself is one task run longer for every LM75 read.
+period means the run after 20 ms gives up without asking the bus again; after
+that, and after a failed transfer (NACK, bus error), the sensor is reported
+invalid for this round and keeps its last value. The 100 ms pause between two
+rounds is unchanged, a round itself is one task run longer for every LM75
+read.
+
+A slot can be reconfigured over MSP while its read waits. The task checks the
+slot again before every retry of a refused start and before it parses: when
+the slot no longer points at the chip being read, a transfer already on the
+bus is still waited for, its result is dropped and the slot is reported
+invalid for this round. The new configuration is read on the next round.
 
 The wait for the end of a transfer has no timeout of its own: `busIsBusy()`
 runs the stuck detection described above, which at one look per 10 ms clears
