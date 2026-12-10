@@ -68,6 +68,9 @@ typedef enum {
     MAG_CAL_UPDATE_SAVED,       // the last side is done and a new calibration saved
 } magCalUpdate_e;
 
+// Also mag_learn's: it collects only armed and resets on arming, the calibration runs only disarmed
+extern int16_t magCalSamples[MAG_CAL_SIDES * MAG_CAL_BINS_PER_SIDE][XYZ_AXIS_COUNT];
+
 // sidesRequired 0 means all six, so a setting added at the end of a stored record reads as all of them
 void magCalibrationStart(uint8_t sidesRequired);
 void magCalibrationCancel(void);

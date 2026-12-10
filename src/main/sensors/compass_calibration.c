@@ -51,7 +51,7 @@
 static magCalStatus_t status = { .side = -1, .binsPerSide = MAG_CAL_BINS_PER_SIDE, .binsForSide = MAG_CAL_BINS_FOR_SIDE };
 STATIC_ASSERT(sizeof(magCalStatus_t) == 10, magCalStatus_t_size);
 // One sample per bin, read only where its bit is set: FASTRAM is not cleared at boot on every MCU
-STATIC_FASTRAM int16_t calSamples[MAG_CAL_SIDES * MAG_CAL_BINS_PER_SIDE][XYZ_AXIS_COUNT];
+FASTRAM int16_t magCalSamples[MAG_CAL_SIDES * MAG_CAL_BINS_PER_SIDE][XYZ_AXIS_COUNT];
 static uint16_t calBins[MAG_CAL_SIDES];
 static timeUs_t lastSampleAt;
 static timeUs_t restingSince;
@@ -134,14 +134,14 @@ static void magCalSolve(void)
     for (int side = 0; side < MAG_CAL_SIDES; side++) {
         for (int bin = 0; bin < MAG_CAL_BINS_PER_SIDE; bin++) {
             if (calBins[side] & BIT(bin)) {
-                memmove(calSamples[count++], calSamples[side * MAG_CAL_BINS_PER_SIDE + bin], sizeof(calSamples[0]));
+                memmove(magCalSamples[count++], magCalSamples[side * MAG_CAL_BINS_PER_SIDE + bin], sizeof(magCalSamples[0]));
             }
         }
     }
 
     ellipsoidFit_t fit;
     const bool full = __builtin_popcount(status.sidesDone) >= MAG_CAL_FULL_FIT_SIDES;
-    if (!ellipsoidFitSolve((const int16_t (*)[XYZ_AXIS_COUNT])calSamples, count, full, &fit)) {
+    if (!ellipsoidFitSolve((const int16_t (*)[XYZ_AXIS_COUNT])magCalSamples, count, full, &fit)) {
         magCalFinish(MAG_CAL_FAIL_FIT);
         return;
     }
@@ -224,7 +224,7 @@ magCalUpdate_e magCalibrationUpdate(timeUs_t currentTimeUs, const int16_t raw[XY
         return MAG_CAL_UPDATE_NONE;
     }
     calBins[side] |= BIT(bin);
-    memcpy(calSamples[side * MAG_CAL_BINS_PER_SIDE + bin], raw, sizeof(calSamples[0]));
+    memcpy(magCalSamples[side * MAG_CAL_BINS_PER_SIDE + bin], raw, sizeof(magCalSamples[0]));
     lastSampleAt = currentTimeUs;
     status.sideBins++;
 

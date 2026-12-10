@@ -36,8 +36,9 @@ const int16_t kTrueZero[3] = {120, -310, 75};
 struct Sim {
     float radius = 450.0f;                  // field magnitude in raw counts
     float axisScale[3] = {1.0f, 1.0f, 1.0f};
+    float softIron[3] = {0.0f, 0.0f, 0.0f};    // off-diagonal terms of the sensor matrix: xy, xz, yz
     int16_t storedZero[3];
-    int16_t gain[3];
+    int16_t gain[6];                        // xx, yy, zz, xy, xz, yz as compassUpdate passes it
     std::function<void(int, float[3])> interference;
     uint32_t seed = 12345;
     int sample = 0;
@@ -50,10 +51,12 @@ struct Sim {
         setGainFromScale();
     }
 
+    // What a calibration that got everything right stores: G = radius * sensor matrix
     void setGainFromScale(float wrong = 1.0f)
     {
         for (int i = 0; i < 3; i++) {
             gain[i] = lrintf(radius * axisScale[i] * wrong);
+            gain[3 + i] = lrintf(radius * softIron[i] * wrong);
         }
     }
 
@@ -79,12 +82,21 @@ struct Sim {
         }
         sample++;
 
+        float field[3];
+        for (int i = 0; i < 3; i++) {
+            field[i] = m[i][0] * b[0] + m[i][1] * b[1] + m[i][2] * b[2];
+        }
+        const float sensor[3][3] = {
+            {axisScale[0], softIron[0], softIron[1]},
+            {softIron[0], axisScale[1], softIron[2]},
+            {softIron[1], softIron[2], axisScale[2]},
+        };
         int16_t raw[3];
         float body[3];
         for (int i = 0; i < 3; i++) {
-            const float field = m[i][0] * b[0] + m[i][1] * b[1] + m[i][2] * b[2];
-            raw[i] = lrintf(axisScale[i] * field + kTrueZero[i] + extra[i] + noise());
-            body[i] = (raw[i] - storedZero[i]) * 1024.0f / gain[i];
+            const float sensed = sensor[i][0] * field[0] + sensor[i][1] * field[1] + sensor[i][2] * field[2];
+            raw[i] = lrintf(sensed + kTrueZero[i] + extra[i] + noise());
+            body[i] = (raw[i] - storedZero[i]) * 1024.0f / gain[i];     // only binned by direction
         }
         magLearnAddSample(body, raw);
     }
@@ -204,6 +216,79 @@ TEST_F(CompassLearnTest, UnequalAxisGainsAreScaledOut)
     for (int axis = 0; axis < 3; axis++) {
         EXPECT_LE(abs(sim.storedZero[axis] - kTrueZero[axis]), 5);
     }
+}
+
+// The guided calibration stores the cross terms of the soft iron: the samples are scaled by the whole matrix
+TEST_F(CompassLearnTest, SoftIronIsScaledOutWithTheCrossTerms)
+{
+    Sim sim;
+    sim.axisScale[1] = 0.95f;
+    sim.axisScale[2] = 1.06f;
+    sim.softIron[0] = 0.06f;
+    sim.softIron[1] = -0.04f;
+    sim.softIron[2] = 0.05f;
+    sim.setGainFromScale();
+    sim.flyFlightsAndSave(3);
+
+    for (int axis = 0; axis < 3; axis++) {
+        EXPECT_LE(abs(sim.storedZero[axis] - kTrueZero[axis]), 5);
+    }
+}
+
+// One flight's step goes back to raw counts through the whole matrix, not only its diagonal
+TEST_F(CompassLearnTest, StepIsTurnedBackWithTheCrossTerms)
+{
+    Sim sim;
+    sim.softIron[0] = 0.15f;
+    sim.softIron[1] = -0.10f;
+    sim.softIron[2] = 0.12f;
+    sim.setGainFromScale();
+    sim.flyCircuits(30);
+    sim.evaluate();
+
+    EXPECT_EQ(MAG_LEARN_SAVE_DUE, magLearnStatus.flags);
+    EXPECT_LE(abs(sim.error(X)), 6);
+    EXPECT_LE(abs(sim.error(Y)), 6);
+}
+
+TEST_F(CompassLearnTest, WithoutTheCrossTermsSoftIronIsNoSphere)
+{
+    Sim sim;
+    sim.softIron[0] = 0.06f;
+    sim.softIron[1] = -0.04f;
+    sim.softIron[2] = 0.05f;
+    sim.setGainFromScale();
+    sim.flyCircuits(30);
+    sim.evaluate();
+    const uint16_t spreadWithMatrix = magLearnStatus.spread;
+
+    sim.gain[3] = sim.gain[4] = sim.gain[5] = 0;
+    sim.evaluate();
+
+    EXPECT_GT(magLearnStatus.spread, 2 * spreadWithMatrix);
+}
+
+// As compassUpdate does, a matrix with no inverse is applied as its diagonal
+TEST_F(CompassLearnTest, SingularMatrixLearnsAsDiagonal)
+{
+    Sim sim;
+    sim.flyCircuits(30);
+    sim.evaluate();
+    const magLearnStatus_t diagonal = magLearnStatus;
+
+    sim.gain[3] = sim.gain[0];      // with yy == xx, xz == yz == 0 the determinant is 0
+    sim.gain[1] = sim.gain[0];
+    sim.evaluate();
+    const magLearnStatus_t singular = magLearnStatus;
+    sim.gain[3] = 0;
+    sim.evaluate();
+
+    EXPECT_EQ(magLearnStatus.flags, singular.flags);
+    EXPECT_EQ(magLearnStatus.spread, singular.spread);
+    for (int axis = 0; axis < 3; axis++) {
+        EXPECT_EQ(magLearnStatus.delta[axis], singular.delta[axis]);
+    }
+    EXPECT_EQ(MAG_LEARN_SAVE_DUE, diagonal.flags);
 }
 
 TEST_F(CompassLearnTest, StraightLegIsNotEnough)

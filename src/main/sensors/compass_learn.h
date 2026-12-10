@@ -64,6 +64,7 @@ extern magLearnStatus_t magLearnStatus;
 
 void magLearnReset(void);
 void magLearnAddSample(const float bodyField[XYZ_AXIS_COUNT], const int16_t raw[XYZ_AXIS_COUNT]);
-void magLearnEvaluate(const int16_t zero[XYZ_AXIS_COUNT], const int16_t gain[XYZ_AXIS_COUNT]);
+// gain: the gain matrix G in raw counts as xx, yy, zz, xy, xz, yz (maggain, then the cross terms or zeros)
+void magLearnEvaluate(const int16_t zero[XYZ_AXIS_COUNT], const int16_t gain[6]);
 
 #endif

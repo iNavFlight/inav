@@ -455,6 +455,21 @@ static void compassDetectOrientation(const float zero[XYZ_AXIS_COUNT])
     DEBUG_SET(DEBUG_MAG_CALIB, 0, lrintf(confidence * 100.0f));
 }
 
+#ifdef USE_MAG_LEARN
+// The gain matrix G as xx, yy, zz, xy, xz, yz: maggain on the diagonal, maggain_xy/xz/yz off it (0 without them)
+static void compassGainMatrix(int16_t g[6])
+{
+    for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+        g[axis] = compassConfig()->magGain[axis];
+#ifdef USE_MAG_GUIDED_CAL
+        g[3 + axis] = compassConfig()->magGainCross[axis];
+#else
+        g[3 + axis] = 0;
+#endif
+    }
+}
+#endif
+
 #ifdef USE_MAG_GUIDED_CAL
 // calibrated = 1024 * inverse(G) * (raw - magzero), G the gain matrix: maggain on the diagonal, maggain_xy/xz/yz off it
 static void compassApplyCalibration(void)
@@ -483,6 +498,13 @@ static void compassApplyCalibration(void)
 #endif
 
 #ifdef USE_MAG_LEARN
+static void compassLearnEvaluate(void)
+{
+    int16_t gain[6];
+    compassGainMatrix(gain);
+    magLearnEvaluate(compassConfig()->magZero.raw, gain);
+}
+
 static void compassLearnUpdate(timeUs_t currentTimeUs)
 {
     static bool learnArmed;
@@ -490,7 +512,7 @@ static void compassLearnUpdate(timeUs_t currentTimeUs)
     static timeUs_t lastFitAt;
 
     // A calibration, or mag_learn turned off, while armed spoils what the flight collected up to then
-    const bool canLearn = compassConfig()->magLearn && calStartedAt == 0 && STATE(COMPASS_CALIBRATED);
+    const bool canLearn = compassConfig()->magLearn && !compassIsCalibrating() && STATE(COMPASS_CALIBRATED);
 
     if (ARMING_FLAG(ARMED)) {
         if (!learnArmed || !canLearn) {
@@ -511,7 +533,7 @@ static void compassLearnUpdate(timeUs_t currentTimeUs)
         // Refit about once a second so the blackbox shows the estimate and the checks evolving
         if (cmpTimeUs(currentTimeUs, lastFitAt) >= 1000000) {
             lastFitAt = currentTimeUs;
-            magLearnEvaluate(compassConfig()->magZero.raw, compassConfig()->magGain);
+            compassLearnEvaluate();
         }
     } else if (learnArmed) {
         learnArmed = false;
@@ -533,7 +555,7 @@ static void compassLearnUpdate(timeUs_t currentTimeUs)
             magLearnStatus.flags = (magLearnStatus.flags & ~MAG_LEARN_SAVE_DUE) | MAG_LEARN_DISARMED_FLYING;
             return;
         }
-        magLearnEvaluate(compassConfig()->magZero.raw, compassConfig()->magGain);
+        compassLearnEvaluate();
         if (magLearnStatus.flags & MAG_LEARN_SAVE_DUE) {
             for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
                 compassConfigMutable()->magZero.raw[axis] = constrain(compassConfig()->magZero.raw[axis] + magLearnStatus.delta[axis], INT16_MIN, INT16_MAX);

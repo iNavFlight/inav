@@ -25,15 +25,22 @@
 #include "build/build_config.h"
 
 #include "common/bitarray.h"
+#include "common/ellipsoid_fit.h"
 #include "common/maths.h"
 #include "common/utils.h"
 
+#include "sensors/compass_calibration.h"
 #include "sensors/compass_learn.h"
 
 magLearnStatus_t magLearnStatus;
 
 // Read only where magLearnFilled is set: AT32 startup leaves FASTRAM uncleared
+#ifdef USE_MAG_GUIDED_CAL
+STATIC_ASSERT(sizeof(magCalSamples) >= sizeof(int16_t[MAG_LEARN_BINS][XYZ_AXIS_COUNT]), magLearnSample_fits);
+static int16_t (*const magLearnSample)[XYZ_AXIS_COUNT] = magCalSamples;
+#else
 STATIC_FASTRAM int16_t magLearnSample[MAG_LEARN_BINS][XYZ_AXIS_COUNT];
+#endif
 static BITARRAY_DECLARE(magLearnFilled, MAG_LEARN_BINS);
 static uint16_t magLearnHeadingsSeen;
 
@@ -69,8 +76,9 @@ void magLearnAddSample(const float bodyField[XYZ_AXIS_COUNT], const int16_t raw[
     }
 }
 
-// Scaled by maggain like magADC, so the axes weigh alike and the sphere has radius 1024 while the gains hold
-static void magLearnPass(const float centre[XYZ_AXIS_COUNT], const int16_t gain[XYZ_AXIS_COUNT],
+// Scaled by the calibration like magADC, so the axes weigh alike and the sphere has radius 1024 while it holds.
+// scale is 1024 * inverse(G) when G has cross terms, NULL for the arithmetic of a diagonal G
+static void magLearnPass(const float centre[XYZ_AXIS_COUNT], const int16_t gain[XYZ_AXIS_COUNT], const float *scale,
                          sensorCalibrationState_t *fit, float *radius, float *variance)
 {
     float sum = 0.0f;
@@ -78,8 +86,18 @@ static void magLearnPass(const float centre[XYZ_AXIS_COUNT], const int16_t gain[
     for (int bin = 0; bin < MAG_LEARN_BINS; bin++) {
         if (bitArrayGet(magLearnFilled, bin)) {
             float v[XYZ_AXIS_COUNT];
-            for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
-                v[axis] = (magLearnSample[bin][axis] - centre[axis]) * 1024 / gain[axis];
+            if (scale) {
+                float d[XYZ_AXIS_COUNT];
+                for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+                    d[axis] = magLearnSample[bin][axis] - centre[axis];
+                }
+                v[X] = scale[0] * d[X] + scale[3] * d[Y] + scale[4] * d[Z];
+                v[Y] = scale[3] * d[X] + scale[1] * d[Y] + scale[5] * d[Z];
+                v[Z] = scale[4] * d[X] + scale[5] * d[Y] + scale[2] * d[Z];
+            } else {
+                for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+                    v[axis] = (magLearnSample[bin][axis] - centre[axis]) * 1024 / gain[axis];
+                }
             }
             if (fit) {
                 sensorCalibrationPushSampleForOffsetCalculation(fit, v);
@@ -93,7 +111,7 @@ static void magLearnPass(const float centre[XYZ_AXIS_COUNT], const int16_t gain[
     *variance = sumSq / magLearnStatus.sectors - sq(*radius);
 }
 
-void magLearnEvaluate(const int16_t zero[XYZ_AXIS_COUNT], const int16_t gain[XYZ_AXIS_COUNT])
+void magLearnEvaluate(const int16_t zero[XYZ_AXIS_COUNT], const int16_t gain[6])
 {
     uint16_t flags = magLearnStatus.flags & ~MAG_LEARN_CHECK_FLAGS;
     if (magLearnStatus.sectors < MAG_LEARN_MIN_SECTORS) {
@@ -107,6 +125,11 @@ void magLearnEvaluate(const int16_t zero[XYZ_AXIS_COUNT], const int16_t gain[XYZ
         return;
     }
 
+    // Cross terms set by the guided calibration; a singular matrix is applied as diagonal, as compassUpdate does
+    float scaleMatrix[6];
+    const float g[6] = { gain[0], gain[1], gain[2], gain[3], gain[4], gain[5] };
+    const float *scale = (gain[3] || gain[4] || gain[5]) && symmetric3x3Inverse(g, 1024.0f, scaleMatrix) != 0.0f ? scaleMatrix : NULL;
+
     float centre[XYZ_AXIS_COUNT];
     for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
         centre[axis] = zero[axis];
@@ -114,7 +137,7 @@ void magLearnEvaluate(const int16_t zero[XYZ_AXIS_COUNT], const int16_t gain[XYZ
     sensorCalibrationState_t fit;
     sensorCalibrationResetState(&fit);
     float radius, variance;
-    magLearnPass(centre, gain, &fit, &radius, &variance);
+    magLearnPass(centre, gain, scale, &fit, &radius, &variance);
 
     // Pulls the fit toward the stored offset: a direction the flight never swept (the vertical, in level turns) keeps it
     const float ridge = (fit.XtX[X][X] + fit.XtX[Y][Y] + fit.XtX[Z][Z]) / 64.0f;
@@ -123,10 +146,16 @@ void magLearnEvaluate(const int16_t zero[XYZ_AXIS_COUNT], const int16_t gain[XYZ
     }
     float step[XYZ_AXIS_COUNT];
     sensorCalibrationSolveForOffset(&fit, step);
+    // Back to raw counts: raw - magzero = G * magADC / 1024
     for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
         centre[axis] += step[axis] * gain[axis] / 1024;
     }
-    magLearnPass(centre, gain, NULL, &radius, &variance);
+    if (scale) {
+        centre[X] += (step[Y] * gain[3] + step[Z] * gain[4]) / 1024;
+        centre[Y] += (step[X] * gain[3] + step[Z] * gain[5]) / 1024;
+        centre[Z] += (step[X] * gain[4] + step[Y] * gain[5]) / 1024;
+    }
+    magLearnPass(centre, gain, scale, NULL, &radius, &variance);
 
     // Every check is written to fail on NaN, so a degenerate fit is never saved
     const float spread = sqrtf(fabsf(variance)) / radius * 1000;
