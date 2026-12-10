@@ -26,4 +26,4 @@
 
 struct baroDev_s;
 bool crsfBaroDetect(struct baroDev_s *baro);
-void crsfBaroReceiveNewData(int32_t pressurePa, int32_t temperature);
+void crsfBaroReceiveNewData(float pressurePa, int32_t temperature);
