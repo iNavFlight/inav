@@ -125,7 +125,7 @@ void magLearnEvaluate(const int16_t zero[XYZ_AXIS_COUNT], const int16_t gain[6])
         return;
     }
 
-    // Cross terms set by the guided calibration; a singular matrix is applied as diagonal, as compassUpdate does
+    // Cross terms set by the guided calibration; a matrix that is not positive definite is applied as diagonal, as compassUpdate does
     float scaleMatrix[6];
     const float g[6] = { gain[0], gain[1], gain[2], gain[3], gain[4], gain[5] };
     const float *scale = (gain[3] || gain[4] || gain[5]) && symmetric3x3Inverse(g, 1024.0f, scaleMatrix) != 0.0f ? scaleMatrix : NULL;
