@@ -58,6 +58,7 @@
 #include "io/serial.h"
 #include "io/gps.h"
 #include "io/osd.h"
+#include "sensors/compass_calibration.h"
 #include "io/osd_dji_hd.h"
 #include "io/osd_common.h"
 
@@ -1089,6 +1090,11 @@ static bool djiFormatMessages(char *buff)
             haveMessage = true;
         }
         #undef ADD_DJI_MSG
+#ifdef USE_MAG_GUIDED_CAL
+    } else if (magCalibrationIsActive()) {
+        osdFormatMagCalibrationMessage(buff);
+        haveMessage = true;
+#endif
     } else if (ARMING_FLAG(ARMING_DISABLED_ALL_FLAGS)) {
         unsigned invalidIndex;
         // Check if we're unable to arm for some reason
