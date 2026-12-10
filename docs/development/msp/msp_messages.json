@@ -1,8 +1,8 @@
 {
     "version": {
-        "major": 2,
-        "minor": 1,
-        "patch": 2
+        "major": 4,
+        "minor": 0,
+        "patch": 3
     },
     "messages": {
         "MSP_API_VERSION": {
@@ -2364,56 +2364,6 @@
             },
             "notes": "Requires `USE_SDCARD` and `USE_ASYNCFATFS`.",
             "description": "Retrieves summary information about the SD card status and filesystem."
-        },
-        "MSP_BLACKBOX_CONFIG": {
-            "code": 80,
-            "mspv": 1,
-            "replaced_by": ["MSP2_BLACKBOX_CONFIG"],
-            "request": null,
-            "reply": {
-                "payload": [
-                    {
-                        "name": "blackboxDevice",
-                        "ctype": "uint8_t",
-                        "desc": "Always 0 (API no longer supported)",
-                        "units": "",
-                        "value": 0
-                    },
-                    {
-                        "name": "blackboxRateNum",
-                        "ctype": "uint8_t",
-                        "desc": "Always 0",
-                        "units": "",
-                        "value": 0
-                    },
-                    {
-                        "name": "blackboxRateDenom",
-                        "ctype": "uint8_t",
-                        "desc": "Always 0",
-                        "units": "",
-                        "value": 0
-                    },
-                    {
-                        "name": "blackboxPDenom",
-                        "ctype": "uint8_t",
-                        "desc": "Always 0",
-                        "units": "",
-                        "value": 0
-                    }
-                ]
-            },
-            "notes": "Returns fixed zero values. Use `MSP2_BLACKBOX_CONFIG`.",
-            "description": "Legacy command to retrieve Blackbox configuration. Superseded by `MSP2_BLACKBOX_CONFIG`."
-        },
-        "MSP_SET_BLACKBOX_CONFIG": {
-            "code": 81,
-            "mspv": 1,
-            "replaced_by": ["MSP2_SET_BLACKBOX_CONFIG"],
-            "not_implemented": true,
-            "request": null,
-            "reply": null,
-            "notes": "Not implemented in `fc_msp.c`. Use `MSP2_SET_BLACKBOX_CONFIG`.",
-            "description": "Legacy command to set Blackbox configuration. Superseded by `MSP2_SET_BLACKBOX_CONFIG`."
         },
         "MSP_TRANSPONDER_CONFIG": {
             "code": 82,
@@ -8552,7 +8502,7 @@
                 ]
             },
             "notes": "If `USE_BLACKBOX` is disabled, only the first four fields are returned (all zero).",
-            "description": "Retrieves the Blackbox configuration. Supersedes `MSP_BLACKBOX_CONFIG`."
+            "description": "Retrieves the Blackbox configuration."
         },
         "MSP2_SET_BLACKBOX_CONFIG": {
             "code": 8219,
@@ -8588,7 +8538,7 @@
             },
             "reply": null,
             "notes": "Requires `USE_BLACKBOX`. Expects 9 bytes. Returns error if Blackbox is currently logging (`!blackboxMayEditConfig()`).",
-            "description": "Sets the Blackbox configuration. Supersedes `MSP_SET_BLACKBOX_CONFIG`."
+            "description": "Sets the Blackbox configuration."
         },
         "MSP2_INAV_TEMP_SENSOR_CONFIG": {
             "code": 8220,
@@ -11775,6 +11725,86 @@
             "notes": "Returns error if the aircraft is not armed, `NAV_WP_MODE` is not active, or the index is outside the valid mission range (`startWpIndex` to `startWpIndex + waypointCount - 1`). On success, sets `posControl.activeWaypointIndex` to the requested index and fires `NAV_FSM_EVENT_SWITCH_TO_WAYPOINT_JUMP`, transitioning the navigation FSM back to `NAV_STATE_WAYPOINT_PRE_ACTION` so the flight controller re-initialises navigation for the new target.",
             "description": "Jumps to a specific waypoint during an active waypoint mission, causing the aircraft to immediately begin navigating toward the new target waypoint."
         },
+        "MSP2_INAV_SET_MARKER_GUIDANCE_TARGET": {
+            "code": 8757,
+            "mspv": 2,
+            "request": {
+                "payload": [
+                    {
+                        "name": "offset_north_cm",
+                        "ctype": "int16_t",
+                        "desc": "Levelled horizontal offset from vehicle body origin to the touchdown point, North in INAV's local earth frame at measurement time.",
+                        "units": "cm"
+                    },
+                    {
+                        "name": "offset_east_cm",
+                        "ctype": "int16_t",
+                        "desc": "Levelled horizontal offset from vehicle body origin to the touchdown point, East in INAV's local earth frame at measurement time.",
+                        "units": "cm"
+                    },
+                    {
+                        "name": "yaw_error_decideg",
+                        "ctype": "int16_t",
+                        "desc": "Signed shortest rotation from current vehicle heading to the requested landing heading. Valid range is -1800 to 1800.",
+                        "units": "decidegrees"
+                    },
+                    {
+                        "name": "marker_agl_cm",
+                        "ctype": "uint16_t",
+                        "desc": "Positive vertical distance from vehicle body origin to the marker landing reference plane.",
+                        "units": "cm"
+                    },
+                    {
+                        "name": "capture_time_us",
+                        "ctype": "uint64_t",
+                        "desc": "Nonzero original camera capture time on the producer monotonic clock. Preserve across forwarding; never replace with send/receive time.",
+                        "units": "us"
+                    },
+                    {
+                        "name": "capture_age_ms",
+                        "ctype": "uint32_t",
+                        "desc": "Conservative capture age at receiver MSP transmission, including upstream processing, transport and queues. UINT32_MAX means unknown and is rejected.",
+                        "units": "ms"
+                    }
+                ]
+            },
+            "reply": {
+                "payload": [
+                    {
+                        "name": "accepted",
+                        "ctype": "uint8_t",
+                        "desc": "1 when the complete pose passed wire/range/timing validation and entered the target confirmation path.",
+                        "units": ""
+                    },
+                    {
+                        "name": "used_now",
+                        "ctype": "uint8_t",
+                        "desc": "1 when the accepted target is currently influencing an allowed marker-guidance navigation context.",
+                        "units": ""
+                    },
+                    {
+                        "name": "nav_guidance_state",
+                        "ctype": "uint8_t",
+                        "desc": "Current internal marker-guidance state.",
+                        "units": "enum"
+                    },
+                    {
+                        "name": "reason",
+                        "ctype": "uint8_t",
+                        "desc": "Result code: 0 OK, 1 NOT_ENABLED, 2 STALE, 3 OFFSET_TOO_LARGE, 4 NOT_MC_PROFILE, 5 NOT_IN_POSHOLD_OR_LAND, 6 FAILSAFE, 7 INVALID_TARGET, 8 NOT_ARMED, 9 POSITION_UNAVAILABLE.",
+                        "units": "enum"
+                    },
+                    {
+                        "name": "retry_count",
+                        "ctype": "uint8_t",
+                        "desc": "Current retry-attempt counter in PL LAND retry flow.",
+                        "units": ""
+                    }
+                ]
+            },
+            "notes": "Command ID moved from 0x2232 to 0x2235 to avoid upstream compass-command collision; request and reply layouts unchanged. Hard break: exactly 20 little-endian bytes; no payload version or legacy fallback. North/East is the only XY frame. Capture time is uint64 producer time, not FC time. Zero capture time/unknown age returns INVALID_TARGET; duplicate, out-of-order or already stale captures return STALE without refreshing the target or confirmation. After a receive gap exceeding nav_marker_guidance_max_target_age_ms, a backward clock may re-seed a restarted producer without velocity across the restart. Publish only new frames and flush old queues. Receiver must account for upstream latency without subtracting unrelated clocks. Final UART/FC delay is not included in capture age. Marker-derived velocity uses capture intervals and IMU history for gated PL velocity correction when optical flow is unavailable. GPS remains the position reference and velocity fallback. Existing position/yaw conversion at receipt and confirmed-target receive-time lifetime remain unchanged. Three consistent distinct frames confirm PL targets; containment applies immediately. Available only with USE_MARKER_GUIDANCE and mode-gated to MC/VTOL-hover-capable POSHOLD, RTH pre-landing and LAND contexts. Reply remains five bytes. See docs/Navigation.md for the complete timing contract.",
+            "description": "Updates the complete marker-relative position, landing heading and marker AGL sample consumed by marker-guidance navigation."
+        },
         "MSP2_INAV_SET_CRUISE_HEADING": {
             "code": 8739,
             "mspv": 2,
@@ -12023,6 +12053,94 @@
             "reply": null,
             "notes": "Requires USE_MOTOR_SRXL2 and at least one request byte. Accepted commands: 0 abort, 1 automatic start, 4 manual high, 5 manual low. Driver safety checks can reject start requests; read MSP2_INAV_ESC_SRXL2_STATUS for the reason. Other command values return an MSP error. Remove propellers before calibration.",
             "description": "Controls SRXL2 ESC throttle-range calibration."
+        },
+        "MSP2_INAV_SERIAL_PADS": {
+            "code": 8758,
+            "mspv": 2,
+            "request": null,
+            "reply": {
+                "payload": [
+                    {
+                        "name": "entryCount",
+                        "ctype": "uint8_t",
+                        "desc": "Number of entries that follow.",
+                        "units": ""
+                    },
+                    {
+                        "repeating": "entryCount",
+                        "payload": [
+                            {
+                                "name": "identifier",
+                                "ctype": "uint8_t",
+                                "desc": "Serial port identifier (`serialPortIdentifier_e`) of the UART.",
+                                "units": ""
+                            },
+                            {
+                                "name": "direction",
+                                "ctype": "uint8_t",
+                                "desc": "0 TX, 1 RX.",
+                                "units": ""
+                            },
+                            {
+                                "name": "pad",
+                                "ctype": "uint8_t",
+                                "desc": "Output pad the pin can move to, numbered from 1 in the order of `MSP2_INAV_OUTPUT_MAPPING_EXT2` (S1, S2, ...).",
+                                "units": ""
+                            },
+                            {
+                                "name": "chosen",
+                                "ctype": "uint8_t",
+                                "desc": "1 when this is the pad configured for this pin, else 0.",
+                                "units": ""
+                            },
+                            {
+                                "name": "usage",
+                                "ctype": "uint8_t",
+                                "desc": "What the pad drives now: 0 nothing, 1 motor, 2 servo, 3 LED strip.",
+                                "units": ""
+                            },
+                            {
+                                "name": "usageNumber",
+                                "ctype": "uint8_t",
+                                "desc": "The motor or servo number from 1, as in `MSP2_INAV_OUTPUT_ASSIGNMENT`; 0 otherwise.",
+                                "units": ""
+                            }
+                        ]
+                    }
+                ]
+            },
+            "variable_len": true,
+            "notes": "Requires USE_SERIAL_PADS. Lists, for every UART of the board, each output pad its TX or RX can move to; a UART with no entry stays on its own pins. A pad listed for several pins carries one at a time. Changes made with `MSP2_INAV_SET_SERIAL_PAD` are reported at once but take effect after a save and reboot.",
+            "description": "Lists the output pads each UART's TX and RX can move to."
+        },
+        "MSP2_INAV_SET_SERIAL_PAD": {
+            "code": 8759,
+            "mspv": 2,
+            "request": {
+                "payload": [
+                    {
+                        "name": "identifier",
+                        "ctype": "uint8_t",
+                        "desc": "Serial port identifier (`serialPortIdentifier_e`) of the UART.",
+                        "units": ""
+                    },
+                    {
+                        "name": "direction",
+                        "ctype": "uint8_t",
+                        "desc": "0 TX, 1 RX.",
+                        "units": ""
+                    },
+                    {
+                        "name": "pad",
+                        "ctype": "uint8_t",
+                        "desc": "Output pad as numbered by `MSP2_INAV_SERIAL_PADS`, or 0 for the UART's own pin.",
+                        "units": ""
+                    }
+                ]
+            },
+            "reply": null,
+            "notes": "Requires USE_SERIAL_PADS. Returns an error for a pad `MSP2_INAV_SERIAL_PADS` does not list for that pin. A pad already chosen for another pin is taken from it. Takes effect after a save and reboot; a motor or servo the mixer drives on the chosen pad blocks arming with a PWM output error.",
+            "description": "Moves a UART's TX or RX to an output pad, or back to its own pin."
         }
     }
 }

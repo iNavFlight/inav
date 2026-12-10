@@ -8,6 +8,9 @@ set_property(SOURCE accgyro_lsm6dxx_unittest.cc PROPERTY depends
     "drivers/accgyro/accgyro_lsm6dxx.c")
 set_property(SOURCE accgyro_lsm6dxx_unittest.cc PROPERTY definitions USE_IMU_LSM6DXX)
 
+set_property(SOURCE accgyro_sample_queue_unittest.cc PROPERTY depends "drivers/accgyro/accgyro.c")
+set_property(SOURCE accgyro_sample_queue_unittest.cc PROPERTY definitions USE_SPI_DATA_READY)
+
 set_property(SOURCE adsb_unittest.cc PROPERTY depends "io/adsb.c" "common/maths.c")
 
 set_property(SOURCE blackbox_encoding_unittest.cc PROPERTY depends "blackbox/blackbox_encoding.c" "common/encoding.c")
@@ -171,6 +174,10 @@ set_property(SOURCE gps_heartbeat_unittest.cc PROPERTY definitions GPS_NULL_PORT
 
 set_property(SOURCE gimbal_serial_unittest.cc PROPERTY depends "io/gimbal_serial.c" "drivers/gimbal_common.c" "common/maths.c" "drivers/headtracker_common.c")
 set_property(SOURCE gimbal_serial_unittest.cc PROPERTY definitions USE_SERIAL_GIMBAL GIMBAL_UNIT_TEST USE_HEADTRACKER)
+
+set_property(SOURCE serial_pads_unittest.cc PROPERTY depends "io/serial_pads.c" "common/streambuf.c")
+set_property(SOURCE serial_pads_unittest.cc PROPERTY definitions USE_SERIAL_PADS
+    SOFTSERIAL_1_TX_PIN=PA2 SOFTSERIAL_1_RX_PIN=NONE SOFTSERIAL_2_TX_PIN=NONE SOFTSERIAL_2_RX_PIN=NONE)
 set_property(SOURCE mixer_battery_profile_throttle_rate_limit_unittest.cc PROPERTY depends
     "flight/mixer.c" "sensors/battery.c" "common/maths.c" "common/filter.c" "common/lulu.c")
 set_property(SOURCE mixer_battery_profile_throttle_rate_limit_unittest.cc PROPERTY definitions USE_ADC)
@@ -189,8 +196,19 @@ set_property(SOURCE pid_fw_iterm_lock_fade_unittest.cc PROPERTY extra_sources
 set_property(SOURCE mixer_transition_logic_unittest.cc PROPERTY definitions USE_AUTO_TRANSITION)
 set_property(SOURCE mixer_transition_policy_unittest.cc PROPERTY definitions USE_AUTO_TRANSITION)
 set_property(SOURCE mixer_transition_scenarios_unittest.cc PROPERTY definitions USE_AUTO_TRANSITION)
+set_property(SOURCE mixer_transition_outputs_unittest.cc PROPERTY definitions USE_AUTO_TRANSITION)
+set_property(SOURCE mixer_transition_outputs_unittest.cc PROPERTY depends "common/maths.c")
+set_property(SOURCE mixer_transition_outputs_unittest.cc PROPERTY extra_sources "../test/unit/mixer_transition_outputs_access.c")
 set_property(SOURCE navigation_vtol_mission_logic_unittest.cc PROPERTY definitions USE_AUTO_TRANSITION)
 set_property(SOURCE vtol_mc_protection_logic_unittest.cc PROPERTY definitions USE_AUTO_TRANSITION)
+set_property(SOURCE navigation_control_reserve_unittest.cc PROPERTY depends
+    "common/fp_pid.c" "common/filter.c" "common/lulu.c" "common/maths.c" "navigation/sqrt_controller.c")
+set_property(SOURCE marker_guidance_runtime_unittest.cc PROPERTY depends
+    "navigation/marker_guidance.c" "common/maths.c" "build/debug.c")
+set_property(SOURCE marker_guidance_runtime_unittest.cc PROPERTY definitions USE_MARKER_GUIDANCE USE_AUTO_TRANSITION)
+set_property(SOURCE marker_guidance_estimator_unittest.cc PROPERTY depends
+    "navigation/navigation_pos_estimator_pl.c" "common/maths.c" "build/debug.c")
+set_property(SOURCE marker_guidance_estimator_unittest.cc PROPERTY definitions USE_MARKER_GUIDANCE USE_OPFLOW USE_RANGEFINDER)
 
 set_property(SOURCE pid_apa_fallback_filter_unittest.cc PROPERTY depends
     "common/maths.c" "common/filter.c" "common/lulu.c")
@@ -217,8 +235,8 @@ set_property(SOURCE mavlink_unittest.cc PROPERTY definitions USE_TELEMETRY USE_T
 set_property(SOURCE mavlink_unittest.cc PROPERTY extra_includes
     "../../lib/main/MAVLink")
 
-set_property(SOURCE pitotmeter_virtual_validity_unittest.cc PROPERTY depends "sensors/pitotmeter.c" "common/maths.c" "common/filter.c" "common/calibration.c" "common/lulu.c")
-set_property(SOURCE pitotmeter_virtual_validity_unittest.cc PROPERTY definitions USE_PITOT USE_PITOT_VIRTUAL USE_WIND_ESTIMATOR USE_GPS)
+set_property(SOURCE pitotmeter_virtual_validity_unittest.cc PROPERTY depends "sensors/pitotmeter.c" "flight/imu.c" "common/maths.c" "common/filter.c" "common/calibration.c" "common/lulu.c")
+set_property(SOURCE pitotmeter_virtual_validity_unittest.cc PROPERTY definitions USE_PITOT USE_PITOT_VIRTUAL USE_WIND_ESTIMATOR USE_GPS USE_AUTO_TRANSITION)
 
 set_property(SOURCE pitotmeter_failed_hw_validity_unittest.cc PROPERTY depends "sensors/pitotmeter.c" "common/maths.c" "common/filter.c" "common/calibration.c" "common/lulu.c")
 set_property(SOURCE pitotmeter_failed_hw_validity_unittest.cc PROPERTY definitions USE_PITOT USE_PITOT_VIRTUAL USE_WIND_ESTIMATOR USE_GPS)
@@ -272,5 +290,13 @@ file(GLOB TEST_PROGRAMS *_unittest.cc)
 foreach(source ${TEST_PROGRAMS})
     unit_test(${source})
 endforeach()
+
+# Exercise real IMU frame changes without linking unrelated IMU sensor tasks.
+target_compile_options(pitotmeter_virtual_validity_unittest PRIVATE -ffunction-sections -fdata-sections)
+if(APPLE)
+    target_link_options(pitotmeter_virtual_validity_unittest PRIVATE -Wl,-dead_strip)
+else()
+    target_link_options(pitotmeter_virtual_validity_unittest PRIVATE -Wl,--gc-sections)
+endif()
 
 add_custom_target(check COMMAND ${CMAKE_CTEST_COMMAND} DEPENDS ${test_targets})

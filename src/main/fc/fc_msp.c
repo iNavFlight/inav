@@ -100,6 +100,7 @@
 #include "io/osd.h"
 #include "io/motor_srxl2.h"
 #include "io/serial.h"
+#include "io/serial_pads.h"
 #include "io/serial_4way.h"
 #include "io/vtx.h"
 #include "io/vtx_string.h"
@@ -115,6 +116,9 @@
 
 #include "navigation/navigation.h"
 #include "navigation/navigation_private.h" //for MSP_SIMULATOR
+#ifdef USE_MARKER_GUIDANCE
+#include "navigation/marker_guidance.h"
+#endif
 #include "navigation/navigation_pos_estimator_private.h" //for MSP_SIMULATOR
 
 #include "rx/rx.h"
@@ -1349,13 +1353,6 @@ static bool mspFcProcessOutCommand(uint16_t cmdMSP, sbuf_t *dst, mspPostProcessF
         serializeDataflashSummaryReply(dst);
         break;
 
-    case MSP_BLACKBOX_CONFIG:
-        sbufWriteU8(dst, 0); // API no longer supported
-        sbufWriteU8(dst, 0);
-        sbufWriteU8(dst, 0);
-        sbufWriteU8(dst, 0);
-        break;
-
     case MSP2_BLACKBOX_CONFIG:
 #ifdef USE_BLACKBOX
         sbufWriteU8(dst, 1); //Blackbox supported
@@ -1728,6 +1725,12 @@ static bool mspFcProcessOutCommand(uint16_t cmdMSP, sbuf_t *dst, mspPostProcessF
          * bytes are MAX_SUPPORTED_MOTORS and MAX_SUPPORTED_SERVOS, the ceilings. */
         sbufWriteU8(dst, srxl2MotorCount());
         sbufWriteU8(dst, getMotorCount());
+        break;
+#endif
+
+#ifdef USE_SERIAL_PADS
+    case MSP2_INAV_SERIAL_PADS:
+        serialPadsWriteList(dst);
         break;
 #endif
 
@@ -3874,6 +3877,22 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
         break;
 #endif
 
+#ifdef USE_SERIAL_PADS
+    case MSP2_INAV_SET_SERIAL_PAD:
+        if (dataSize >= 3) {
+            const uint8_t identifier = sbufReadU8(src);
+            const uint8_t direction = sbufReadU8(src);
+            const uint8_t pad = sbufReadU8(src);
+            if (!serialPadIsValid(identifier, direction, pad)) {
+                return MSP_RESULT_ERROR;
+            }
+            serialPadSet(identifier, direction, pad);
+        } else {
+            return MSP_RESULT_ERROR;
+        }
+        break;
+#endif
+
     case MSP2_INAV_SELECT_MIXER_PROFILE:
         if (!ARMING_FLAG(ARMED) && sbufReadU8Safe(&tmp_u8, src)) {
                 setConfigMixerProfileAndWriteEEPROM(tmp_u8);
@@ -4934,6 +4953,45 @@ bool mspFCProcessInOutCommand(uint16_t cmdMSP, sbuf_t *dst, sbuf_t *src, mspResu
         }
 
         *ret = MSP_RESULT_ERROR;
+        break;
+#endif
+
+#ifdef USE_MARKER_GUIDANCE
+    case MSP2_INAV_SET_MARKER_GUIDANCE_TARGET:
+        if (!markerGuidanceMspPayloadSizeIsValid(dataSize)) {
+            *ret = MSP_RESULT_ERROR;
+            break;
+        }
+        {
+            const uint16_t offsetNorthRaw = sbufReadU16(src);
+            const uint16_t offsetEastRaw = sbufReadU16(src);
+            const uint16_t yawErrorRaw = sbufReadU16(src);
+            const uint16_t markerAglRaw = sbufReadU16(src);
+            const uint32_t captureTimeLow = sbufReadU32(src);
+            const uint32_t captureTimeHigh = sbufReadU32(src);
+            const uint32_t captureAgeMs = sbufReadU32(src);
+            const markerGuidanceTargetUpdate_t update = markerGuidanceDecodeMspWords(
+                offsetNorthRaw,
+                offsetEastRaw,
+                yawErrorRaw,
+                markerAglRaw,
+                captureTimeLow,
+                captureTimeHigh,
+                captureAgeMs);
+
+            markerGuidanceMspResponse_t response = { 0 };
+            if (!markerGuidanceHandleMspTargetUpdate(&update, &response)) {
+                *ret = MSP_RESULT_ERROR;
+                break;
+            }
+
+            sbufWriteU8(dst, response.accepted);
+            sbufWriteU8(dst, response.usedNow);
+            sbufWriteU8(dst, response.navGuidanceState);
+            sbufWriteU8(dst, response.reason);
+            sbufWriteU8(dst, response.retryCount);
+            *ret = MSP_RESULT_ACK;
+        }
         break;
 #endif
 
