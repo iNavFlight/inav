@@ -319,10 +319,11 @@ static bool icm42605DeviceDetect(busDevice_t * dev)
             }
         }
 
-        // Start from the reset values, not from what the last run left
-        busWrite(dev, ICM426XX_RA_DEVICE_CONFIG, ICM426XX_DEVICE_CONFIG_SOFT_RESET);
-        delay(1);
-        return true;
+        // Start from the reset values, not from what the last run left, so a failed write is sent again
+        if (busWrite(dev, ICM426XX_RA_DEVICE_CONFIG, ICM426XX_DEVICE_CONFIG_SOFT_RESET)) {
+            delay(1);
+            return true;
+        }
     }
 
     return false;

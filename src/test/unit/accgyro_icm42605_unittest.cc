@@ -67,6 +67,8 @@ static unsigned delayMs;
 static unsigned msSinceReset;
 static int accessesTooSoon;             // within 1 ms of power-up or of a soft reset
 static int foreignBankSel;              // what 0x76 reads on another chip, -1 for an ICM426xx
+static int failingResets;               // soft reset writes the bus reports as failed
+static bool failedResetReachesChip;
 static std::vector<chipWrite_t> writes;
 static busDevice_t fakeDev;
 static uint32_t scratchpad[(BUS_SCRATCHPAD_MEMORY_SIZE + 3) / 4];
@@ -120,16 +122,24 @@ bool busWrite(const busDevice_t *dev, uint8_t reg, uint8_t data)
     if (msSinceReset < 1) {
         accessesTooSoon++;
     }
+    const bool isReset = bank == 0 && reg == REG_DEVICE_CONFIG && (data & 1);
+    const bool fails = isReset && failingResets > 0;
+    if (fails) {
+        failingResets--;
+        if (!failedResetReachesChip) {
+            return false;
+        }
+    }
     if (reg == REG_BANK_SEL) {
         bank = data & 7;                // reachable from every bank
-    } else if (bank == 0 && reg == REG_DEVICE_CONFIG && (data & 1)) {
+    } else if (isReset) {
         chipReset();
         resets++;
         msSinceReset = 0;
     } else {
         regs[bank][reg & 0x7F] = data;
     }
-    return true;
+    return !fails;
 }
 
 bool busRead(const busDevice_t *dev, uint8_t reg, uint8_t *data)
@@ -186,6 +196,8 @@ protected:
         msSinceReset = 1000;
         accessesTooSoon = 0;
         foreignBankSel = -1;
+        failingResets = 0;
+        failedResetReachesChip = false;
         writes.clear();
     }
 
@@ -250,6 +262,34 @@ TEST_F(Icm426xxTest, OtherChipIsNotWrittenTo)
         EXPECT_TRUE(writes.empty());
         EXPECT_LE(delayMs, 20u);
     }
+}
+
+// The bus reports the soft reset as failed: it is sent again, whether or not it reached the chip
+TEST_F(Icm426xxTest, FailedResetIsSentAgain)
+{
+    for (bool reachesChip : { false, true }) {
+        powerUp(ICM42688P_WHO_AM_I_CONST);
+        msSinceReset = 1000;
+        failingResets = 2;
+        failedResetReachesChip = reachesChip;
+        resets = 0;
+
+        EXPECT_TRUE(icm42605GyroDetect(&gyro)) << reachesChip;
+        EXPECT_EQ(reachesChip ? 3 : 1, resets);
+        EXPECT_EQ(0, failingResets);
+    }
+    EXPECT_EQ(0, accessesTooSoon);
+}
+
+TEST_F(Icm426xxTest, ResetThatNeverGoesThroughIsNotDetected)
+{
+    powerUp(ICM42688P_WHO_AM_I_CONST);
+    msSinceReset = 1000;
+    failingResets = 1000;
+    delayMs = 0;
+
+    EXPECT_FALSE(icm42605GyroDetect(&gyro));
+    EXPECT_LE(delayMs, 20u);
 }
 
 TEST_F(Icm426xxTest, AbsentChipIsGivenUpQuickly)
