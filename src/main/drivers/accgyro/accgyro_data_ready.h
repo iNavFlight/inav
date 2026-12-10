@@ -62,6 +62,7 @@ typedef struct gyroDataReadyDriver_s {
     gyroDataReadyRead_t withAccAndTemp; // the gyro with the accelerometer (and temperature)
     gyroDataReadyRead_t gyroOnly;
     bool hasTemp;                       // the first read brings the temperature too
+    bool accFromGyroRead;               // polled, the accelerometer and temperature come from the gyro's register read
     gyroDataReadyParseFn parse;
     sensorGyroReadFuncPtr registerRead; // the driver's own read, for when samples stop coming
     bool tested;                        // gyro_data_ready AUTO turns it on

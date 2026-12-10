@@ -408,6 +408,7 @@ static const gyroDataReadyFifo_t bmi270Fifo = {
 static const gyroDataReadyDriver_t bmi270DataReady = {
     .withAccAndTemp = { BMI270_REG_ACC_DATA_X_LSB | 0x80, 13 },
     .gyroOnly = { BMI270_REG_ACC_DATA_X_LSB | 0x80, 13 },
+    .accFromGyroRead = true,
     .parse = bmi270DataReadyParse,
     .registerRead = bmi270yroReadScratchpad,
     .tested = true,

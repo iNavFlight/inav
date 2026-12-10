@@ -161,6 +161,7 @@ static const gyroDataReadyDriver_t mpuDataReady = {
     .withAccAndTemp = { MPU_RA_ACCEL_XOUT_H | 0x80, 14 },
     .gyroOnly = { MPU_RA_GYRO_XOUT_H | 0x80, 6 },
     .hasTemp = true,
+    .accFromGyroRead = true,
     .parse = mpuDataReadyParse,
     .registerRead = mpuGyroReadScratchpad,
     .tested = false,                    // not run on hardware yet
