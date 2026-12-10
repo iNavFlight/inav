@@ -39,6 +39,9 @@
 
 #if defined(USE_IMU_ICM42605)
 
+#define ICM426XX_RA_DEVICE_CONFIG                   0x11
+#define ICM426XX_DEVICE_CONFIG_SOFT_RESET           (1 << 0)
+
 #define ICM42605_RA_PWR_MGMT0                       0x4E
 
 #define ICM42605_PWR_MGMT0_ACCEL_MODE_LN            (3 << 0)
@@ -256,9 +259,9 @@ static void icm42605AccAndGyroInit(gyroDev_t *gyro)
 
     busSetSpeed(dev, BUS_SPEED_INITIALIZATION);
 
+    // Only ODR, full scale and mode may change while the sensors run ("Register values modification"), so configure them off
     setUserBank(dev, ICM426XX_BANK_SELECT0);
-    busWrite(dev, ICM42605_RA_PWR_MGMT0, ICM42605_PWR_MGMT0_TEMP_DISABLE_OFF | ICM42605_PWR_MGMT0_ACCEL_MODE_LN | ICM42605_PWR_MGMT0_GYRO_MODE_LN);
-    delay(15);
+    busWrite(dev, ICM42605_RA_PWR_MGMT0, 0);
 
     uint8_t fsSel = 0;
     if (icm42605DetectedVariant == ICM42605_VARIANT_42686P) {
@@ -267,15 +270,11 @@ static void icm42605AccAndGyroInit(gyroDev_t *gyro)
 
     /* ODR and dynamic range */
     busWrite(dev, ICM42605_RA_GYRO_CONFIG0, fsSel << 5 | (config->gyroConfigValues[1] & 0x0F));    /* 2000 deg/s */
-    delay(15);
-
     busWrite(dev, ICM42605_RA_ACCEL_CONFIG0, fsSel << 5 | (config->gyroConfigValues[1] & 0x0F));    /* 16 G deg/s */
-    delay(15);
 
     /* LPF bandwidth */
     // low latency, same as BF
     busWrite(dev, ICM42605_RA_GYRO_ACCEL_CONFIG0, ICM42605_ACCEL_UI_FILT_BW_LOW_LATENCY | ICM42605_GYRO_UI_FILT_BW_LOW_LATENCY);
-    delay(15);
 
     if (gyro->lpf != GYRO_LPF_NONE) {
         // Configure gyro Anti-Alias Filter (see section 5.3 "ANTI-ALIAS FILTER")
@@ -295,10 +294,7 @@ static void icm42605AccAndGyroInit(gyroDev_t *gyro)
 
     setUserBank(dev, ICM426XX_BANK_SELECT0);
     busWrite(dev, ICM42605_RA_INT_CONFIG, ICM42605_INT1_MODE_PULSED | ICM42605_INT1_DRIVE_CIRCUIT_PP | ICM42605_INT1_POLARITY_ACTIVE_HIGH);
-    delay(15);
-
     busWrite(dev, ICM42605_RA_INT_CONFIG0, ICM42605_UI_DRDY_INT_CLEAR_ON_SBR);
-    delay(100);
 
     uint8_t intConfig1Value;
 
@@ -311,7 +307,6 @@ static void icm42605AccAndGyroInit(gyroDev_t *gyro)
     intConfig1Value |= (ICM42605_INT_TPULSE_DURATION_8 | ICM42605_INT_TDEASSERT_DISABLED);
 
     busWrite(dev, ICM42605_RA_INT_CONFIG1, intConfig1Value);
-    delay(15);
 
     //Disable AFSR as in BF and Ardupilot
     uint8_t intfConfig1Value;
@@ -320,7 +315,9 @@ static void icm42605AccAndGyroInit(gyroDev_t *gyro)
     intfConfig1Value |= ICM42605_INTF_CONFIG1_AFSR_DISABLE;
     busWrite(dev, ICM42605_INTF_CONFIG1, intfConfig1Value);
 
-    delay(15);
+    busWrite(dev, ICM42605_RA_PWR_MGMT0, ICM42605_PWR_MGMT0_TEMP_DISABLE_OFF | ICM42605_PWR_MGMT0_ACCEL_MODE_LN | ICM42605_PWR_MGMT0_GYRO_MODE_LN);
+    // The gyro gives valid data 30 ms after it is turned on (the datasheet asks no writes for the first 200 us)
+    delay(30);
 
     busSetSpeed(dev, BUS_SPEED_FAST);
 
@@ -331,33 +328,42 @@ static void icm42605AccAndGyroInit(gyroDev_t *gyro)
 
 static bool icm42605DeviceDetect(busDevice_t * dev)
 {
-    uint8_t tmp;
-
     busSetSpeed(dev, BUS_SPEED_INITIALIZATION);
 
-    busWrite(dev, ICM42605_RA_PWR_MGMT0, 0x00);
+    // Registers answer 1 ms after power-up
+    for (int attempt = 0; attempt < 20; attempt++) {
+        delay(1);
 
-    for (int attempt = 0; attempt < 5; attempt++) {
-        delay(150);
+        uint8_t whoAmI = 0;
+        busRead(dev, MPU_RA_WHO_AM_I, &whoAmI);
 
-        busRead(dev, MPU_RA_WHO_AM_I, &tmp);
-
-        switch (tmp) {
+        switch (whoAmI) {
             /* ICM42605, ICM42686P and ICM42688P share the register structure */
             case ICM42605_WHO_AM_I_CONST:
                 icm42605DetectedVariant = ICM42605_VARIANT_42605;
-                return true;
+                break;
             case ICM42686P_WHO_AM_I_CONST:
                 icm42605DetectedVariant = ICM42605_VARIANT_42686P;
-                return true;
+                break;
             case ICM42688P_WHO_AM_I_CONST:
                 icm42605DetectedVariant = ICM42605_VARIANT_42688P;
-                return true;
-
-            default:
-                // Retry detection
                 break;
+
+            default: {
+                // A warm restart can leave the chip on bank 1 to 4; only then select bank 0, so another chip on this CS is left alone
+                uint8_t bank = 0;
+                busRead(dev, ICM426XX_RA_REG_BANK_SEL, &bank);
+                if (bank >= ICM426XX_BANK_SELECT1 && bank <= ICM426XX_BANK_SELECT4) {
+                    setUserBank(dev, ICM426XX_BANK_SELECT0);
+                }
+                continue;
+            }
         }
+
+        // Start from the reset values, not from what the last run left
+        busWrite(dev, ICM426XX_RA_DEVICE_CONFIG, ICM426XX_DEVICE_CONFIG_SOFT_RESET);
+        delay(1);
+        return true;
     }
 
     return false;
