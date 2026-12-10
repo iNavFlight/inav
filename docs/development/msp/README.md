@@ -5088,8 +5088,9 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 | `lastFlags` | `uint8_t` | 1 | - | Flags byte of the last complete frame. |
 | `lastEndByte` | `uint8_t` | 1 | - | End byte of the last complete frame. |
 | `frameGapResets` | `uint32_t` | 4 | - | Partial frames dropped because of a gap between bytes. |
+| `configError` | `uint8_t` | 1 | - | 0 = none, 1 = type SBUS with a channel setting above 16 (no input). |
 
-**Notes:** Requires `USE_HEADTRACKER_SBUS`; otherwise the FC returns an MSP error. Fixed 59-byte reply.
+**Notes:** Requires `USE_HEADTRACKER_SBUS`; otherwise the FC returns an MSP error. Fixed 60-byte reply.
 
 ## <a id="msp2_betaflight_bind"></a>`MSP2_BETAFLIGHT_BIND (12288 / 0x3000)`
 **Description:** Initiates the receiver binding procedure for supported serial protocols (CRSF, SRXL2).  

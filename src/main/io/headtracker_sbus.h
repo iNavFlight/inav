@@ -37,6 +37,11 @@ typedef struct headTrackerSbusAxisStatus_s {
     uint16_t output;        // Centered value written to the SBUS output
 } headTrackerSbusAxisStatus_t;
 
+typedef enum {
+    HEADTRACKER_SBUS_ERROR_NONE = 0,
+    HEADTRACKER_SBUS_ERROR_CHANNEL_ABOVE_16 = 1,  // type SBUS with a channel setting above 16
+} headTrackerSbusConfigError_e;
+
 typedef struct headTrackerSbusStatus_s {
     bool valid;
     bool minMaxValid;
@@ -50,6 +55,7 @@ typedef struct headTrackerSbusStatus_s {
     uint32_t frameGapResets;
     uint8_t lastFlags;
     uint8_t lastEndByte;
+    uint8_t configError;    // headTrackerSbusConfigError_e
 } headTrackerSbusStatus_t;
 
 #if defined(USE_HEADTRACKER) && defined(USE_HEADTRACKER_SBUS)

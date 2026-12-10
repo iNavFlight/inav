@@ -148,6 +148,7 @@ static uint16_t headTrackerSbusTiltMax;
 static uint16_t headTrackerSbusRollMin;
 static uint16_t headTrackerSbusRollMax;
 static bool headTrackerSbusMinMaxValid;
+static bool headTrackerSbusChannelOutOfRange;
 static uint8_t headTrackerSbusTrackedPanChannel;
 static uint8_t headTrackerSbusTrackedTiltChannel;
 static uint8_t headTrackerSbusTrackedRollChannel;
@@ -338,8 +339,10 @@ static void headTrackerSbusProcessSample(uint16_t panRaw, uint16_t tiltRaw, uint
     if (panChannel != headTrackerSbusTrackedPanChannel || tiltChannel != headTrackerSbusTrackedTiltChannel ||
         rollChannel != headTrackerSbusTrackedRollChannel) {
         // Tracked channels are 0 until the first frame. If the assignment is
-        // changed later (from the CLI or Configurator), recenter pan and roll
-        // rather than jumping to the absolute position of the new channels.
+        // changed later (from the CLI or Configurator), take the first sample
+        // of the new channels as the center, tilt included, rather than
+        // jumping to their absolute position or measuring tilt from the old
+        // channel's center.
         const bool firstFrame = headTrackerSbusTrackedPanChannel == 0;
         headTrackerSbusTrackedPanChannel = panChannel;
         headTrackerSbusTrackedTiltChannel = tiltChannel;
@@ -347,6 +350,9 @@ static void headTrackerSbusProcessSample(uint16_t panRaw, uint16_t tiltRaw, uint
         headTrackerSbusResetMinMax();
         headTrackerSbusPanRollTrackingInitialized = false;
         headTrackerSbusPanRollSafetyResetPending = !firstFrame;
+        if (!firstFrame) {
+            headTrackerSbusCenterCapturePending = true;
+        }
     }
 
     headTrackerSbusPanRaw = panRaw;
@@ -386,9 +392,12 @@ static void headTrackerSbusUpdateFromUart(void)
         headTrackerSbusFrameReady = false;
     }
 
-    if (headTrackerConfig()->pan_channel > 16 || headTrackerConfig()->tilt_channel > 16 ||
-        headTrackerConfig()->roll_channel > 16) {
-        return;     // an SBUS frame has 16 channels
+    // An SBUS frame has 16 channels: a higher channel setting is reported in
+    // the status (see sbusHeadTrackerGetStatus) instead of silently giving no input
+    headTrackerSbusChannelOutOfRange = headTrackerConfig()->pan_channel > 16 ||
+        headTrackerConfig()->tilt_channel > 16 || headTrackerConfig()->roll_channel > 16;
+    if (headTrackerSbusChannelOutOfRange) {
+        return;
     }
 
     headTrackerSbusProcessSample(
@@ -427,6 +436,7 @@ static void headTrackerSbusUpdateFromRx(void)
     }
     if (!rxIsReceivingSignal() || !rxAreFlightChannelsValid() || failsafeIsActive()) {
         headTrackerSbusFramesFailsafe++;
+        headTrackerSbusDevice.expires = 0;
         return;
     }
 
@@ -437,12 +447,19 @@ static void headTrackerSbusUpdateFromRx(void)
 
 static bool headTrackerSbusUsesRx(void)
 {
-    return headTrackerConfig()->devType == HEADTRACKER_RX_CHANNELS;
+    return headTrackerSbusDeviceType == HEADTRACKER_RX_CHANNELS;
+}
+
+// The type is taken at boot: after a change of headtracker_type the input
+// stops until the next reboot (saving in the Configurator reboots).
+static bool headTrackerSbusIsActive(void)
+{
+    return headTrackerSbusStarted && headTrackerConfig()->devType == headTrackerSbusDeviceType;
 }
 
 static void headTrackerSbusUpdate(void)
 {
-    if (!headTrackerSbusStarted) {
+    if (!headTrackerSbusIsActive()) {
         return;
     }
     if (headTrackerSbusUsesRx()) {
@@ -452,10 +469,25 @@ static void headTrackerSbusUpdate(void)
     }
 }
 
+// A sample is valid until it expires. An expired one is retired, so that the
+// 32-bit time compare cannot make it look recent again after a long outage.
 static bool headTrackerSbusIsInputValid(void)
 {
-    return headTrackerSbusStarted && headTrackerSbusDevice.expires &&
-        cmpTimeUs(micros(), headTrackerSbusDevice.expires) < 0;
+    if (!headTrackerSbusDevice.expires) {
+        return false;
+    }
+    if (!headTrackerSbusIsActive() || cmpTimeUs(micros(), headTrackerSbusDevice.expires) >= 0 ||
+        (headTrackerSbusUsesRx() && (!rxIsReceivingSignal() || failsafeIsActive()))) {
+        headTrackerSbusDevice.expires = 0;
+        return false;
+    }
+    return true;
+}
+
+static bool headTrackerSbusIsValid(const headTrackerDevice_t *device)
+{
+    UNUSED(device);
+    return headTrackerSbusIsInputValid();
 }
 
 static void headTrackerSbusProcess(headTrackerDevice_t *device, timeUs_t currentTimeUs)
@@ -474,8 +506,8 @@ static void headTrackerSbusProcess(headTrackerDevice_t *device, timeUs_t current
     }
     headTrackerSbusCenterModeActive = centerModeActive;
 
-
     headTrackerSbusUpdate();
+    headTrackerSbusIsInputValid();  // retires an expired sample
 }
 
 static headTrackerDevType_e headTrackerSbusGetDeviceType(const headTrackerDevice_t *device)
@@ -487,13 +519,14 @@ static headTrackerDevType_e headTrackerSbusGetDeviceType(const headTrackerDevice
 static bool headTrackerSbusIsReady(const headTrackerDevice_t *device)
 {
     UNUSED(device);
-    return headTrackerSbusStarted && headTrackerConfig()->devType == headTrackerSbusDeviceType;
+    return headTrackerSbusIsActive();
 }
 
 static const headTrackerVTable_t headTrackerSbusVTable = {
     .process = headTrackerSbusProcess,
     .getDeviceType = headTrackerSbusGetDeviceType,
     .isReady = headTrackerSbusIsReady,
+    .isValid = headTrackerSbusIsValid,
 };
 
 static bool headTrackerSbusIsValidEndByte(uint8_t endByte)
@@ -599,6 +632,7 @@ void sbusHeadTrackerGetStatus(headTrackerSbusStatus_t *status)
     status->frameGapResets = headTrackerSbusFrameGapResets;
     status->lastFlags = headTrackerSbusLastFlags;
     status->lastEndByte = headTrackerSbusLastEndByte;
+    status->configError = headTrackerSbusChannelOutOfRange ? HEADTRACKER_SBUS_ERROR_CHANNEL_ABOVE_16 : HEADTRACKER_SBUS_ERROR_NONE;
 }
 
 bool sbusHeadTrackerGetOutput(uint8_t channel[HEADTRACKER_SBUS_AXIS_COUNT], uint16_t value[HEADTRACKER_SBUS_AXIS_COUNT])
@@ -644,8 +678,8 @@ bool sbusHeadTrackerInit(void)
     const headTrackerDevType_e type = headTrackerConfig()->devType;
     if (type == HEADTRACKER_SBUS) {
         const serialPortConfig_t *portConfig = findSerialPortConfig(FUNCTION_SBUS_HEADTRACKER);
-        if (!sbusHeadTrackerIsPortUsable(portConfig)) {
-            return false;
+        if (!sbusHeadTrackerIsPortUsable(portConfig) || findNextSerialPortConfig(FUNCTION_SBUS_HEADTRACKER)) {
+            return false;   // no usable port, or more than one: the function is for one port
         }
 
         // Opened RX+TX so the servo SBUS output can share this UART (see servo_sbus.c)

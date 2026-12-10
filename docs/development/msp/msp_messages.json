@@ -12223,10 +12223,16 @@
                         "ctype": "uint32_t",
                         "desc": "Partial frames dropped because of a gap between bytes.",
                         "units": ""
+                    },
+                    {
+                        "name": "configError",
+                        "ctype": "uint8_t",
+                        "desc": "0 = none, 1 = type SBUS with a channel setting above 16 (no input).",
+                        "units": ""
                     }
                 ]
             },
-            "notes": "Requires `USE_HEADTRACKER_SBUS`; otherwise the FC returns an MSP error. Fixed 59-byte reply.",
+            "notes": "Requires `USE_HEADTRACKER_SBUS`; otherwise the FC returns an MSP error. Fixed 60-byte reply.",
             "description": "Reads SBUS head tracker input values, output values and link statistics for the Configurator Sensors tab."
         }
     }

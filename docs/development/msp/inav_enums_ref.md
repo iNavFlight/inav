@@ -1246,7 +1246,9 @@
 | `BOXAUTOSPEED` | 60 |  |
 | `BOXTERRAINAGLHOLD` | 61 |  |
 | `BOXINFLIGHTMENU` | 62 |  |
-| `CHECKBOX_ITEM_COUNT` | 63 |  |
+| `BOXTHRUSTREVERSE` | 63 |  |
+| `BOXHEADTRACKERCENTER` | 64 |  |
+| `CHECKBOX_ITEM_COUNT` | 65 |  |
 
 ---
 ## <a id="enum-busindex_e"></a>`busIndex_e`
@@ -6180,6 +6182,7 @@
 | `FUNCTION_MSP_OSD` | (1 << 25) |  |
 | `FUNCTION_GIMBAL` | (1 << 26) |  |
 | `FUNCTION_GIMBAL_HEADTRACKER` | (1 << 27) |  |
+| `FUNCTION_SBUS_HEADTRACKER` | (1 << 30) |  |
 
 ---
 ## <a id="enum-serialportidentifier_e"></a>`serialPortIdentifier_e`

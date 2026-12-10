@@ -1790,6 +1790,7 @@ static bool mspFcProcessOutCommand(uint16_t cmdMSP, sbuf_t *dst, mspPostProcessF
             sbufWriteU8(dst, status.lastFlags);
             sbufWriteU8(dst, status.lastEndByte);
             sbufWriteU32(dst, status.frameGapResets);
+            sbufWriteU8(dst, status.configError);
         }
         break;
 #endif
