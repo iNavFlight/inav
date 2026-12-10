@@ -55,7 +55,12 @@ typedef struct headTrackerSbusStatus_s {
 #if defined(USE_HEADTRACKER) && defined(USE_HEADTRACKER_SBUS)
 
 
+struct serialPortConfig_s;
+
 bool sbusHeadTrackerInit(void);
+// True when the port can carry the SBUS head tracker: a hardware UART that
+// can do SBUS framing (8E2), with no other function assigned to it.
+bool sbusHeadTrackerIsPortUsable(const struct serialPortConfig_s *portConfig);
 void sbusHeadTrackerGetStatus(headTrackerSbusStatus_t *status);
 // Fills channel[] (1-based) and value[] (raw SBUS) for pan, tilt and roll.
 // Returns false, leaving value[] at 0, when there is no recent valid input.

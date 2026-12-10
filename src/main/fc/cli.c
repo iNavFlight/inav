@@ -92,6 +92,7 @@ bool cliMode = false;
 #include "io/beeper.h"
 #include "io/flashfs.h"
 #include "io/gps.h"
+#include "io/headtracker_sbus.h"
 #include "io/gps_ublox.h"
 #include "io/ledstrip.h"
 #include "io/osd.h"
@@ -946,6 +947,13 @@ static void cliSerial(char *cmdline)
         cliShowParseError();
         return;
     }
+
+#if defined(USE_HEADTRACKER) && defined(USE_HEADTRACKER_SBUS)
+    if ((portConfig.functionMask & FUNCTION_SBUS_HEADTRACKER) && !sbusHeadTrackerIsPortUsable(&portConfig)) {
+        cliPrintErrorLinef("SBUS head tracker needs a hardware UART of its own that can do SBUS (8E2)");
+        return;
+    }
+#endif
 
     const uint32_t duplicatedFunctions = serialGetDuplicatedSinglePortFunctions(&portConfig);
     if (duplicatedFunctions) {

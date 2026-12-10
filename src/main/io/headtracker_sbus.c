@@ -383,6 +383,8 @@ static void headTrackerSbusProcess(headTrackerDevice_t *device, timeUs_t current
     UNUSED(device);
     UNUSED(currentTimeUs);
 
+    // A center request is taken with the next valid frame, so one made while
+    // the input is lost, even a quick tap, applies when the input returns.
     const bool centerModeActive = IS_RC_MODE_ACTIVE(BOXHEADTRACKERSBUSCENTER);
     if (centerModeActive && !headTrackerSbusCenterModeActive) {
         headTrackerSbusCenterCapturePending = true;
@@ -539,6 +541,21 @@ bool sbusHeadTrackerGetOutput(uint8_t channel[HEADTRACKER_SBUS_AXIS_COUNT], uint
 }
 
 
+bool sbusHeadTrackerIsPortUsable(const serialPortConfig_t *portConfig)
+{
+    if (!portConfig || portConfig->functionMask != FUNCTION_SBUS_HEADTRACKER) {
+        return false;
+    }
+#if defined(RP2350)
+    // UART3 and UART4 are PIO UARTs, which only do 8N1
+    if (portConfig->identifier == SERIAL_PORT_USART3 || portConfig->identifier == SERIAL_PORT_USART4) {
+        return false;
+    }
+#endif
+    // Hardware UARTs only: software serial and USB VCP cannot receive SBUS
+    return portConfig->identifier >= SERIAL_PORT_USART1 && portConfig->identifier <= SERIAL_PORT_USART8;
+}
+
 bool sbusHeadTrackerInit(void)
 {
     if (headTrackerConfig()->devType != HEADTRACKER_SBUS) {
@@ -546,7 +563,7 @@ bool sbusHeadTrackerInit(void)
     }
 
     const serialPortConfig_t *portConfig = findSerialPortConfig(FUNCTION_SBUS_HEADTRACKER);
-    if (!portConfig) {
+    if (!sbusHeadTrackerIsPortUsable(portConfig)) {
         return false;
     }
 
