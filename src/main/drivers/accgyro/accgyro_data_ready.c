@@ -158,14 +158,18 @@ static void gyroDataReadyFifoSamples(void *arg, const uint8_t *data)
 {
     gyroDataReady_t *d = arg;
     const gyroDataReadyFifo_t *fifo = d->driver->fifo;
-    const uint16_t count = (data[0] << 8) | data[1];
-    const uint8_t *packet = &data[2];
+    const uint16_t count = fifo->count(data, d->fifoPacketLen);
+    const uint8_t *packet = &data[fifo->countLen];
     int16_t gyro[XYZ_AXIS_COUNT];
     int16_t acc[XYZ_AXIS_COUNT];
     int16_t temp = 0;
 
+    bool readAgain = false;
     if (count > GYRO_DATA_READY_FIFO_BEHIND * d->fifoSamples) {
         d->fifoFlush = true;
+    } else if (fifo->levelInterrupt && count + 1 >= d->fifoSamples + d->fifoPackets) {
+        // One more sample during this read and the threshold stays met
+        readAgain = true;
     }
 
     unsigned pushed = 0;
@@ -202,6 +206,10 @@ static void gyroDataReadyFifoSamples(void *arg, const uint8_t *data)
         // Until the flush, and whenever no sample comes for a while, the task reads the registers
         d->fifoFlush = true;
         d->fifoFruitlessReads = 0;
+    }
+    // Only while the pin is still high: that read starts with the threshold met, so only its last frame can be empty
+    if (readAgain && !d->paused && !d->fifoFlush && !d->fifoGaveUp && IORead(d->gyro->busDev->irqPin)) {
+        spiDataReadyRequest(d->gyro->busDev);
     }
     if (d == &gyroDataReady[0]) {
         DEBUG_SET(DEBUG_GYRO_FIFO, 2, pushed);
@@ -294,6 +302,12 @@ static bool gyroDataReadyRead(gyroDev_t *gyro)
     // freeze the gyro (after a pause, counting from the restart)
     const timeUs_t now = micros();
     if (cmpTimeUs(now, d->lastSampleUs) > GYRO_DATA_READY_TIMEOUT_US && cmpTimeUs(now, d->resumedUs) > GYRO_DATA_READY_TIMEOUT_US) {
+#ifdef USE_GYRO_FIFO
+        // A level interrupt gives no new edge until the FIFO goes below the threshold
+        if (d->fifoSamples && d->driver->fifo->levelInterrupt) {
+            d->fifoFlush = true;
+        }
+#endif
         return d->driver->registerRead(gyro);
     }
     return false;
@@ -361,7 +375,7 @@ void gyroDataReadyStart(gyroDev_t *gyro)
         d->fifoPacketLen = d->withAccAndTemp ? fifo->packetLen : fifo->gyroOnlyPacketLen;
         // One packet more than the threshold where it fits, or a read behind by one stays behind
         for (d->fifoPackets = gyro->dataReadyFifoSamples + 1; d->fifoPacketLen && d->fifoPackets >= gyro->dataReadyFifoSamples; d->fifoPackets--) {
-            if (spiDataReadyInit(dev, fifo->countReg, 2 + d->fifoPackets * d->fifoPacketLen, gyroDataReadyFifoSamples, d)) {
+            if (spiDataReadyInit(dev, fifo->countReg, fifo->countLen + d->fifoPackets * d->fifoPacketLen, gyroDataReadyFifoSamples, d)) {
                 d->fifoSamples = gyro->dataReadyFifoSamples;
                 fifo->start(gyro, d->withAccAndTemp, d->fifoSamples);
                 viaFifo = true;

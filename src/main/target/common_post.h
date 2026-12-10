@@ -122,8 +122,11 @@ extern uint8_t __config_end;
 
 #endif // USE_MAG_ALL
 
-// The IMU FIFO on data-ready: only the ICM426xx driver has one, and only a gyro with its interrupt pin can use it
-#if defined(USE_SPI_DATA_READY) && defined(USE_IMU_ICM42605) && (defined(ICM42605_EXTI_PIN) || defined(GYRO1_EXTI_PIN) || defined(GYRO2_EXTI_PIN))
+// The IMU FIFO on data-ready: the ICM426xx and BMI270 drivers have one, and only a gyro with its interrupt pin can use it
+#if defined(USE_SPI_DATA_READY) && ( \
+    (defined(USE_IMU_ICM42605) && (defined(ICM42605_EXTI_PIN) || defined(GYRO1_EXTI_PIN) || defined(GYRO2_EXTI_PIN))) || \
+    (defined(USE_IMU_BMI270) && (defined(BMI270_EXTI_PIN) || defined(BMI270_EXTI_PIN_1) || defined(BMI270_EXTI_PIN_2) || \
+        defined(GYRO1_EXTI_PIN) || defined(GYRO2_EXTI_PIN) || defined(IMU_1_IRQ_PIN) || defined(IMU_2_IRQ_PIN))))
 #define USE_GYRO_FIFO
 #endif
 

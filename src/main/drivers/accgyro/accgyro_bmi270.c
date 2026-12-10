@@ -124,6 +124,7 @@ typedef enum {
 typedef struct __attribute__ ((__packed__)) bmi270ContextData_s {
     uint16_t    chipMagicNumber;
     uint8_t     lastReadStatus;
+    uint8_t     accFromRegisters;   // the gyro comes from the FIFO, which holds no accelerometer
     uint8_t     __padding_dummy;
     uint8_t     accRaw[6];
     uint8_t     gyroRaw[6];
@@ -271,6 +272,12 @@ static bool bmi270AccReadScratchpad(accDev_t *acc)
 
     bmi270ContextData_t * ctx = busDeviceGetScratchpadMemory(acc->busDev);
 
+#if defined(USE_GYRO_FIFO)
+    if (ctx->accFromRegisters) {
+        ctx->lastReadStatus = busReadBuf(acc->busDev, BMI270_REG_ACC_DATA_X_LSB, &ctx->__padding_dummy, 6 + 1);
+    }
+#endif
+
     if (ctx->lastReadStatus) {
         acc->ADCRaw[X] = (float) int16_val_little_endian(ctx->accRaw, 0);
         acc->ADCRaw[Y] = (float) int16_val_little_endian(ctx->accRaw, 1);
@@ -313,12 +320,100 @@ static void bmi270DataReadyParse(const uint8_t *data, bool withAccAndTemp, int16
     gyro[Z] = int16_val_little_endian(data, 5);
 }
 
+#if defined(USE_GYRO_FIFO)
+#define BMI270_CMD_FIFO_FLUSH               0xB0
+#define BMI270_FIFO_CONFIG_1_GYR_EN         0x80
+#define BMI270_FIFO_CONFIG_1_HEADER_EN      0x10
+#define BMI270_INT_MAP_DATA_FWM_INT1        0x02
+#define BMI270_FIFO_HEADER_GYRO             0x88
+#define BMI270_FIFO_HEADER_EMPTY            0x80
+#define BMI270_FIFO_HEADER_INT_TAGS         0x03
+// A header and the gyro X, Y, Z, little-endian
+#define BMI270_FIFO_FRAME_SIZE              7
+
+static void bmi270FifoFlush(gyroDev_t *gyro)
+{
+    busWrite(gyro->busDev, BMI270_REG_CMD, BMI270_CMD_FIFO_FLUSH);
+}
+
+// The gyro only: without headers all sensors in the FIFO need one rate, and the accelerometer runs at
+// half the gyro's. With them a read past the last frame brings 0x80, which no gyro frame starts with
+static void bmi270FifoStart(gyroDev_t *gyro, bool withAccAndTemp, uint8_t samples)
+{
+    UNUSED(withAccAndTemp);
+    busDevice_t *dev = gyro->busDev;
+    // FIFO_DOWNS stays at its reset value, the filtered gyro as in the data registers: a write would add a config frame
+    const uint8_t config[][2] = {
+        { BMI270_REG_FIFO_WTM_0, samples * BMI270_FIFO_FRAME_SIZE },
+        { BMI270_REG_FIFO_WTM_1, 0 },
+        // No sensortime frame; when full, the oldest frames go
+        { BMI270_REG_FIFO_CONFIG_0, 0 },
+        { BMI270_REG_FIFO_CONFIG_1, BMI270_FIFO_CONFIG_1_GYR_EN | BMI270_FIFO_CONFIG_1_HEADER_EN },
+        // Not latched: the level drops once a read takes the FIFO below the threshold
+        { BMI270_REG_INT_MAP_DATA, BMI270_INT_MAP_DATA_FWM_INT1 },
+    };
+
+    for (unsigned i = 0; i < ARRAYLEN(config); i++) {
+        busWrite(dev, config[i][0], config[i][1]);
+        // Idle time after a write in normal mode
+        delayMicroseconds(2);
+    }
+    // The frame that says the FIFO was enabled may come with the first sample: flushed after a few
+    delay(1);
+    bmi270FifoFlush(gyro);
+
+    bmi270ContextData_t *ctx = busDeviceGetScratchpadMemory(dev);
+    ctx->accFromRegisters = true;
+}
+
+// After a dummy byte, FIFO_LENGTH: bytes, 14 bits, little-endian
+static uint16_t bmi270FifoCount(const uint8_t *data, uint8_t packetLen)
+{
+    return (((data[2] & 0x3F) << 8) | data[1]) / packetLen;
+}
+
+static gyroFifoPacket_e bmi270FifoParse(const uint8_t *packet, bool withAccAndTemp, int16_t *gyro, int16_t *acc, int16_t *temp)
+{
+    UNUSED(withAccAndTemp);
+    UNUSED(acc);
+    UNUSED(temp);
+    const uint8_t header = packet[0] & ~BMI270_FIFO_HEADER_INT_TAGS;
+
+    if (header == BMI270_FIFO_HEADER_EMPTY) {
+        return GYRO_FIFO_PACKET_EMPTY;
+    }
+    // A skip frame after an overflow, or any other: the reads are out of step
+    if (header != BMI270_FIFO_HEADER_GYRO) {
+        return GYRO_FIFO_PACKET_UNEXPECTED;
+    }
+    gyro[X] = int16_val_little_endian(&packet[1], 0);
+    gyro[Y] = int16_val_little_endian(&packet[1], 1);
+    gyro[Z] = int16_val_little_endian(&packet[1], 2);
+    return GYRO_FIFO_PACKET_SAMPLE;
+}
+
+static const gyroDataReadyFifo_t bmi270Fifo = {
+    .countReg = BMI270_REG_FIFO_LENGTH_LSB | 0x80,
+    .countLen = 3,
+    .packetLen = 0,
+    .gyroOnlyPacketLen = BMI270_FIFO_FRAME_SIZE,
+    .levelInterrupt = true,
+    .count = bmi270FifoCount,
+    .start = bmi270FifoStart,
+    .flush = bmi270FifoFlush,
+    .parse = bmi270FifoParse,
+};
+#endif
+
 static const gyroDataReadyDriver_t bmi270DataReady = {
     .withAccAndTemp = { BMI270_REG_ACC_DATA_X_LSB | 0x80, 13 },
     .gyroOnly = { BMI270_REG_ACC_DATA_X_LSB | 0x80, 13 },
     .parse = bmi270DataReadyParse,
     .registerRead = bmi270yroReadScratchpad,
     .tested = true,
+#if defined(USE_GYRO_FIFO)
+    .fifo = &bmi270Fifo,
+#endif
 };
 #endif
 

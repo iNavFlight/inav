@@ -45,8 +45,12 @@ typedef enum {
 // count and the packets after it
 typedef struct gyroDataReadyFifo_s {
     uint8_t countReg;                   // as sent (read bit included), the packets follow it
-    uint8_t packetLen;                  // with the accelerometer and temperature
+    uint8_t countLen;                   // bytes before the first packet, a dummy byte included
+    uint8_t packetLen;                  // with the accelerometer and temperature, 0 if it holds the gyro only
     uint8_t gyroOnlyPacketLen;
+    bool levelInterrupt;                // held while the threshold is met, not repeated per sample: no edge while a read leaves it met
+    // Packets queued, from the bytes before the first packet
+    uint16_t (*count)(const uint8_t *data, uint8_t packetLen);
     // Puts the samples in the FIFO and the interrupt on `samples` of them
     void (*start)(gyroDev_t *gyro, bool withAccAndTemp, uint8_t samples);
     // Empties the FIFO, from the gyro task

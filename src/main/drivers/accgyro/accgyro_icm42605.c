@@ -251,10 +251,19 @@ static gyroFifoPacket_e icm426xxFifoParse(const uint8_t *packet, bool withAccAnd
     return GYRO_FIFO_PACKET_SAMPLE;
 }
 
+// FIFO_COUNT_REC: the count is in packets, big-endian
+static uint16_t icm426xxFifoCount(const uint8_t *data, uint8_t packetLen)
+{
+    UNUSED(packetLen);
+    return (data[0] << 8) | data[1];
+}
+
 static const gyroDataReadyFifo_t icm426xxFifo = {
     .countReg = ICM426XX_RA_FIFO_COUNTH | 0x80,
+    .countLen = 2,
     .packetLen = ICM426XX_FIFO_PACKET3_SIZE,
     .gyroOnlyPacketLen = ICM426XX_FIFO_PACKET2_SIZE,
+    .count = icm426xxFifoCount,
     .start = icm426xxFifoStart,
     .flush = icm426xxFifoFlush,
     .parse = icm426xxFifoParse,
