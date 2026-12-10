@@ -5081,7 +5081,7 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 |Field|C Type|Size (Bytes)|Units|Description|
 |---|---|---|---|---|
 | `phase` | `uint8_t` | 1 | - | 0 idle, 1 collecting, 2 success (the new calibration is saved), 3 failed. |
-| `failure` | `uint8_t` | 1 | - | Why it failed: 0 none, 1 cancelled, 2 no new sample for a minute, 3 fewer than two sides asked for, 4 the fit did not converge, 5 the result is out of range, 6 the samples lie more than 10 % of the field off the fitted ellipsoid. |
+| `failure` | `uint8_t` | 1 | - | Why it failed: 0 none, 1 cancelled, 2 no new sample for a minute, 3 fewer than two sides asked for, 4 the fit did not converge, 5 the result is out of range, 6 the samples lie on average (RMS) more than 10 % of the field off the fitted ellipsoid, 7 the sides done leave the offsets uncertain (another side is needed, or readings with less noise). |
 | `sidesRequired` | `uint8_t` | 1 | Bitmask | Sides to collect, one bit each, named by the body axis pointing up as in the accelerometer calibration: bit 0 +Z, 1 -Z, 2 +X, 3 -X, 4 +Y, 5 -Y. |
 | `sidesDone` | `uint8_t` | 1 | Bitmask | Sides completed, same bits. |
 | `side` | `int8_t` | 1 | - | The side being collected, -1 when the aircraft is not held still on a side still to do. |

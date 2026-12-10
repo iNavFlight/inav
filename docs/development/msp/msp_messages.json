@@ -12121,7 +12121,7 @@
                     {
                         "name": "failure",
                         "ctype": "uint8_t",
-                        "desc": "Why it failed: 0 none, 1 cancelled, 2 no new sample for a minute, 3 fewer than two sides asked for, 4 the fit did not converge, 5 the result is out of range, 6 the samples lie more than 10 % of the field off the fitted ellipsoid.",
+                        "desc": "Why it failed: 0 none, 1 cancelled, 2 no new sample for a minute, 3 fewer than two sides asked for, 4 the fit did not converge, 5 the result is out of range, 6 the samples lie on average (RMS) more than 10 % of the field off the fitted ellipsoid, 7 the sides done leave the offsets uncertain (another side is needed, or readings with less noise).",
                         "units": ""
                     },
                     {

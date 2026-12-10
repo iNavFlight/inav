@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include "common/ellipsoid_fit.h"
+#include "common/maths.h"
 
 #define FIT_PARAMS_MAX          9
 #define FIT_ITERATIONS_MAX      50
@@ -153,19 +154,39 @@ static void fitStep(const fitState_t *from, const float delta[FIT_PARAMS_MAX], b
     to->m[1][2] = to->m[2][1] = from->m[1][2] + delta[8];
 }
 
+// Residual variance (one count at least) times the offset terms of inverse(JtJ): a direction the samples don't constrain
+// shows here and not in the cost, as two identical circles near the magnetic equator or a field along the turn axis
+// a and e are the caller's work space, not to grow the stack of the compass task
+static float fitOffsetError(const fitSamples_t *in, const float jtj[FIT_PARAMS_MAX][FIT_PARAMS_MAX], float cost, int n,
+                            float a[FIT_PARAMS_MAX][FIT_PARAMS_MAX], float e[FIT_PARAMS_MAX])
+{
+    const float variance = MAX(cost / (in->count - n), in->invScale * in->invScale);
+    float worst = 0.0f;
+    for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+        memcpy(a, jtj, sizeof(float) * FIT_PARAMS_MAX * FIT_PARAMS_MAX);
+        memset(e, 0, sizeof(float) * FIT_PARAMS_MAX);
+        e[axis] = 1.0f;
+        if (!fitSolve(a, e, n) || !isfinite(e[axis])) {
+            return INFINITY;
+        }
+        worst = MAX(worst, fabsf(e[axis]));
+    }
+    return sqrtf(worst * variance);
+}
+
 // Levenberg-Marquardt with the damping scaled by the diagonal, so it doesn't depend on the parameter units
-static bool fitRun(const fitSamples_t *in, fitState_t *st, bool full, float *cost)
+static bool fitRun(const fitSamples_t *in, fitState_t *st, bool full, float *cost, float *offsetError)
 {
     const int n = full ? 9 : 4;
     float jtj[FIT_PARAMS_MAX][FIT_PARAMS_MAX];
     float jtr[FIT_PARAMS_MAX];
+    float a[FIT_PARAMS_MAX][FIT_PARAMS_MAX];
+    float delta[FIT_PARAMS_MAX];
     float damping = FIT_DAMPING_START;
 
     *cost = fitCost(in, st, full, jtj, jtr);
 
     for (int iteration = 0; iteration < FIT_ITERATIONS_MAX && damping < FIT_DAMPING_MAX; iteration++) {
-        float a[FIT_PARAMS_MAX][FIT_PARAMS_MAX];
-        float delta[FIT_PARAMS_MAX];
         for (int i = 0; i < n; i++) {
             for (int k = 0; k < n; k++) {
                 a[i][k] = jtj[i][k];
@@ -191,6 +212,7 @@ static bool fitRun(const fitSamples_t *in, fitState_t *st, bool full, float *cos
         }
         damping *= 10.0f;
     }
+    *offsetError = fitOffsetError(in, jtj, *cost, n, a, delta);
     return isfinite(*cost);
 }
 
@@ -202,11 +224,13 @@ float symmetric3x3Inverse(const float m[6], float k, float inv[6])
         xz * yz - xy * zz, xy * yz - xz * yy, xy * xz - xx * yz,
     };
     const float det = xx * cofactor[0] + xy * cofactor[3] + xz * cofactor[4];
-    if (det != 0.0f) {
-        const float scale = k / det;
-        for (int i = 0; i < 6; i++) {
-            inv[i] = cofactor[i] * scale;
-        }
+    // Leading minors: an indefinite matrix would reverse a field component
+    if (!(xx > 0.0f && cofactor[2] > 0.0f && det > 0.0f)) {
+        return 0.0f;
+    }
+    const float scale = k / det;
+    for (int i = 0; i < 6; i++) {
+        inv[i] = cofactor[i] * scale;
     }
     return det;
 }
@@ -242,8 +266,8 @@ bool ellipsoidFitSolve(const int16_t samples[][XYZ_AXIS_COUNT], uint16_t count, 
     }
     st.radius = 1.0f;
 
-    float cost;
-    if (!fitRun(&in, &st, false, &cost) || (full && !fitRun(&in, &st, true, &cost))) {
+    float cost, offsetError;
+    if (!fitRun(&in, &st, false, &cost, &offsetError) || (full && !fitRun(&in, &st, true, &cost, &offsetError))) {
         return false;
     }
 
@@ -256,5 +280,6 @@ bool ellipsoidFitSolve(const int16_t samples[][XYZ_AXIS_COUNT], uint16_t count, 
     fit->offdiag[2] = st.m[1][2] * in.invScale;
     fit->radius = st.radius;
     fit->residual = sqrtf(cost / count);
+    fit->offsetError = st.radius > 0.0f ? offsetError / st.radius : INFINITY;
     return isfinite(fit->residual) && isfinite(fit->radius);
 }

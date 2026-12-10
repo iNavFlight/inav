@@ -838,6 +838,21 @@ void osdFormatPilotName(char *buff)
     }
 }
 
+#ifdef USE_MAG_GUIDED_CAL
+// At most 21 characters, so it fits the DJI message too
+void osdFormatMagCalibrationMessage(char *buff)
+{
+    const magCalStatus_t *calStatus = magCalibrationGetStatus();
+    const unsigned done = __builtin_popcount(calStatus->sidesDone);
+    const unsigned required = __builtin_popcount(calStatus->sidesRequired);
+    if (calStatus->side < 0) {
+        tfp_sprintf(buff, "MAG CAL %u/%u NEXT SIDE", done, required);
+    } else {
+        tfp_sprintf(buff, "MAG CAL %u/%u TURN %u%%", done, required, calStatus->sideBins * 100U / MAG_CAL_BINS_FOR_SIDE);
+    }
+}
+#endif
+
 static const char * osdArmingDisabledReasonMessage(void)
 {
     const char *message = NULL;
@@ -6469,15 +6484,7 @@ textAttributes_t osdGetSystemMessage(char *buff, size_t buff_size, bool isCenter
 #ifdef USE_MAG_GUIDED_CAL
         } else if (magCalibrationIsActive()) {
             // In place of the arming blockers: radio or GPS ones would hide the calibration it raises
-            const magCalStatus_t *calStatus = magCalibrationGetStatus();
-            const unsigned done = __builtin_popcount(calStatus->sidesDone);
-            const unsigned required = __builtin_popcount(calStatus->sidesRequired);
-            if (calStatus->side < 0) {
-                tfp_sprintf(messageBuf, "COMPASS CAL %u/%u NEXT SIDE", done, required);
-            } else {
-                tfp_sprintf(messageBuf, "COMPASS CAL %u/%u TURN %u%%", done, required,
-                    calStatus->sideBins * 100U / MAG_CAL_BINS_FOR_SIDE);
-            }
+            osdFormatMagCalibrationMessage(messageBuf);
             ADD_MSG(messageBuf);
 #endif
         } else if (ARMING_FLAG(ARMING_DISABLED_ALL_FLAGS)) {    /* ADDS MAXIMUM OF 2 MESSAGES TO TOTAL */
