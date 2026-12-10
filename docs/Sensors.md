@@ -14,7 +14,7 @@ With `mag_learn` ON, the compass offsets (`magzero_x/y/z`) are refitted from wha
 
 While armed and flying, the flight controller keeps one reading for each direction the field has taken in the aircraft's frame (12 headings by 6 elevation bands). After disarm it fits a sphere to those readings, as the ground calibration does, and saves the new offsets only if all of these hold:
 
-* the flight turned through at least 270 degrees of heading (9 of 12 heading sectors) and filled at least 12 sectors;
+* the field took at least 9 of the 12 heading sectors (30 degrees each) in the aircraft's frame, which a turn of a bit more than 210 degrees can reach and 270 degrees always does, and filled at least 12 sectors in all;
 * the readings lie on a sphere: their distance from the fitted centre varies by no more than 5%. A field that changes with throttle (current in a battery lead next to the compass) or a nearby iron object fails this check;
 * the sphere's radius is within 30% of what `maggain` implies, so the stored scale still holds;
 * no offset moves by more than 30% of the radius in one flight.
