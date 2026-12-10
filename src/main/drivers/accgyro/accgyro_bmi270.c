@@ -316,6 +316,7 @@ static void bmi270DataReadyParse(const uint8_t *data, bool withAccAndTemp, int16
 static const gyroDataReadyDriver_t bmi270DataReady = {
     .withAccAndTemp = { BMI270_REG_ACC_DATA_X_LSB | 0x80, 13 },
     .gyroOnly = { BMI270_REG_ACC_DATA_X_LSB | 0x80, 13 },
+    .accFromGyroRead = true,
     .parse = bmi270DataReadyParse,
     .registerRead = bmi270yroReadScratchpad,
     .tested = true,

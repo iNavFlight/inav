@@ -214,6 +214,10 @@ void gyroDataReadyStart(gyroDev_t *gyro)
 
     d->withAccAndTemp = gyro->readOnDataReadyWithAcc && driver->withAccAndTemp.len;
     if (!d->withAccAndTemp || !spiDataReadyInit(dev, driver->withAccAndTemp.reg, driver->withAccAndTemp.len, gyroDataReadySample, d)) {
+        // Read alone, the gyro would freeze such a driver's accelerometer: the first gyro stays polled
+        if (gyro->readOnDataReadyWithAcc && driver->accFromGyroRead) {
+            return;
+        }
         d->withAccAndTemp = false;
         if (!driver->gyroOnly.len || !spiDataReadyInit(dev, driver->gyroOnly.reg, driver->gyroOnly.len, gyroDataReadySample, d)) {
             return;
