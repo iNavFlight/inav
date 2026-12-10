@@ -163,8 +163,9 @@ static bool deviceConfigure(busDevice_t *busDev, uint8_t chipId)
     if (chipId != SPA06_ID) {
         // The coefficients belong to one of the two temperature sensors, the other one reads about 27 degC off
         uint8_t coefSrce;
-        if (!busRead(busDev, DPS310_REG_COEF_SRCE, &coefSrce)) {
-            return false;
+        // Not listed in the SPL06-001 datasheet; read twice, so that one bus error does not change the sensor
+        if (!busRead(busDev, DPS310_REG_COEF_SRCE, &coefSrce) && !busRead(busDev, DPS310_REG_COEF_SRCE, &coefSrce)) {
+            coefSrce = DPS310_TMP_EXT;
         }
         tmpCfg |= coefSrce & DPS310_TMP_EXT;
 
