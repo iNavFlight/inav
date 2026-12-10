@@ -135,6 +135,7 @@
 #define PG_GEOZONE_VERTICES 1044
 #define PG_DRONECAN_CONFIG 1045
 #define PG_TERRAIN_NAV_CONFIG 1046
+#define PG_HEADTRACKER_DJI_CONFIG 1048  // DJI headtracker. Own PG so PG_HEADTRACKER_CONFIG and existing settings stay unchanged
 #define PG_DRONECAN_DNA_SERVER 1047     // Separate PG so we don't wipe user settings if the allocation table changes
 #define PG_INAV_END PG_DRONECAN_DNA_SERVER
 

@@ -92,6 +92,7 @@ bool cliMode = false;
 #include "io/flashfs.h"
 #include "io/gps.h"
 #include "io/gps_ublox.h"
+#include "io/headtracker_dji.h"
 #include "io/ledstrip.h"
 #include "io/osd.h"
 #include "io/osd/custom_elements.h"
@@ -882,7 +883,17 @@ static void cliSerial(char *cmdline)
 
     ptr = nextArg(ptr);
     if (ptr) {
-        switch (*ptr) {
+        // DJI_SBUS names function bit 30, alone or after + or -.
+        const char *name = ptr + (*ptr == '+' || *ptr == '-');
+        if (sl_strncasecmp(name, "DJI_SBUS", 8) == 0 && (name[8] == '\0' || name[8] == ' ')) {
+            if (*ptr == '+') {
+                portConfig.functionMask |= FUNCTION_HEADTRACKER_SBUS;
+            } else if (*ptr == '-') {
+                portConfig.functionMask &= ~FUNCTION_HEADTRACKER_SBUS;
+            } else {
+                portConfig.functionMask = FUNCTION_HEADTRACKER_SBUS;
+            }
+        } else switch (*ptr) {
             case '+':
                 // Add function
                 ptr++;
@@ -943,6 +954,13 @@ static void cliSerial(char *cmdline)
         cliShowParseError();
         return;
     }
+
+#ifdef USE_HEADTRACKER
+    if ((portConfig.functionMask & FUNCTION_HEADTRACKER_SBUS) && !djiSbusIsPortUsable(&portConfig)) {
+        cliPrintErrorLinef("DJI_SBUS needs its own hardware UART with 8E2");
+        return;
+    }
+#endif
 
     const uint32_t duplicatedFunctions = serialGetDuplicatedSinglePortFunctions(&portConfig);
     if (duplicatedFunctions) {

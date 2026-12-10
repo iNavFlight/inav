@@ -31,6 +31,10 @@ const box_t *findBoxByActiveBoxId(uint8_t activeBoxId);
 const box_t *findBoxByPermanentId(uint8_t permanentId);
 
 struct boxBitmask_s;
+// MSP_ACTIVEBOXES and MSP2_INAV_STATUS send this many bits of the packed mode
+// list, as in maintenance-10.x, even when boxId_e grows past 64 entries.
+#define MSP_BOX_MODE_FLAGS_WIRE_BITS 64
+
 void packBoxModeFlags(struct boxBitmask_s * mspBoxModeFlags);
 uint16_t packSensorStatus(void);
 struct sbuf_s;
