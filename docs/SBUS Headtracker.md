@@ -23,7 +23,7 @@ The **Sensors** tab can show the incoming values and link statistics (frames rec
 * **Pan and roll** are treated as wrapping (continuous 360 degree) inputs. Each is taken relative to its center and unwrapped, so the output follows the head through the point where the input wraps, and is back at center whenever the head is. Half of the input movement is applied: a full input turn moves the output across half of its range, and the output is limited to ±400 around the SBUS center (992).
 * **Tilt** is passed through. After a center capture, it is offset so the captured position becomes the center.
 * `headtracker_pan_ratio`, `headtracker_tilt_ratio` and `headtracker_roll_ratio` scale movement around the center.
-* Pan and roll are Euler angles, which are poorly defined when you look nearly straight up or down, and are reported mirrored by 180° when the goggles are turned past vertical. Head trackers then flip pan and roll by about 180° in one frame. To keep the gimbal from swinging to an end stop:
+* Pan and roll are Euler angles, which are poorly defined when you look nearly straight up or down, and are reported mirrored by 180° when the goggles are turned past vertical. Head trackers such as the DJI Goggles 3 then flip pan and roll by about 180° in one frame, which swings the gimbal to an end stop. Turn on `headtracker_sbus_dji_g3_fix` (**DJI G3 Deviation Fix** in the Configurator) to prevent that:
   * a pan or roll change of more than 45° between two frames is ignored, since no head turns that fast;
   * pan and roll are held while tilt is more than 75° from center, or roll is more than 90° from center. When the head comes back, they carry on from where the goggles then point, so turning while looking up or down is not lost.
   * a jump that lasts longer than 10 frames, as after the input was lost for a moment, is followed.
@@ -42,6 +42,7 @@ When this mode is switched on, the current head position becomes the new center:
 | `headtracker_sbus_tilt_channel` | 14 | SBUS channel used for tilt (1-16) |
 | `headtracker_sbus_roll_channel` | 16 | SBUS channel used for roll (1-16) |
 | `headtracker_sbus_fast` | `OFF` | Read SBUS Fast (200000 baud) |
+| `headtracker_sbus_dji_g3_fix` | `OFF` | Ignore pan/roll flips near straight up/down and hold pan/roll there |
 
 Example CLI setup with the head tracker on UART3:
 

@@ -4839,6 +4839,11 @@ groups:
       type: bool
       default_value: OFF
       field: sbus_fast
+    - name: headtracker_sbus_dji_g3_fix
+      description: "Ignore the 180 degree pan and roll flips that head trackers such as the DJI Goggles 3 report near straight up or down, and hold pan and roll while tilt is over 75 degrees from center or the goggles are upside down"
+      type: bool
+      default_value: OFF
+      field: sbus_dji_g3_fix
   - name: PG_GEOZONE_CONFIG
     type: geozone_config_t
     headers: ["navigation/navigation.h"]

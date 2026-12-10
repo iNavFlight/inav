@@ -237,10 +237,11 @@ static void headTrackerSbusUpdatePanRoll(void)
         return;
     }
 
+    const bool flipGuard = headTrackerConfig()->sbus_dji_g3_fix;
     const uint16_t tiltCenter = headTrackerSbusCenterCaptured ? headTrackerSbusTiltCenter : HEADTRACKER_SBUS_CENTER_VALUE;
     const bool nearPole = ABS((int32_t)headTrackerSbusTiltRaw - tiltCenter) > HEADTRACKER_SBUS_TILT_POLE_HOLD;
     const bool inverted = ABS(headTrackerSbusCircularDelta(headTrackerSbusRollRaw, headTrackerSbusRollCenter)) > HEADTRACKER_SBUS_ROLL_INVERTED_HOLD;
-    if (nearPole || inverted) {
+    if (flipGuard && (nearPole || inverted)) {
         // Pan and roll are not meaningful here: keep the outputs where they are
         headTrackerSbusPanRollHold = true;
         return;
@@ -254,7 +255,7 @@ static void headTrackerSbusUpdatePanRoll(void)
     // Coming out of a hold, the head may have turned since: take the new
     // position as it is. Otherwise a jump too fast for a head is a flip and
     // is ignored, unless it lasts, as after the input was lost for a while.
-    if (!headTrackerSbusPanRollHold && implausibleStep &&
+    if (flipGuard && !headTrackerSbusPanRollHold && implausibleStep &&
         ++headTrackerSbusPanRollRejectedFrames <= HEADTRACKER_SBUS_MAX_REJECTED_FRAMES) {
         return;
     }
