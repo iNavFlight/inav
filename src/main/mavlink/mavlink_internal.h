@@ -83,8 +83,13 @@
 // through the tunnel: MSP2_INAV_LED_STRIP_CONFIG_EX at LED_MAX_STRIP_LENGTH (128)
 // x sizeof(ledConfig_t) (5, packed bitfield) = 640 bytes. That one truncates
 // rather than overflows, but sbufWrite*() is not bounds-checked in general, so
-// re-audit the handlers in fc_msp.c before shrinking this.
+// re-audit the handlers in fc_msp.c before shrinking this. H7 needs more for
+// MSP2_INAV_SERVO_MIXER with 72 rules.
+#ifdef USE_72_SERVO_RULES
+#define MAVLINK_TUNNEL_MSP_REPLY_BUF_SIZE 864
+#else
 #define MAVLINK_TUNNEL_MSP_REPLY_BUF_SIZE 768
+#endif
 
 typedef struct mavlinkTunnelPendingReply_s {
     mspEncodedFrame_t frame; // payload points into the shared tunnelReplyPayloadBuf, so one reply at a time

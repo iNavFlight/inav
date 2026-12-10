@@ -61,6 +61,8 @@ typedef enum {
 #define MSP_PORT_DATAFLASH_BUFFER_SIZE 4096
 #define MSP_PORT_DATAFLASH_INFO_SIZE 16
 #define MSP_PORT_OUTBUF_SIZE (MSP_PORT_DATAFLASH_BUFFER_SIZE + MSP_PORT_DATAFLASH_INFO_SIZE)    // WARNING! Must fit in stack!
+#elif defined(USE_72_SERVO_RULES)
+#define MSP_PORT_OUTBUF_SIZE 864    // MSP2_INAV_SERVO_MIXER with 72 rules in both mixer profiles
 #else
 #define MSP_PORT_OUTBUF_SIZE 512
 #endif

@@ -147,7 +147,13 @@ typedef struct servoMixer_s {
 #endif
 } servoMixer_t;
 
-#define MAX_SERVO_RULES (2 * MAX_SUPPORTED_SERVOS)
+// MSP2_INAV_SERVO_MIXER sends 2 profiles x 6 bytes per rule: 42 rules fill the 512-byte MSP reply buffers,
+// H7 grows them to 864 for 72 (static asserts in fc_msp.c and fc_mavlink.c)
+#ifdef USE_72_SERVO_RULES
+#define MAX_SERVO_RULES 72
+#else
+#define MAX_SERVO_RULES 42
+#endif
 #define MAX_SERVO_SPEED UINT8_MAX
 #define SERVO_OUTPUT_MAX 2500
 #define SERVO_OUTPUT_MIN 500

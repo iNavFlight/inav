@@ -145,6 +145,9 @@
 #endif
 
 #include "telemetry/telemetry.h"
+#ifdef USE_MSP_OVER_TELEMETRY
+#include "telemetry/msp_shared.h"
+#endif
 
 #ifdef USE_HARDWARE_REVISION_DETECTION
 #include "hardware_revision.h"
@@ -453,6 +456,11 @@ static void mspSerializeMotorMixer(sbuf_t *dst, const motorMixer_t *m)
     sbufWriteU16(dst, constrainf(m->pitch   + 2.0f, 0.0f, 4.0f) * 1000);
     sbufWriteU16(dst, constrainf(m->yaw     + 2.0f, 0.0f, 4.0f) * 1000);
 }
+
+STATIC_ASSERT(MSP_SERVO_MIXER_REPLY_SIZE <= MSP_PORT_OUTBUF_SIZE, servo_mixer_reply_exceeds_msp_buffer);
+#ifdef USE_MSP_OVER_TELEMETRY
+STATIC_ASSERT(MSP_SERVO_MIXER_REPLY_SIZE <= sizeof(mspTxBuffer_t), servo_mixer_reply_exceeds_msp_telemetry_buffer);
+#endif
 
 static void mspSerializeServoMixer(sbuf_t *dst, const servoMixer_t *m)
 {
@@ -1771,6 +1779,7 @@ static bool mspFcProcessOutCommand(uint16_t cmdMSP, sbuf_t *dst, mspPostProcessF
         sbufWriteU16(dst, mixerConfig()->appliedMixerPreset);
         sbufWriteU8(dst, MAX_SUPPORTED_MOTORS);
         sbufWriteU8(dst, MAX_SUPPORTED_SERVOS);
+        sbufWriteU8(dst, MAX_SERVO_RULES);
         break;
 
 #if defined(USE_OSD)

@@ -45,6 +45,8 @@
  *
  *     if (SWAP_ROLL_YAW flag set && axis == FD_ROLL) outputValue = command[FD_YAW];
  *     else if (SWAP_ROLL_YAW flag set && axis == FD_YAW) outputValue = command[FD_ROLL];
+ *
+ * The same fixture also covers servoMixer() output saturation with many rules on one output.
  */
 
 #include <cstdint>
@@ -676,6 +678,26 @@ TEST_F(SwapRollYawRcInputServoTest, RcInputServoOutputsAreInvertedWhenInvertFlag
         << "servoMixer() should route INPUT_RC_YAW through "
            "getRcCommandOverride() so LOGIC_CONDITION_GLOBAL_FLAG_OVERRIDE_INVERT_YAW "
            "inverts RC-Yaw-driven servos too.";
+}
+
+// Every rule adds to one output: the sum has to saturate at the endpoint, not wrap around to the other end.
+TEST_F(SwapRollYawServoTest, LargeRuleSumSaturatesInsteadOfWrapping)
+{
+    // All rules together add about +-42000, which a 16-bit sum would wrap to the opposite sign
+    const int16_t fullRate = 8400 / MAX_SERVO_RULES;
+    for (const int16_t rate : { fullRate, (int16_t)-fullRate }) {
+        for (int i = 0; i < MAX_SERVO_RULES; i++) {
+            customServoMixersMutable(i)->targetChannel = SERVO_ROLL_OUT;
+            customServoMixersMutable(i)->inputSource = INPUT_MAX;
+            customServoMixersMutable(i)->rate = rate;
+            customServoMixersMutable(i)->conditionId = -1;
+        }
+        loadCustomServoMixer();
+
+        servoMixer(0.001f);
+
+        EXPECT_EQ(rate > 0 ? 2000 : 1000, servo[SERVO_ROLL_OUT]) << "rate " << rate;
+    }
 }
 
 } // namespace

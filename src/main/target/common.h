@@ -93,6 +93,11 @@
 #define USE_SERIAL_PADS
 #endif
 
+// 72 servo mixer rules per mixer profile, see servos.h
+#if defined(STM32H7)
+#define USE_72_SERVO_RULES
+#endif
+
 #ifndef USE_ADC_AVERAGING
 #define USE_ADC_AVERAGING
 #endif
