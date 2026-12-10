@@ -28,6 +28,14 @@
  * The "SBUS HEADTRACKER CENTER" mode captures the current head position as
  * the new center.
  *
+ * Scale: a 180 degree head turn from center is full travel on every axis,
+ * as with the Walksnail head tracker: +-2048 in the common head tracker
+ * range, 192..1791 in the SBUS output (1000..2000 us). The goggles encode
+ * a full turn of pan and roll as 192..1791, so at ratio 1 the SBUS output
+ * carries the goggles' own values, taken from the captured center. The
+ * headtracker_*_ratio settings scale this once on each path; the result is
+ * clamped at full travel.
+ *
  * The decoded values feed the common head tracker device (used by the serial
  * gimbal) and are also written into the SBUS servo output frame when the
  * servo protocol is SBUS, so the same UART can drive an SBUS gimbal on TX.
@@ -61,15 +69,14 @@
 #include "rx/sbus_channels.h"
 
 #define HEADTRACKER_SBUS_CENTER_VALUE           992
-#define HEADTRACKER_SBUS_PWM_MIN                988
-#define HEADTRACKER_SBUS_PWM_MAX                2012
-#define HEADTRACKER_SBUS_RAW_MAX                2047
 #define HEADTRACKER_SBUS_PAN_ROLL_MIN           192
 #define HEADTRACKER_SBUS_PAN_ROLL_MAX           1791
 #define HEADTRACKER_SBUS_PAN_ROLL_PERIOD        (HEADTRACKER_SBUS_PAN_ROLL_MAX - HEADTRACKER_SBUS_PAN_ROLL_MIN + 1)
 #define HEADTRACKER_SBUS_PAN_ROLL_HALF_PERIOD   (HEADTRACKER_SBUS_PAN_ROLL_PERIOD / 2)
-#define HEADTRACKER_SBUS_PAN_ROLL_OUT_MIN       (HEADTRACKER_SBUS_CENTER_VALUE - 400)
-#define HEADTRACKER_SBUS_PAN_ROLL_OUT_MAX       (HEADTRACKER_SBUS_CENTER_VALUE + 399)
+// Full travel on every axis: a 180 degree head turn from center
+#define HEADTRACKER_SBUS_HALF_TURN              HEADTRACKER_SBUS_PAN_ROLL_HALF_PERIOD
+#define HEADTRACKER_SBUS_OUT_MIN                HEADTRACKER_SBUS_PAN_ROLL_MIN
+#define HEADTRACKER_SBUS_OUT_MAX                HEADTRACKER_SBUS_PAN_ROLL_MAX
 // Pan and roll are Euler angles: when the head points close to straight up or
 // down they are poorly defined, and head trackers flip both by about 180
 // degrees in a single frame. No head turns this far between two frames
@@ -136,8 +143,6 @@ static uint8_t headTrackerSbusTrackedRollChannel;
 
 static uint16_t headTrackerSbusTiltCenter;
 static uint16_t headTrackerSbusRollCenter = HEADTRACKER_SBUS_CENTER_VALUE;
-static int32_t headTrackerSbusPanOutput = HEADTRACKER_SBUS_CENTER_VALUE;
-static int32_t headTrackerSbusRollOutput = HEADTRACKER_SBUS_CENTER_VALUE;
 // Unwrapped pan and roll, in input counts from their center raw values
 static int32_t headTrackerSbusPanPosition;
 static int32_t headTrackerSbusRollPosition;
@@ -150,11 +155,6 @@ static bool headTrackerSbusCenterCaptured;
 static bool headTrackerSbusCenterCapturePending;
 static bool headTrackerSbusCenterModeActive;
 
-
-static uint16_t headTrackerSbusCenteredValue(uint16_t value, uint16_t center)
-{
-    return constrain((int32_t)value - center + HEADTRACKER_SBUS_CENTER_VALUE, 0, HEADTRACKER_SBUS_RAW_MAX);
-}
 
 static int32_t headTrackerSbusCircularDelta(uint16_t value, uint16_t center)
 {
@@ -185,14 +185,6 @@ static int32_t headTrackerSbusUnwrappedPosition(uint16_t raw, uint16_t centerRaw
     return constrain(position, -INT16_MAX, INT16_MAX);
 }
 
-static void headTrackerSbusSetPanRollOutputs(void)
-{
-    // Half of the input movement: a full 360 degree input turn
-    // (HEADTRACKER_SBUS_PAN_ROLL_PERIOD) maps to half the output range.
-    headTrackerSbusPanOutput = HEADTRACKER_SBUS_CENTER_VALUE + headTrackerSbusPanPosition / 2;
-    headTrackerSbusRollOutput = HEADTRACKER_SBUS_CENTER_VALUE + headTrackerSbusRollPosition / 2;
-}
-
 static void headTrackerSbusRecenterPanRoll(void)
 {
     headTrackerSbusPanCenterRaw = headTrackerSbusPanRaw;
@@ -215,7 +207,6 @@ static void headTrackerSbusUpdatePanRoll(void)
         headTrackerSbusPanRollSafetyResetPending = false;
         headTrackerSbusPanRollHold = false;
         headTrackerSbusPanRollRejectedFrames = 0;
-        headTrackerSbusSetPanRollOutputs();
         return;
     }
 
@@ -233,7 +224,6 @@ static void headTrackerSbusUpdatePanRoll(void)
         headTrackerSbusPanRollSafetyResetPending = false;
         headTrackerSbusPanRollHold = false;
         headTrackerSbusPanRollRejectedFrames = 0;
-        headTrackerSbusSetPanRollOutputs();
         return;
     }
 
@@ -264,34 +254,38 @@ static void headTrackerSbusUpdatePanRoll(void)
     headTrackerSbusPanRollRejectedFrames = 0;
     headTrackerSbusPanPosition = panPosition;
     headTrackerSbusRollPosition = rollPosition;
-    headTrackerSbusSetPanRollOutputs();
 }
 
-static uint16_t headTrackerSbusApplyMovementRatio(int32_t value, float ratio, uint16_t minimum, uint16_t maximum)
+// Head position on each axis, in input counts from center, before any ratio.
+// Pan and roll may be more than half a turn when the head keeps turning.
+static void headTrackerSbusGetPositions(int32_t position[HEADTRACKER_SBUS_AXIS_COUNT])
 {
-    const float scaledValue = HEADTRACKER_SBUS_CENTER_VALUE + (value - HEADTRACKER_SBUS_CENTER_VALUE) * ratio;
-    return constrainf(scaledValue + 0.5f, minimum, maximum);
+    const uint16_t tiltCenter = headTrackerSbusCenterCaptured ? headTrackerSbusTiltCenter : HEADTRACKER_SBUS_CENTER_VALUE;
+    position[HEADTRACKER_SBUS_AXIS_PAN] = headTrackerSbusPanPosition;
+    position[HEADTRACKER_SBUS_AXIS_TILT] = (int32_t)headTrackerSbusTiltRaw - tiltCenter;
+    position[HEADTRACKER_SBUS_AXIS_ROLL] = headTrackerSbusRollPosition;
 }
 
+// SBUS output values: position times ratio, clamped at full travel
 static void headTrackerSbusGetOutputValues(uint16_t value[HEADTRACKER_SBUS_AXIS_COUNT])
 {
-    value[HEADTRACKER_SBUS_AXIS_PAN] = headTrackerSbusApplyMovementRatio(headTrackerSbusPanOutput,
-        headTrackerConfig()->pan_ratio, HEADTRACKER_SBUS_PAN_ROLL_OUT_MIN, HEADTRACKER_SBUS_PAN_ROLL_OUT_MAX);
-
-    const uint16_t tilt = headTrackerSbusCenterCaptured ?
-        headTrackerSbusCenteredValue(headTrackerSbusTiltRaw, headTrackerSbusTiltCenter) : headTrackerSbusTiltRaw;
-    value[HEADTRACKER_SBUS_AXIS_TILT] = headTrackerSbusApplyMovementRatio(tilt,
-        headTrackerConfig()->tilt_ratio, 0, HEADTRACKER_SBUS_RAW_MAX);
-
-    value[HEADTRACKER_SBUS_AXIS_ROLL] = headTrackerSbusApplyMovementRatio(headTrackerSbusRollOutput,
-        headTrackerConfig()->roll_ratio, HEADTRACKER_SBUS_PAN_ROLL_OUT_MIN, HEADTRACKER_SBUS_PAN_ROLL_OUT_MAX);
+    const float ratios[HEADTRACKER_SBUS_AXIS_COUNT] = {
+        headTrackerConfig()->pan_ratio, headTrackerConfig()->tilt_ratio, headTrackerConfig()->roll_ratio
+    };
+    int32_t position[HEADTRACKER_SBUS_AXIS_COUNT];
+    headTrackerSbusGetPositions(position);
+    for (int i = 0; i < HEADTRACKER_SBUS_AXIS_COUNT; i++) {
+        const float scaledValue = HEADTRACKER_SBUS_CENTER_VALUE + position[i] * ratios[i];
+        value[i] = constrainf(scaledValue + 0.5f, HEADTRACKER_SBUS_OUT_MIN, HEADTRACKER_SBUS_OUT_MAX);
+    }
 }
 
-static int headTrackerSbusToHeadTrackerRange(uint16_t sbusValue)
+// Common head tracker range, before the ratio: the common code applies the
+// ratio and clamps. Left unclamped so a ratio below 1 can still reach full
+// travel for a head turned further than half a turn.
+static int headTrackerSbusToHeadTrackerRange(int32_t position)
 {
-    // sbusDecodeChannelValue() with safe values maps 173..1812 to 988..2012 us
-    return scaleRange(sbusDecodeChannelValue(sbusValue, true), HEADTRACKER_SBUS_PWM_MIN, HEADTRACKER_SBUS_PWM_MAX,
-        HEADTRACKER_RANGE_MIN, HEADTRACKER_RANGE_MAX);
+    return position * (HEADTRACKER_RANGE_MAX - HEADTRACKER_RANGE_MIN + 1) / (2 * HEADTRACKER_SBUS_HALF_TURN);
 }
 
 static uint16_t headTrackerSbusGetChannel(const sbusChannels_t *channels, uint8_t channel)
@@ -370,11 +364,11 @@ static void headTrackerSbusUpdate(void)
 
     headTrackerSbusUpdatePanRoll();
 
-    uint16_t output[HEADTRACKER_SBUS_AXIS_COUNT];
-    headTrackerSbusGetOutputValues(output);
-    headTrackerSbusDevice.pan = headTrackerSbusToHeadTrackerRange(output[HEADTRACKER_SBUS_AXIS_PAN]);
-    headTrackerSbusDevice.tilt = headTrackerSbusToHeadTrackerRange(output[HEADTRACKER_SBUS_AXIS_TILT]);
-    headTrackerSbusDevice.roll = headTrackerSbusToHeadTrackerRange(output[HEADTRACKER_SBUS_AXIS_ROLL]);
+    int32_t position[HEADTRACKER_SBUS_AXIS_COUNT];
+    headTrackerSbusGetPositions(position);
+    headTrackerSbusDevice.pan = headTrackerSbusToHeadTrackerRange(position[HEADTRACKER_SBUS_AXIS_PAN]);
+    headTrackerSbusDevice.tilt = headTrackerSbusToHeadTrackerRange(position[HEADTRACKER_SBUS_AXIS_TILT]);
+    headTrackerSbusDevice.roll = headTrackerSbusToHeadTrackerRange(position[HEADTRACKER_SBUS_AXIS_ROLL]);
     headTrackerSbusDevice.expires = frameTimeUs + MAX_HEADTRACKER_DATA_AGE_US;
 }
 

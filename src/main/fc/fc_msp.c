@@ -556,7 +556,7 @@ static bool mspFcProcessOutCommand(uint16_t cmdMSP, sbuf_t *dst, mspPostProcessF
         {
             boxBitmask_t mspBoxModeFlags;
             packBoxModeFlags(&mspBoxModeFlags);
-            sbufWriteData(dst, &mspBoxModeFlags, sizeof(mspBoxModeFlags));
+            sbufWriteData(dst, &mspBoxModeFlags, MSP_BOX_MODE_FLAGS_BYTES);
         }
         break;
 
@@ -600,7 +600,7 @@ static bool mspFcProcessOutCommand(uint16_t cmdMSP, sbuf_t *dst, mspPostProcessF
             sbufWriteU16(dst, averageSystemLoadPercent);
             sbufWriteU8(dst, (getConfigBatteryProfile() << 4) | getConfigProfile());
             sbufWriteU32(dst, armingFlags);
-            sbufWriteData(dst, &mspBoxModeFlags, sizeof(mspBoxModeFlags));
+            sbufWriteData(dst, &mspBoxModeFlags, MSP_BOX_MODE_FLAGS_BYTES);
             sbufWriteU8(dst, getConfigMixerProfile());
         }
         break;

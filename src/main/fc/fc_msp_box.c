@@ -396,7 +396,8 @@ void initActiveBoxIds(void)
     }
 #endif
 #if defined(USE_HEADTRACKER) && defined(USE_HEADTRACKER_SBUS)
-    if (headTrackerConfig()->devType == HEADTRACKER_SBUS) {
+    // Only while it fits in the 64 bits of mode flags sent over MSP
+    if (headTrackerConfig()->devType == HEADTRACKER_SBUS && activeBoxIdCount < MSP_BOX_MODE_FLAGS_BYTES * 8) {
         ADD_ACTIVE_BOX(BOXHEADTRACKERSBUSCENTER);
     }
 #endif
@@ -428,6 +429,8 @@ void initActiveBoxIds(void)
 }
 
 #define IS_ENABLED(mask) ((mask) == 0 ? 0 : 1)
+STATIC_ASSERT(sizeof(boxBitmask_t) >= MSP_BOX_MODE_FLAGS_BYTES, msp_box_mode_flags_fit);
+
 #define CHECK_ACTIVE_BOX(condition, index)    do { if (IS_ENABLED(condition)) { activeBoxes[index] = 1; } } while(0)
 
 void packBoxModeFlags(boxBitmask_t * mspBoxModeFlags)

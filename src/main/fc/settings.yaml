@@ -4793,21 +4793,21 @@ groups:
       type: uint8_t
       table: headtracker_dev_type
     - name: headtracker_pan_ratio
-      description: "Head pan movement vs camera movement ratio"
+      description: "Head pan movement vs camera movement ratio. For the SBUS head tracker, 1 makes a 180 degree head turn full travel"
       type: float
       default_value: 1
       field: pan_ratio
       min: 0
       max: 5
     - name: headtracker_tilt_ratio
-      description: "Head tilt movement vs camera movement ratio"
+      description: "Head tilt movement vs camera movement ratio. For the SBUS head tracker, 1 makes a 180 degree head turn full travel"
       type: float
       default_value: 1
       field: tilt_ratio
       min: 0
       max: 5
     - name: headtracker_roll_ratio
-      description: "Head roll movement vs camera movement ratio"
+      description: "Head roll movement vs camera movement ratio. For the SBUS head tracker, 1 makes a 180 degree head turn full travel"
       type: float
       default_value: 1
       field: roll_ratio

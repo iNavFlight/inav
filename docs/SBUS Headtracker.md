@@ -20,9 +20,18 @@ The **Sensors** tab can show the incoming values and link statistics (frames rec
 
 ## Behaviour
 
-* **Pan and roll** are treated as wrapping (continuous 360 degree) inputs. Each is taken relative to its center and unwrapped, so the output follows the head through the point where the input wraps, and is back at center whenever the head is. Half of the input movement is applied: a full input turn moves the output across half of its range, and the output is limited to ±400 around the SBUS center (992).
-* **Tilt** is passed through. After a center capture, it is offset so the captured position becomes the center.
-* `headtracker_pan_ratio`, `headtracker_tilt_ratio` and `headtracker_roll_ratio` scale movement around the center.
+* **Pan and roll** are treated as wrapping (continuous 360 degree) inputs. Each is taken relative to its center and unwrapped, so the output follows the head through the point where the input wraps, and is back at center whenever the head is.
+* **Tilt** is taken relative to its center the same way (the SBUS middle value until a center is captured).
+* **Scale:** a head turn of 180° from center is full travel on every axis, the same scale as the Walksnail head tracker. That is ±2048 for the serial gimbal and the mixer inputs (1000 to 2000 us on a servo), and 192 to 1791 in the SBUS output. The DJI Goggles 3 send a full turn of pan and roll as 192 to 1791, so at ratio 1 the SBUS output carries the goggles' own values, taken from the captured center.
+* `headtracker_pan_ratio`, `headtracker_tilt_ratio` and `headtracker_roll_ratio` scale the movement around the center, once on each path, and the result is held at full travel. A ratio of 180 divided by the head angle that should give full travel works well:
+
+| Head angle for full travel | Ratio | Typical use |
+| --- | --- | --- |
+| 360° | 0.5 | Gimbal with more than ±180° of pan, followed 1:1 |
+| 180° | 1.0 | Serial gimbal or 360° servo, followed 1:1 |
+| 90° | 2.0 | Full travel at a comfortable head turn |
+| 60° | 3.0 | Full travel with little head movement |
+
 * Pan and roll are Euler angles, which are poorly defined when you look nearly straight up or down, and are reported mirrored by 180° when the goggles are turned past vertical. Head trackers such as the DJI Goggles 3 then flip pan and roll by about 180° in one frame, which swings the gimbal to an end stop. Turn on `headtracker_sbus_dji_g3_fix` (**DJI G3 Deviation Fix** in the Configurator) to prevent that:
   * a pan or roll change of more than 45° between two frames is ignored, since no head turns that fast;
   * pan and roll are held while tilt is more than 75° from center, or roll is more than 90° from center. When the head comes back, they carry on from where the goggles then point, so turning while looking up or down is not lost.

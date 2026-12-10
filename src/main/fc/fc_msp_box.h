@@ -31,6 +31,10 @@ const box_t *findBoxByActiveBoxId(uint8_t activeBoxId);
 const box_t *findBoxByPermanentId(uint8_t permanentId);
 
 struct boxBitmask_s;
+// Mode flags sent in MSP_ACTIVEBOXES and MSP2_INAV_STATUS: one bit per active
+// box, in the order of MSP_BOXIDS. Kept at 64 bits, the size MSP clients have
+// always received, even now that there are more than 64 boxes in all.
+#define MSP_BOX_MODE_FLAGS_BYTES 8
 void packBoxModeFlags(struct boxBitmask_s * mspBoxModeFlags);
 uint16_t packSensorStatus(void);
 struct sbuf_s;

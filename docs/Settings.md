@@ -2296,7 +2296,7 @@ This setting limits yaw rotation rate that HEADING_HOLD controller can request f
 
 ### headtracker_pan_ratio
 
-Head pan movement vs camera movement ratio
+Head pan movement vs camera movement ratio. For the SBUS head tracker, 1 makes a 180 degree head turn full travel
 
 | Default | Min | Max |
 | --- | --- | --- |
@@ -2306,7 +2306,7 @@ Head pan movement vs camera movement ratio
 
 ### headtracker_roll_ratio
 
-Head roll movement vs camera movement ratio
+Head roll movement vs camera movement ratio. For the SBUS head tracker, 1 makes a 180 degree head turn full travel
 
 | Default | Min | Max |
 | --- | --- | --- |
@@ -2366,7 +2366,7 @@ SBUS channel (1-16) used as head tracker tilt when `headtracker_type` is `SBUS`
 
 ### headtracker_tilt_ratio
 
-Head tilt movement vs camera movement ratio
+Head tilt movement vs camera movement ratio. For the SBUS head tracker, 1 makes a 180 degree head turn full travel
 
 | Default | Min | Max |
 | --- | --- | --- |
