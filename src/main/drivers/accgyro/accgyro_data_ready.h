@@ -49,6 +49,9 @@ typedef struct gyroDataReadyFifo_s {
     uint8_t packetLen;                  // with the accelerometer and temperature, 0 if it holds the gyro only
     uint8_t gyroOnlyPacketLen;
     bool levelInterrupt;                // held while the threshold is met, not repeated per sample: no edge while a read leaves it met
+#ifdef USE_GYRO_FIFO_EXACT_READS
+    bool exactReads;                    // reads only packets already counted: what the FIFO gives past its count is not documented
+#endif
     // Packets queued, from the bytes before the first packet
     uint16_t (*count)(const uint8_t *data, uint8_t packetLen);
     // Puts the samples in the FIFO and the interrupt on `samples` of them

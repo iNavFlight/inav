@@ -60,7 +60,7 @@ struct gyroDataReady_s {
     timeUs_t resumedUs;                 // when a read after a pause turned the interrupt back on
 #ifdef USE_GYRO_FIFO
     uint8_t fifoSamples;                // samples per interrupt through the IMU's FIFO, 0 for register reads
-    uint8_t fifoPackets;                // packets each read brings: one more than that where it fits
+    uint8_t fifoPackets;                // packets each read brings: one more than that where it fits, unless exact
     uint8_t fifoPacketLen;
     volatile bool fifoFlush;            // the FIFO fell behind or out of step: empty it from the task
     uint8_t fifoFruitlessReads;         // reads in a row that found packets counted but no sample
@@ -83,6 +83,12 @@ struct gyroDataReady_s {
 // This many fault flushes within the window is a fault the FIFO won't get over: the registers are read from then on
 #define GYRO_DATA_READY_FIFO_MAX_FAULTS 3
 #define GYRO_DATA_READY_FIFO_FAULT_WINDOW_US 1000000
+
+#ifdef USE_GYRO_FIFO_EXACT_READS
+#define GYRO_FIFO_EXACT_READS(fifo) ((fifo)->exactReads)
+#else
+#define GYRO_FIFO_EXACT_READS(fifo) false
+#endif
 #endif
 
 // The primary gyro and the secondary
@@ -164,6 +170,11 @@ static void gyroDataReadyFifoSamples(void *arg, const uint8_t *data)
     int16_t acc[XYZ_AXIS_COUNT];
     int16_t temp = 0;
 
+    if (GYRO_FIFO_EXACT_READS(fifo)) {
+        // CS is high by now: an edge latched during the read may have counted packets it took, and the next packet raises it again
+        EXTIClearPending(d->gyro->busDev->irqPin);
+    }
+
     bool readAgain = false;
     if (count > GYRO_DATA_READY_FIFO_BEHIND * d->fifoSamples) {
         d->fifoFlush = true;
@@ -209,7 +220,7 @@ static void gyroDataReadyFifoSamples(void *arg, const uint8_t *data)
     }
     // Only while the pin is still high: that read starts with the threshold met, so only its last frame can be empty
     if (readAgain && !d->paused && !d->fifoFlush && !d->fifoGaveUp && IORead(d->gyro->busDev->irqPin)) {
-        spiDataReadyRequest(d->gyro->busDev);
+        spiDataReadyRequest(d->gyro->busDev, true);
     }
     if (d == &gyroDataReady[0]) {
         DEBUG_SET(DEBUG_GYRO_FIFO, 2, pushed);
@@ -235,7 +246,12 @@ static void gyroDataReadyFifoFault(gyroDataReady_t *d)
 static void gyroDataReadyExti(extiCallbackRec_t *cb)
 {
     gyroDataReady_t *d = (gyroDataReady_t *)cb;
-    spiDataReadyRequest(d->gyro->busDev);
+#ifdef USE_GYRO_FIFO_EXACT_READS
+    // Started later, an exact read could find fewer packets than it takes; such an IMU signals again at its next packet
+    spiDataReadyRequest(d->gyro->busDev, !(d->fifoSamples && d->driver->fifo->exactReads));
+#else
+    spiDataReadyRequest(d->gyro->busDev, true);
+#endif
 }
 
 // The gyro's readFn: hands out the queued samples one per call
@@ -303,8 +319,8 @@ static bool gyroDataReadyRead(gyroDev_t *gyro)
     const timeUs_t now = micros();
     if (cmpTimeUs(now, d->lastSampleUs) > GYRO_DATA_READY_TIMEOUT_US && cmpTimeUs(now, d->resumedUs) > GYRO_DATA_READY_TIMEOUT_US) {
 #ifdef USE_GYRO_FIFO
-        // A level interrupt gives no new edge until the FIFO goes below the threshold
-        if (d->fifoSamples && d->driver->fifo->levelInterrupt) {
+        // No new edge may come: a level interrupt stays high, and exact reads rely on the IMU repeating an edge they dropped
+        if (d->fifoSamples && (d->driver->fifo->levelInterrupt || GYRO_FIFO_EXACT_READS(d->driver->fifo))) {
             d->fifoFlush = true;
         }
 #endif
@@ -370,11 +386,12 @@ void gyroDataReadyStart(gyroDev_t *gyro)
 #ifdef USE_GYRO_FIFO
     const gyroDataReadyFifo_t *fifo = driver->fifo;
     d->fifoSamples = 0;
-    if (gyro->dataReadyFifoSamples && fifo) {
+    // Exact reads of one sample stay one behind once an edge is dropped: such an IMU takes 2 or more
+    if (fifo && gyro->dataReadyFifoSamples > GYRO_FIFO_EXACT_READS(fifo)) {
         d->withAccAndTemp = gyro->readOnDataReadyWithAcc && fifo->packetLen;
         d->fifoPacketLen = d->withAccAndTemp ? fifo->packetLen : fifo->gyroOnlyPacketLen;
-        // One packet more than the threshold where it fits, or a read behind by one stays behind
-        for (d->fifoPackets = gyro->dataReadyFifoSamples + 1; d->fifoPacketLen && d->fifoPackets >= gyro->dataReadyFifoSamples; d->fifoPackets--) {
+        // One packet more than the threshold where it fits and the IMU allows it, or a read behind by one stays behind
+        for (d->fifoPackets = gyro->dataReadyFifoSamples + !GYRO_FIFO_EXACT_READS(fifo); d->fifoPacketLen && d->fifoPackets >= gyro->dataReadyFifoSamples; d->fifoPackets--) {
             if (spiDataReadyInit(dev, fifo->countReg, fifo->countLen + d->fifoPackets * d->fifoPacketLen, gyroDataReadyFifoSamples, d)) {
                 d->fifoSamples = gyro->dataReadyFifoSamples;
                 fifo->start(gyro, d->withAccAndTemp, d->fifoSamples);

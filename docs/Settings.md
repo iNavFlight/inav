@@ -2184,7 +2184,7 @@ Minimum frequency of the gyro Dynamic LPF
 
 ### gyro_fifo_samples
 
-With gyro_data_ready, the IMU queues this many samples in its FIFO and signals once for all of them, read in one transfer: fewer interrupts, and a sample read late is kept, but the older samples of a group wait up to that many sample periods. 0 reads each sample from the IMU's registers. ICM-426xx and BMI270 IMUs; the BMI270's FIFO holds the gyro only, and its accelerometer is read from the registers.
+With gyro_data_ready, the IMU queues this many samples in its FIFO and signals once for all of them, read in one transfer: fewer interrupts, and a sample read late is kept, but the older samples of a group wait up to that many sample periods. 0 reads each sample from the IMU's registers. ICM-426xx, ICM-456xx and BMI270 IMUs; the ICM-456xx and BMI270 FIFOs hold the gyro only, and their accelerometer is read from the registers. The ICM-456xx uses its FIFO from 2 samples, and with 1 is read as with 0.
 
 | Default | Min | Max |
 | --- | --- | --- |
