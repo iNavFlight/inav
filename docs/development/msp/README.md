@@ -472,8 +472,11 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 [8754 - MSP2_INAV_MAG_UNALIGNED](#msp2_inav_mag_unaligned)  
 [8755 - MSP2_INAV_ESC_SRXL2_STATUS](#msp2_inav_esc_srxl2_status)  
 [8756 - MSP2_INAV_ESC_SRXL2_CALIBRATE](#msp2_inav_esc_srxl2_calibrate)  
+[8757 - MSP2_INAV_MAG_LEARN](#msp2_inav_mag_learn)  
 [8758 - MSP2_INAV_SERIAL_PADS](#msp2_inav_serial_pads)  
 [8759 - MSP2_INAV_SET_SERIAL_PAD](#msp2_inav_set_serial_pad)  
+[8762 - MSP2_INAV_MAG_CALIBRATION_STATUS](#msp2_inav_mag_calibration_status)  
+[8763 - MSP2_INAV_MAG_CALIBRATION_CANCEL](#msp2_inav_mag_calibration_cancel)  
 [12288 - MSP2_BETAFLIGHT_BIND](#msp2_betaflight_bind)  
 [12289 - MSP2_RX_BIND](#msp2_rx_bind)  
 
@@ -526,7 +529,7 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 | `boardIdentifier` | `char[4]` | 4 | - | 4-character UPPER CASE board identifier (`TARGET_BOARD_IDENTIFIER`) |
 | `hardwareRevision` | `uint16_t` | 2 | - | Hardware revision number. 0 if not detected (`USE_HARDWARE_REVISION_DETECTION`) |
 | `osdSupport` | `uint8_t` | 1 | - | OSD chip type: 0=None, 2=Onboard (`USE_OSD`). INAV does not support slave OSD (1) |
-| `commCapabilities` | `uint8_t` | 1 | Bitmask | Bitmask: Communication capabilities: Bit 0=VCP support (`USE_VCP`), Bit 1=SoftSerial support (`USE_SOFTSERIAL1`/`2`) |
+| `commCapabilities` | `uint8_t` | 1 | Bitmask | Bitmask: Communication capabilities: Bit 0=VCP support (`USE_VCP`), Bit 1=SoftSerial support (`USE_SOFTSERIAL1`/`2`), Bit 2=compass mounting orientation detected during the compass calibration (`USE_MAG_CALIBRATION_ORIENTATION`), Bit 3=`MSP_MAG_CALIBRATION` starts the guided compass calibration (`USE_MAG_GUIDED_CAL`) |
 | `targetNameLength` | `uint8_t` | 1 | - | Length of the target name string that follows |
 | `targetName` | `char[]` | array | - | Target name string (e.g., "MATEKF405"). Length given by previous field |
 
@@ -2440,7 +2443,7 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 
 **Reply Payload:** **None**  
 
-**Notes:** Will fail if armed. Enables the `CALIBRATE_MAG` state flag.
+**Notes:** Will fail if armed. Enables the `CALIBRATE_MAG` state flag. With USE_MAG_GUIDED_CAL (`MSP_BOARD_INFO` capability bit 3) it starts the guided calibration on the sides in `mag_calibration_sides`: follow it with `MSP2_INAV_MAG_CALIBRATION_STATUS`.
 
 ## <a id="msp_set_misc"></a>`MSP_SET_MISC (207 / 0xcf)`
 **Description:** Sets miscellaneous configuration settings (legacy formats/scaling).  
@@ -5021,6 +5024,22 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 
 **Notes:** Requires USE_MOTOR_SRXL2 and at least one request byte. Accepted commands: 0 abort, 1 automatic start, 4 manual high, 5 manual low. Driver safety checks can reject start requests; read MSP2_INAV_ESC_SRXL2_STATUS for the reason. Other command values return an MSP error. Remove propellers before calibration.
 
+## <a id="msp2_inav_mag_learn"></a>`MSP2_INAV_MAG_LEARN (8757 / 0x2235)`
+**Description:** Reads the state of the in-flight compass offset learning for the current flight, or for the last one once disarmed.  
+
+**Request Payload:** **None**  
+  
+**Reply Payload:**
+|Field|C Type|Size (Bytes)|Units|Description|
+|---|---|---|---|---|
+| `flags` | `uint16_t` | 2 | Bitmask | Bitmask (magLearnFlags_e): 0 collecting, 1 paused (armed, not flying), 4 save due at disarm, 5 too few sectors, 6 too few headings, 7 not a sphere, 8 off the stored scale, 9 step too big, 10 saved at the last disarm, 11 still moving a minute after the disarm (nothing saved). |
+| `sectors` | `uint8_t` | 1 | - | Direction sectors filled, of 72 (12 headings x 6 elevation bands). |
+| `headings` | `uint8_t` | 1 | - | Heading sectors filled, of 12. |
+| `spread` | `uint16_t` | 2 | 0.1 % | Spread of the field magnitude around the fitted radius. |
+| `delta` | `int16_t[3]` | 6 | Raw ADC | Fitted offset minus the stored magZero, X, Y, Z. After a save it is the change written. |
+
+**Notes:** Requires USE_MAG_LEARN (USE_MAG on targets with more than 512 KB of flash); without it the command is not supported. All zero until the first armed flight with mag_learn ON. The save is decided once the 5 s emergency rearm window is over and the aircraft is still, at most a minute after the disarm. Kept in RAM only: lost at power off.
+
 ## <a id="msp2_inav_serial_pads"></a>`MSP2_INAV_SERIAL_PADS (8758 / 0x2236)`
 **Description:** Lists the output pads each UART's TX and RX can move to.  
 
@@ -5052,6 +5071,35 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 **Reply Payload:** **None**  
 
 **Notes:** Requires USE_SERIAL_PADS. Returns an error for a pad `MSP2_INAV_SERIAL_PADS` does not list for that pin. A pad already chosen for another pin is taken from it. Takes effect after a save and reboot; a motor or servo the mixer drives on the chosen pad blocks arming with a PWM output error.
+
+## <a id="msp2_inav_mag_calibration_status"></a>`MSP2_INAV_MAG_CALIBRATION_STATUS (8762 / 0x223a)`
+**Description:** Reads the progress of the guided compass calibration.  
+
+**Request Payload:** **None**  
+  
+**Reply Payload:**
+|Field|C Type|Size (Bytes)|Units|Description|
+|---|---|---|---|---|
+| `phase` | `uint8_t` | 1 | - | 0 idle, 1 collecting, 2 success (the new calibration is saved), 3 failed. |
+| `failure` | `uint8_t` | 1 | - | Why it failed: 0 none, 1 cancelled, 2 no new sample for a minute, 3 fewer than two sides asked for, 4 the fit did not converge, 5 the result is out of range, 6 the samples lie on average (RMS) more than 10 % of the field off the fitted ellipsoid, 7 the sides done leave the offsets uncertain (another side is needed, or readings with less noise). |
+| `sidesRequired` | `uint8_t` | 1 | Bitmask | Sides to collect, one bit each, named by the body axis pointing up as in the accelerometer calibration: bit 0 +Z, 1 -Z, 2 +X, 3 -X, 4 +Y, 5 -Y. |
+| `sidesDone` | `uint8_t` | 1 | Bitmask | Sides completed, same bits. |
+| `side` | `int8_t` | 1 | - | The side being collected, -1 when the aircraft is not held still on a side still to do. |
+| `sideBins` | `uint8_t` | 1 | - | Turn sectors filled on that side. |
+| `binsPerSide` | `uint8_t` | 1 | - | Turn sectors per side (`MAG_CAL_BINS_PER_SIDE`, 30 degrees each). |
+| `binsForSide` | `uint8_t` | 1 | - | Sectors that complete a side (`MAG_CAL_BINS_FOR_SIDE`). |
+| `residual` | `uint16_t` | 2 | 0.1 % of the field | RMS error of the fit, set whenever the fit converges. |
+
+**Notes:** Requires USE_MAG_GUIDED_CAL (`MSP_BOARD_INFO` capability bit 3). The status of a finished calibration stays until the next start. sideBins is meaningful only while side is not -1.
+
+## <a id="msp2_inav_mag_calibration_cancel"></a>`MSP2_INAV_MAG_CALIBRATION_CANCEL (8763 / 0x223b)`
+**Description:** Stops the guided compass calibration.  
+
+**Request Payload:** **None**  
+
+**Reply Payload:** **None**  
+
+**Notes:** Requires USE_MAG_GUIDED_CAL. Also drops a start the compass task has not taken yet (from MSP, the sticks or a logic condition); the previous calibration stays.
 
 ## <a id="msp2_betaflight_bind"></a>`MSP2_BETAFLIGHT_BIND (12288 / 0x3000)`
 **Description:** Initiates the receiver binding procedure for supported serial protocols (CRSF, SRXL2).  

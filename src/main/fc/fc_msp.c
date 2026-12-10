@@ -136,6 +136,8 @@
 #include "sensors/barometer.h"
 #include "sensors/pitotmeter.h"
 #include "sensors/compass.h"
+#include "sensors/compass_calibration.h"
+#include "sensors/compass_learn.h"
 #include "sensors/gyro.h"
 #include "sensors/opflow.h"
 #include "sensors/temperature.h"
@@ -514,6 +516,7 @@ static bool mspFcProcessOutCommand(uint16_t cmdMSP, sbuf_t *dst, mspPostProcessF
         // Bit 1: 1 iff the board supports software serial
         // Bit 2: 1 iff the board auto-detects compass mounting orientation during
         // magnetometer calibration (USE_MAG_CALIBRATION_ORIENTATION)
+        // Bit 3: 1 iff MSP_MAG_CALIBRATION starts the guided calibration on six sides (USE_MAG_GUIDED_CAL)
         uint8_t capabilities = 0;
 #ifdef USE_VCP
         capabilities |= 1 << 0;
@@ -523,6 +526,9 @@ static bool mspFcProcessOutCommand(uint16_t cmdMSP, sbuf_t *dst, mspPostProcessF
 #endif
 #ifdef USE_MAG_CALIBRATION_ORIENTATION
         capabilities |= 1 << 2;
+#endif
+#ifdef USE_MAG_GUIDED_CAL
+        capabilities |= 1 << 3;
 #endif
         sbufWriteU8(dst, capabilities);
 
@@ -1752,6 +1758,12 @@ static bool mspFcProcessOutCommand(uint16_t cmdMSP, sbuf_t *dst, mspPostProcessF
 #endif
         break;
 
+#ifdef USE_MAG_GUIDED_CAL
+    case MSP2_INAV_MAG_CALIBRATION_STATUS:
+        sbufWriteData(dst, magCalibrationGetStatus(), sizeof(magCalStatus_t));
+        break;
+#endif
+
     case MSP2_INAV_MAG_UNALIGNED:
         for (int i = 0; i < 3; i++) {
 #ifdef USE_MAG
@@ -1761,6 +1773,18 @@ static bool mspFcProcessOutCommand(uint16_t cmdMSP, sbuf_t *dst, mspPostProcessF
 #endif
         }
         break;
+
+#ifdef USE_MAG_LEARN
+    case MSP2_INAV_MAG_LEARN:
+        sbufWriteU16(dst, magLearnStatus.flags);
+        sbufWriteU8(dst, magLearnStatus.sectors);
+        sbufWriteU8(dst, magLearnStatus.headings);
+        sbufWriteU16(dst, magLearnStatus.spread);
+        for (int i = 0; i < XYZ_AXIS_COUNT; i++) {
+            sbufWriteU16(dst, magLearnStatus.delta[i]);
+        }
+        break;
+#endif
 
     case MSP2_INAV_MIXER:
         sbufWriteU8(dst, mixerConfig()->motorDirectionInverted);
@@ -3130,6 +3154,13 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
         else
             return MSP_RESULT_ERROR;
         break;
+
+#ifdef USE_MAG_GUIDED_CAL
+    case MSP2_INAV_MAG_CALIBRATION_CANCEL:
+        DISABLE_STATE(CALIBRATE_MAG);   // a start the compass task has not taken yet
+        magCalibrationCancel();
+        break;
+#endif
 
 #ifdef USE_OPFLOW
     case MSP2_INAV_OPFLOW_CALIBRATION:
