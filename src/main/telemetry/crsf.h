@@ -21,7 +21,11 @@
 #include "rx/crsf.h"
 
 #define CRSF_MSP_RX_BUF_SIZE 512
+#ifdef USE_72_SERVO_RULES
+#define CRSF_MSP_TX_BUF_SIZE 864    // MSP2_INAV_SERVO_MIXER with 72 rules in both mixer profiles
+#else
 #define CRSF_MSP_TX_BUF_SIZE 512
+#endif
 
 void initCrsfTelemetry(void);
 bool checkCrsfTelemetryState(void);

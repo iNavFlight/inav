@@ -70,7 +70,11 @@ static bool isTailSitterManualToMcCapture(void);
 #endif
 
 // Keep PG version split because USE_AUTO_TRANSITION changes the stored mixer profile layout only on >512 KB targets.
-#ifdef USE_AUTO_TRANSITION
+// USE_72_SERVO_RULES changes it again. Any change to mixerProfile_t must bump every branch, and the
+// USE_72_SERVO_RULES version must stay above the others so 42-rule settings never load into it.
+#if defined(USE_72_SERVO_RULES)
+PG_REGISTER_ARRAY_WITH_RESET_FN(mixerProfile_t, MAX_MIXER_PROFILE_COUNT, mixerProfiles, PG_MIXER_PROFILE, 6);
+#elif defined(USE_AUTO_TRANSITION)
 PG_REGISTER_ARRAY_WITH_RESET_FN(mixerProfile_t, MAX_MIXER_PROFILE_COUNT, mixerProfiles, PG_MIXER_PROFILE, 5);
 #else
 PG_REGISTER_ARRAY_WITH_RESET_FN(mixerProfile_t, MAX_MIXER_PROFILE_COUNT, mixerProfiles, PG_MIXER_PROFILE, 2);

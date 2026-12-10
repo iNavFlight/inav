@@ -457,11 +457,9 @@ static void mspSerializeMotorMixer(sbuf_t *dst, const motorMixer_t *m)
     sbufWriteU16(dst, constrainf(m->yaw     + 2.0f, 0.0f, 4.0f) * 1000);
 }
 
-#define MSP_SERVO_MIXER_RULE_SIZE 6
-// MSP2_INAV_SERVO_MIXER sends the rules of all mixer profiles in one reply, and sbuf writes are not bounds-checked
-STATIC_ASSERT(MAX_SERVO_RULES * MAX_MIXER_PROFILE_COUNT * MSP_SERVO_MIXER_RULE_SIZE <= MSP_PORT_OUTBUF_SIZE, servo_mixer_reply_exceeds_msp_buffer);
+STATIC_ASSERT(MSP_SERVO_MIXER_REPLY_SIZE <= MSP_PORT_OUTBUF_SIZE, servo_mixer_reply_exceeds_msp_buffer);
 #ifdef USE_MSP_OVER_TELEMETRY
-STATIC_ASSERT(MAX_SERVO_RULES * MAX_MIXER_PROFILE_COUNT * MSP_SERVO_MIXER_RULE_SIZE <= sizeof(mspTxBuffer_t), servo_mixer_reply_exceeds_msp_telemetry_buffer);
+STATIC_ASSERT(MSP_SERVO_MIXER_REPLY_SIZE <= sizeof(mspTxBuffer_t), servo_mixer_reply_exceeds_msp_telemetry_buffer);
 #endif
 
 static void mspSerializeServoMixer(sbuf_t *dst, const servoMixer_t *m)
