@@ -2293,19 +2293,14 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
         break;
 
     case MSP_SET_MODE_RANGE:
-        sbufReadU8Safe(&tmp_u8, src);
-        if ((dataSize >= 5) && (tmp_u8 < MAX_MODE_ACTIVATION_CONDITION_COUNT)) {
-            modeActivationCondition_t *mac = modeActivationConditionsMutable(tmp_u8);
-            tmp_u8 = sbufReadU8(src);
-            const box_t *box = findBoxByPermanentId(tmp_u8);
-            if (box) {
-                mac->modeId = box->boxId;
-                mac->auxChannelIndex = sbufReadU8(src);
-                mac->range.startStep = sbufReadU8(src);
-                mac->range.endStep = sbufReadU8(src);
-
-                updateUsedModeActivationConditionFlags();
-            } else {
+        if (dataSize >= 5) {
+            const uint8_t index = sbufReadU8(src);
+            const uint8_t permanentId = sbufReadU8(src);
+            const uint8_t auxChannelIndex = sbufReadU8(src);
+            const uint8_t startStep = sbufReadU8(src);
+            const uint8_t endStep = sbufReadU8(src);
+            const box_t *box = findBoxByPermanentId(permanentId);
+            if (!box || !setModeActivationCondition(index, box->boxId, auxChannelIndex, startStep, endStep)) {
                 return MSP_RESULT_ERROR;
             }
         } else {
