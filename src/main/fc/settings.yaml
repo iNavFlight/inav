@@ -4813,25 +4813,25 @@ groups:
       field: roll_ratio
       min: 0
       max: 5
-    - name: headtracker_sbus_pan_channel
+    - name: headtracker_pan_channel
       description: "Channel used as head tracker pan: SBUS channel 1-16 when `headtracker_type` is `SBUS`, receiver channel when it is `RX_CHANNELS`"
       type: uint8_t
       default_value: 15
-      field: sbus_pan_channel
+      field: pan_channel
       min: 1
       max: MAX_SUPPORTED_RC_CHANNEL_COUNT
-    - name: headtracker_sbus_tilt_channel
+    - name: headtracker_tilt_channel
       description: "Channel used as head tracker tilt: SBUS channel 1-16 when `headtracker_type` is `SBUS`, receiver channel when it is `RX_CHANNELS`"
       type: uint8_t
       default_value: 14
-      field: sbus_tilt_channel
+      field: tilt_channel
       min: 1
       max: MAX_SUPPORTED_RC_CHANNEL_COUNT
-    - name: headtracker_sbus_roll_channel
+    - name: headtracker_roll_channel
       description: "Channel used as head tracker roll: SBUS channel 1-16 when `headtracker_type` is `SBUS`, receiver channel when it is `RX_CHANNELS`"
       type: uint8_t
       default_value: 16
-      field: sbus_roll_channel
+      field: roll_channel
       min: 1
       max: MAX_SUPPORTED_RC_CHANNEL_COUNT
     - name: headtracker_sbus_fast
@@ -4845,7 +4845,7 @@ groups:
       default_value: ON
       field: sbus_inverted
     - name: headtracker_center_on_any_flip
-      description: "With the SBUS and RX_CHANNELS head trackers, SBUS HEADTRACKER CENTER takes the center each time the mode changes, when it is switched off as well as on, so every flip of a toggle switch recenters. OFF: only when it is switched on"
+      description: "With the SBUS and RX_CHANNELS head trackers, HEADTRACKER CENTER takes the center each time the mode changes, when it is switched off as well as on, so every flip of a toggle switch recenters. OFF: only when it is switched on"
       type: bool
       default_value: OFF
       field: center_on_any_flip

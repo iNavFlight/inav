@@ -12077,7 +12077,7 @@
                     {
                         "name": "panChannel",
                         "ctype": "uint8_t",
-                        "desc": "SBUS channel used for pan (`headtracker_sbus_pan_channel`), 1-based.",
+                        "desc": "SBUS channel used for pan (`headtracker_pan_channel`), 1-based.",
                         "units": ""
                     },
                     {

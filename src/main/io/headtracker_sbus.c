@@ -25,7 +25,7 @@
  * Pan and roll are treated as wrapping (360 degree) inputs: each is taken
  * relative to its captured center and unwrapped, so the output follows the
  * head through the wrap point and returns to center when the head does.
- * The "SBUS HEADTRACKER CENTER" mode captures the current head position as
+ * The "HEADTRACKER CENTER" mode captures the current head position as
  * the new center.
  *
  * Scale: a 180 degree head turn from center is full travel on every axis,
@@ -332,9 +332,9 @@ static void headTrackerSbusResetMinMax(void)
 // Task context: take one sample of the three raw values (SBUS scale)
 static void headTrackerSbusProcessSample(uint16_t panRaw, uint16_t tiltRaw, uint16_t rollRaw, timeUs_t sampleTimeUs)
 {
-    const uint8_t panChannel = headTrackerConfig()->sbus_pan_channel;
-    const uint8_t tiltChannel = headTrackerConfig()->sbus_tilt_channel;
-    const uint8_t rollChannel = headTrackerConfig()->sbus_roll_channel;
+    const uint8_t panChannel = headTrackerConfig()->pan_channel;
+    const uint8_t tiltChannel = headTrackerConfig()->tilt_channel;
+    const uint8_t rollChannel = headTrackerConfig()->roll_channel;
     if (panChannel != headTrackerSbusTrackedPanChannel || tiltChannel != headTrackerSbusTrackedTiltChannel ||
         rollChannel != headTrackerSbusTrackedRollChannel) {
         // Tracked channels are 0 until the first frame. If the assignment is
@@ -386,15 +386,15 @@ static void headTrackerSbusUpdateFromUart(void)
         headTrackerSbusFrameReady = false;
     }
 
-    if (headTrackerConfig()->sbus_pan_channel > 16 || headTrackerConfig()->sbus_tilt_channel > 16 ||
-        headTrackerConfig()->sbus_roll_channel > 16) {
+    if (headTrackerConfig()->pan_channel > 16 || headTrackerConfig()->tilt_channel > 16 ||
+        headTrackerConfig()->roll_channel > 16) {
         return;     // an SBUS frame has 16 channels
     }
 
     headTrackerSbusProcessSample(
-        headTrackerSbusGetChannel(&frame.channels, headTrackerConfig()->sbus_pan_channel),
-        headTrackerSbusGetChannel(&frame.channels, headTrackerConfig()->sbus_tilt_channel),
-        headTrackerSbusGetChannel(&frame.channels, headTrackerConfig()->sbus_roll_channel),
+        headTrackerSbusGetChannel(&frame.channels, headTrackerConfig()->pan_channel),
+        headTrackerSbusGetChannel(&frame.channels, headTrackerConfig()->tilt_channel),
+        headTrackerSbusGetChannel(&frame.channels, headTrackerConfig()->roll_channel),
         frameTimeUs);
 }
 
@@ -418,7 +418,7 @@ static void headTrackerSbusUpdateFromRx(void)
     headTrackerSbusFramesReceived++;
 
     const uint8_t channels[HEADTRACKER_SBUS_AXIS_COUNT] = {
-        headTrackerConfig()->sbus_pan_channel, headTrackerConfig()->sbus_tilt_channel, headTrackerConfig()->sbus_roll_channel
+        headTrackerConfig()->pan_channel, headTrackerConfig()->tilt_channel, headTrackerConfig()->roll_channel
     };
     for (int i = 0; i < HEADTRACKER_SBUS_AXIS_COUNT; i++) {
         if (channels[i] < 1 || channels[i] > rxRuntimeConfig.channelCount) {
@@ -467,7 +467,7 @@ static void headTrackerSbusProcess(headTrackerDevice_t *device, timeUs_t current
     // with headtracker_center_on_any_flip. A request is taken with the next
     // valid frame, so one made while the input is lost, even a quick tap,
     // applies when the input returns.
-    const bool centerModeActive = IS_RC_MODE_ACTIVE(BOXHEADTRACKERSBUSCENTER);
+    const bool centerModeActive = IS_RC_MODE_ACTIVE(BOXHEADTRACKERCENTER);
     if (centerModeActive != headTrackerSbusCenterModeActive &&
         (centerModeActive || headTrackerConfig()->center_on_any_flip)) {
         headTrackerSbusCenterCapturePending = true;
@@ -577,7 +577,7 @@ void sbusHeadTrackerGetStatus(headTrackerSbusStatus_t *status)
     }
 
     const uint8_t channels[HEADTRACKER_SBUS_AXIS_COUNT] = {
-        headTrackerConfig()->sbus_pan_channel, headTrackerConfig()->sbus_tilt_channel, headTrackerConfig()->sbus_roll_channel
+        headTrackerConfig()->pan_channel, headTrackerConfig()->tilt_channel, headTrackerConfig()->roll_channel
     };
     const uint16_t raws[HEADTRACKER_SBUS_AXIS_COUNT] = { headTrackerSbusPanRaw, headTrackerSbusTiltRaw, headTrackerSbusRollRaw };
     const uint16_t mins[HEADTRACKER_SBUS_AXIS_COUNT] = { headTrackerSbusPanMin, headTrackerSbusTiltMin, headTrackerSbusRollMin };
@@ -609,9 +609,9 @@ bool sbusHeadTrackerGetOutput(uint8_t channel[HEADTRACKER_SBUS_AXIS_COUNT], uint
 
     const bool valid = headTrackerSbusIsInputValid();
     if (channel) {
-        channel[HEADTRACKER_SBUS_AXIS_PAN] = headTrackerConfig()->sbus_pan_channel;
-        channel[HEADTRACKER_SBUS_AXIS_TILT] = headTrackerConfig()->sbus_tilt_channel;
-        channel[HEADTRACKER_SBUS_AXIS_ROLL] = headTrackerConfig()->sbus_roll_channel;
+        channel[HEADTRACKER_SBUS_AXIS_PAN] = headTrackerConfig()->pan_channel;
+        channel[HEADTRACKER_SBUS_AXIS_TILT] = headTrackerConfig()->tilt_channel;
+        channel[HEADTRACKER_SBUS_AXIS_ROLL] = headTrackerConfig()->roll_channel;
     }
     if (value) {
         if (valid) {

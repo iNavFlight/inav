@@ -5063,7 +5063,7 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 |Field|C Type|Size (Bytes)|Units|Description|
 |---|---|---|---|---|
 | `valid` | `uint8_t` | 1 | - | 1 if a valid frame arrived within `MAX_HEADTRACKER_DATA_AGE_US`, else 0. |
-| `panChannel` | `uint8_t` | 1 | - | SBUS channel used for pan (`headtracker_sbus_pan_channel`), 1-based. |
+| `panChannel` | `uint8_t` | 1 | - | SBUS channel used for pan (`headtracker_pan_channel`), 1-based. |
 | `panRaw` | `uint16_t` | 2 | SBUS | Last raw pan value. 0 when not valid. |
 | `tiltChannel` | `uint8_t` | 1 | - | SBUS channel used for tilt, 1-based. |
 | `tiltRaw` | `uint16_t` | 2 | SBUS | Last raw tilt value. 0 when not valid. |

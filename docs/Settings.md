@@ -2296,11 +2296,21 @@ This setting limits yaw rotation rate that HEADING_HOLD controller can request f
 
 ### headtracker_center_on_any_flip
 
-With the SBUS and RX_CHANNELS head trackers, SBUS HEADTRACKER CENTER takes the center each time the mode changes, when it is switched off as well as on, so every flip of a toggle switch recenters. OFF: only when it is switched on
+With the SBUS and RX_CHANNELS head trackers, HEADTRACKER CENTER takes the center each time the mode changes, when it is switched off as well as on, so every flip of a toggle switch recenters. OFF: only when it is switched on
 
 | Default | Min | Max |
 | --- | --- | --- |
 | OFF | OFF | ON |
+
+---
+
+### headtracker_pan_channel
+
+Channel used as head tracker pan: SBUS channel 1-16 when `headtracker_type` is `SBUS`, receiver channel when it is `RX_CHANNELS`
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 15 | 1 | MAX_SUPPORTED_RC_CHANNEL_COUNT |
 
 ---
 
@@ -2311,6 +2321,16 @@ Head pan movement vs camera movement ratio. For the SBUS head tracker, 1 makes a
 | Default | Min | Max |
 | --- | --- | --- |
 | 1 | 0 | 5 |
+
+---
+
+### headtracker_roll_channel
+
+Channel used as head tracker roll: SBUS channel 1-16 when `headtracker_type` is `SBUS`, receiver channel when it is `RX_CHANNELS`
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 16 | 1 | MAX_SUPPORTED_RC_CHANNEL_COUNT |
 
 ---
 
@@ -2354,27 +2374,7 @@ The SBUS head tracker UART uses inverted (standard) SBUS, on both RX and TX. Tur
 
 ---
 
-### headtracker_sbus_pan_channel
-
-Channel used as head tracker pan: SBUS channel 1-16 when `headtracker_type` is `SBUS`, receiver channel when it is `RX_CHANNELS`
-
-| Default | Min | Max |
-| --- | --- | --- |
-| 15 | 1 | MAX_SUPPORTED_RC_CHANNEL_COUNT |
-
----
-
-### headtracker_sbus_roll_channel
-
-Channel used as head tracker roll: SBUS channel 1-16 when `headtracker_type` is `SBUS`, receiver channel when it is `RX_CHANNELS`
-
-| Default | Min | Max |
-| --- | --- | --- |
-| 16 | 1 | MAX_SUPPORTED_RC_CHANNEL_COUNT |
-
----
-
-### headtracker_sbus_tilt_channel
+### headtracker_tilt_channel
 
 Channel used as head tracker tilt: SBUS channel 1-16 when `headtracker_type` is `SBUS`, receiver channel when it is `RX_CHANNELS`
 
