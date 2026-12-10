@@ -86,7 +86,7 @@ Selection of acc hardware. See Wiki Sensor auto detect and hardware failure dete
 | BMI160 |  |
 | ICM20689 |  |
 | BMI088 |  |
-| ICM42605 |  |
+| IXM426XX |  |
 | BMI270 |  |
 | LSM6DXX |  |
 | ICM45686 |  |
@@ -2141,7 +2141,7 @@ Gyro processing anti-aliasing filter cutoff frequency. In normal operation this 
 
 ### gyro_data_ready
 
-Read the gyro when it signals a new sample, on its data-ready interrupt, instead of polling it: every sample once, and the CPU no longer waits on the bus. Needs a supported IMU (ICM-42605, ICM-42688-P) and a target that declares the interrupt pin; without interrupts the gyro is read as before. AUTO and ON do it, OFF polls the gyro.
+Read the gyro when it signals a new sample, on its data-ready interrupt, instead of polling it: every sample once, and the CPU no longer waits on the bus. Needs a supported IMU (ICM-42605, ICM-42686-P, ICM-42688-P, IIM-42652, IIM-42653) and a target that declares the interrupt pin; without interrupts the gyro is read as before. AUTO and ON do it, OFF polls the gyro.
 
 | Allowed Values |  |
 | --- | --- |
