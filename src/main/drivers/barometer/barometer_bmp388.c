@@ -288,7 +288,7 @@ STATIC_UNIT_TESTED bool bmp388Calculate(baroDev_t *baro, int32_t *pressure, int3
     p = bmp388CompensatePressure(bmp388_up);
 
     if (pressure)
-        *pressure = (int32_t)(p / 256);
+        *pressure = (uint32_t)p / 100;      // Bosch's integer compensation gives Pa x 100, 32 bits are enough
     if (temperature)
         *temperature = t;
 
