@@ -41,6 +41,11 @@
  * servo protocol is SBUS, so the same UART can drive an SBUS gimbal on TX.
  *
  * The UART RX interrupt only assembles frames. Decoding runs in task context.
+ *
+ * With headtracker_type RX_CHANNELS the same processing reads pan, tilt and
+ * roll from three channels of the normal receiver instead, for receivers
+ * that already carry the head tracking (no UART of its own). Receiver values
+ * in us are converted to the SBUS scale, so 1000..2000 us is a full turn.
  */
 
 #include <stdbool.h>
@@ -66,6 +71,9 @@
 #include "io/headtracker_sbus.h"
 #include "io/serial.h"
 
+#include "flight/failsafe.h"
+
+#include "rx/rx.h"
 #include "rx/sbus_channels.h"
 
 #define HEADTRACKER_SBUS_CENTER_VALUE           992
@@ -102,6 +110,9 @@
 // --- Interrupt context state ---------------------------------------------
 
 static serialPort_t *headTrackerSbusPort;
+static bool headTrackerSbusStarted;
+static headTrackerDevType_e headTrackerSbusDeviceType = HEADTRACKER_NONE;         // input set up: UART open, or receiver channels
+static uint32_t headTrackerSbusRxFrameCount; // last receiver frame taken (RX_CHANNELS)
 
 static struct {
     uint8_t buffer[SBUS_FRAME_SIZE];
@@ -318,21 +329,9 @@ static void headTrackerSbusResetMinMax(void)
     headTrackerSbusMinMaxValid = false;
 }
 
-// Task context: decode the most recent complete frame, if there is one.
-static void headTrackerSbusUpdate(void)
+// Task context: take one sample of the three raw values (SBUS scale)
+static void headTrackerSbusProcessSample(uint16_t panRaw, uint16_t tiltRaw, uint16_t rollRaw, timeUs_t sampleTimeUs)
 {
-    if (!headTrackerSbusFrameReady) {
-        return;
-    }
-
-    sbusFrame_t frame;
-    timeUs_t frameTimeUs;
-    ATOMIC_BLOCK(NVIC_PRIO_SERIALUART) {
-        memcpy(&frame, (const void *)&headTrackerSbusPendingFrame, sizeof(frame));
-        frameTimeUs = headTrackerSbusPendingFrameTimeUs;
-        headTrackerSbusFrameReady = false;
-    }
-
     const uint8_t panChannel = headTrackerConfig()->sbus_pan_channel;
     const uint8_t tiltChannel = headTrackerConfig()->sbus_tilt_channel;
     const uint8_t rollChannel = headTrackerConfig()->sbus_roll_channel;
@@ -350,9 +349,9 @@ static void headTrackerSbusUpdate(void)
         headTrackerSbusPanRollSafetyResetPending = !firstFrame;
     }
 
-    headTrackerSbusPanRaw = headTrackerSbusGetChannel(&frame.channels, panChannel);
-    headTrackerSbusTiltRaw = headTrackerSbusGetChannel(&frame.channels, tiltChannel);
-    headTrackerSbusRollRaw = headTrackerSbusGetChannel(&frame.channels, rollChannel);
+    headTrackerSbusPanRaw = panRaw;
+    headTrackerSbusTiltRaw = tiltRaw;
+    headTrackerSbusRollRaw = rollRaw;
 
     headTrackerSbusPanMin = MIN(headTrackerSbusPanMin, headTrackerSbusPanRaw);
     headTrackerSbusPanMax = MAX(headTrackerSbusPanMax, headTrackerSbusPanRaw);
@@ -369,12 +368,93 @@ static void headTrackerSbusUpdate(void)
     headTrackerSbusDevice.pan = headTrackerSbusToHeadTrackerRange(position[HEADTRACKER_SBUS_AXIS_PAN]);
     headTrackerSbusDevice.tilt = headTrackerSbusToHeadTrackerRange(position[HEADTRACKER_SBUS_AXIS_TILT]);
     headTrackerSbusDevice.roll = headTrackerSbusToHeadTrackerRange(position[HEADTRACKER_SBUS_AXIS_ROLL]);
-    headTrackerSbusDevice.expires = frameTimeUs + MAX_HEADTRACKER_DATA_AGE_US;
+    headTrackerSbusDevice.expires = sampleTimeUs + MAX_HEADTRACKER_DATA_AGE_US;
+}
+
+// Task context: decode the most recent complete frame, if there is one.
+static void headTrackerSbusUpdateFromUart(void)
+{
+    if (!headTrackerSbusFrameReady) {
+        return;
+    }
+
+    sbusFrame_t frame;
+    timeUs_t frameTimeUs;
+    ATOMIC_BLOCK(NVIC_PRIO_SERIALUART) {
+        memcpy(&frame, (const void *)&headTrackerSbusPendingFrame, sizeof(frame));
+        frameTimeUs = headTrackerSbusPendingFrameTimeUs;
+        headTrackerSbusFrameReady = false;
+    }
+
+    if (headTrackerConfig()->sbus_pan_channel > 16 || headTrackerConfig()->sbus_tilt_channel > 16 ||
+        headTrackerConfig()->sbus_roll_channel > 16) {
+        return;     // an SBUS frame has 16 channels
+    }
+
+    headTrackerSbusProcessSample(
+        headTrackerSbusGetChannel(&frame.channels, headTrackerConfig()->sbus_pan_channel),
+        headTrackerSbusGetChannel(&frame.channels, headTrackerConfig()->sbus_tilt_channel),
+        headTrackerSbusGetChannel(&frame.channels, headTrackerConfig()->sbus_roll_channel),
+        frameTimeUs);
+}
+
+// Receiver channel value in us converted to the SBUS scale (inverse of
+// sbusDecodeChannelValue()): 1000 us is 192, 1500 us is 992, 2000 us is 1792.
+static uint16_t headTrackerSbusRxChannelRaw(uint8_t channel)
+{
+    const int32_t us = rxGetChannelValue(channel - 1);
+    return constrain((us - 880) * 8 / 5, 0, 2047);
+}
+
+// Task context: one sample per new receiver frame, while the receiver is
+// receiving and not in failsafe.
+static void headTrackerSbusUpdateFromRx(void)
+{
+    const uint32_t frameCount = rxGetProcessedFrameCount();
+    if (frameCount == headTrackerSbusRxFrameCount) {
+        return;
+    }
+    headTrackerSbusRxFrameCount = frameCount;
+    headTrackerSbusFramesReceived++;
+
+    const uint8_t channels[HEADTRACKER_SBUS_AXIS_COUNT] = {
+        headTrackerConfig()->sbus_pan_channel, headTrackerConfig()->sbus_tilt_channel, headTrackerConfig()->sbus_roll_channel
+    };
+    for (int i = 0; i < HEADTRACKER_SBUS_AXIS_COUNT; i++) {
+        if (channels[i] < 1 || channels[i] > rxRuntimeConfig.channelCount) {
+            return;
+        }
+    }
+    if (!rxIsReceivingSignal() || !rxAreFlightChannelsValid() || failsafeIsActive()) {
+        headTrackerSbusFramesFailsafe++;
+        return;
+    }
+
+    headTrackerSbusFramesAccepted++;
+    headTrackerSbusProcessSample(headTrackerSbusRxChannelRaw(channels[0]), headTrackerSbusRxChannelRaw(channels[1]),
+        headTrackerSbusRxChannelRaw(channels[2]), micros());
+}
+
+static bool headTrackerSbusUsesRx(void)
+{
+    return headTrackerConfig()->devType == HEADTRACKER_RX_CHANNELS;
+}
+
+static void headTrackerSbusUpdate(void)
+{
+    if (!headTrackerSbusStarted) {
+        return;
+    }
+    if (headTrackerSbusUsesRx()) {
+        headTrackerSbusUpdateFromRx();
+    } else {
+        headTrackerSbusUpdateFromUart();
+    }
 }
 
 static bool headTrackerSbusIsInputValid(void)
 {
-    return headTrackerSbusPort && headTrackerSbusDevice.expires &&
+    return headTrackerSbusStarted && headTrackerSbusDevice.expires &&
         cmpTimeUs(micros(), headTrackerSbusDevice.expires) < 0;
 }
 
@@ -398,13 +478,13 @@ static void headTrackerSbusProcess(headTrackerDevice_t *device, timeUs_t current
 static headTrackerDevType_e headTrackerSbusGetDeviceType(const headTrackerDevice_t *device)
 {
     UNUSED(device);
-    return HEADTRACKER_SBUS;
+    return headTrackerSbusDeviceType;
 }
 
 static bool headTrackerSbusIsReady(const headTrackerDevice_t *device)
 {
     UNUSED(device);
-    return headTrackerSbusPort != NULL && headTrackerConfig()->devType == HEADTRACKER_SBUS;
+    return headTrackerSbusStarted && headTrackerConfig()->devType == headTrackerSbusDeviceType;
 }
 
 static const headTrackerVTable_t headTrackerSbusVTable = {
@@ -558,25 +638,30 @@ bool sbusHeadTrackerIsPortUsable(const serialPortConfig_t *portConfig)
 
 bool sbusHeadTrackerInit(void)
 {
-    if (headTrackerConfig()->devType != HEADTRACKER_SBUS) {
+    const headTrackerDevType_e type = headTrackerConfig()->devType;
+    if (type == HEADTRACKER_SBUS) {
+        const serialPortConfig_t *portConfig = findSerialPortConfig(FUNCTION_SBUS_HEADTRACKER);
+        if (!sbusHeadTrackerIsPortUsable(portConfig)) {
+            return false;
+        }
+
+        // Opened RX+TX so the servo SBUS output can share this UART (see servo_sbus.c)
+        headTrackerSbusPort = openSerialPort(portConfig->identifier, FUNCTION_SBUS_HEADTRACKER,
+            headTrackerSbusReceive, NULL,
+            headTrackerConfig()->sbus_fast ? SBUS_BAUDRATE_FAST : SBUS_BAUDRATE,
+            MODE_RXTX,
+            SBUS_PORT_OPTIONS | SERIAL_INVERTED);
+        if (!headTrackerSbusPort) {
+            return false;
+        }
+    } else if (type == HEADTRACKER_RX_CHANNELS) {
+        headTrackerSbusRxFrameCount = rxGetProcessedFrameCount();
+    } else {
         return false;
     }
 
-    const serialPortConfig_t *portConfig = findSerialPortConfig(FUNCTION_SBUS_HEADTRACKER);
-    if (!sbusHeadTrackerIsPortUsable(portConfig)) {
-        return false;
-    }
-
-    // Opened RX+TX so the servo SBUS output can share this UART (see servo_sbus.c)
-    headTrackerSbusPort = openSerialPort(portConfig->identifier, FUNCTION_SBUS_HEADTRACKER,
-        headTrackerSbusReceive, NULL,
-        headTrackerConfig()->sbus_fast ? SBUS_BAUDRATE_FAST : SBUS_BAUDRATE,
-        MODE_RXTX,
-        SBUS_PORT_OPTIONS | SERIAL_INVERTED);
-    if (!headTrackerSbusPort) {
-        return false;
-    }
-
+    headTrackerSbusDeviceType = type;
+    headTrackerSbusStarted = true;
     headTrackerSbusResetMinMax();
     headTrackerSbusDevice.vTable = &headTrackerSbusVTable;
     headTrackerSbusDevice.pan = 0;

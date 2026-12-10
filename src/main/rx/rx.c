@@ -78,6 +78,7 @@ static rxLinkQualityTracker_e rxLQTracker;
 static rssiSource_e activeRssiSource;
 
 static bool rxDataProcessingRequired = false;
+static uint32_t rxProcessedFrameCount = 0;
 static bool auxiliaryProcessingRequired = false;
 
 #if defined(USE_RX_MSP) && defined(USE_MSP_RC_OVERRIDE)
@@ -174,6 +175,11 @@ static uint8_t nullFrameStatus(rxRuntimeConfig_t *rxRuntimeConfig)
 {
     UNUSED(rxRuntimeConfig);
     return RX_FRAME_PENDING;
+}
+
+uint32_t rxGetProcessedFrameCount(void)
+{
+    return rxProcessedFrameCount;
 }
 
 bool isRxPulseValid(uint16_t pulseDuration)
@@ -468,6 +474,8 @@ bool calculateRxChannelsAndUpdateFailsafe(timeUs_t currentTimeUs)
     if (isRxSuspended) {
         return true;
     }
+
+    rxProcessedFrameCount++;
 
     rxFlightChannelsValid = true;
 

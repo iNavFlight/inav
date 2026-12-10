@@ -216,7 +216,7 @@ tables:
     values: ["AUTO", "ON", "OFF"]
     enum: gyroDataReady_e
   - name: headtracker_dev_type
-    values: ["NONE", "SERIAL", "MSP", "SBUS"]
+    values: ["NONE", "SERIAL", "MSP", "SBUS", "RX_CHANNELS"]
     enum: headTrackerDevType_e
   - name: mavlink_radio_type
     values: ["GENERIC", "ELRS", "SIK", "MLRS"]
@@ -4783,7 +4783,7 @@ groups:
       field: singleUart
   - name: PG_HEADTRACKER_CONFIG
     type: headTrackerConfig_t
-    headers: ["drivers/headtracker_common.h"]
+    headers: ["drivers/headtracker_common.h", "rx/rx.h"]
     condition: USE_HEADTRACKER
     members:
     - name: headtracker_type
@@ -4814,26 +4814,26 @@ groups:
       min: 0
       max: 5
     - name: headtracker_sbus_pan_channel
-      description: "SBUS channel (1-16) used as head tracker pan when `headtracker_type` is `SBUS`"
+      description: "Channel used as head tracker pan: SBUS channel 1-16 when `headtracker_type` is `SBUS`, receiver channel when it is `RX_CHANNELS`"
       type: uint8_t
       default_value: 15
       field: sbus_pan_channel
       min: 1
-      max: 16
+      max: MAX_SUPPORTED_RC_CHANNEL_COUNT
     - name: headtracker_sbus_tilt_channel
-      description: "SBUS channel (1-16) used as head tracker tilt when `headtracker_type` is `SBUS`"
+      description: "Channel used as head tracker tilt: SBUS channel 1-16 when `headtracker_type` is `SBUS`, receiver channel when it is `RX_CHANNELS`"
       type: uint8_t
       default_value: 14
       field: sbus_tilt_channel
       min: 1
-      max: 16
+      max: MAX_SUPPORTED_RC_CHANNEL_COUNT
     - name: headtracker_sbus_roll_channel
-      description: "SBUS channel (1-16) used as head tracker roll when `headtracker_type` is `SBUS`"
+      description: "Channel used as head tracker roll: SBUS channel 1-16 when `headtracker_type` is `SBUS`, receiver channel when it is `RX_CHANNELS`"
       type: uint8_t
       default_value: 16
       field: sbus_roll_channel
       min: 1
-      max: 16
+      max: MAX_SUPPORTED_RC_CHANNEL_COUNT
     - name: headtracker_sbus_fast
       description: "Read the SBUS head tracker input at 200000 baud (SBUS Fast) instead of 100000 baud"
       type: bool

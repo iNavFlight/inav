@@ -397,7 +397,8 @@ void initActiveBoxIds(void)
 #endif
 #if defined(USE_HEADTRACKER) && defined(USE_HEADTRACKER_SBUS)
     // Only while it fits in the 64 bits of mode flags sent over MSP
-    if (headTrackerConfig()->devType == HEADTRACKER_SBUS && activeBoxIdCount < MSP_BOX_MODE_FLAGS_BYTES * 8) {
+    if ((headTrackerConfig()->devType == HEADTRACKER_SBUS || headTrackerConfig()->devType == HEADTRACKER_RX_CHANNELS) &&
+        activeBoxIdCount < MSP_BOX_MODE_FLAGS_BYTES * 8) {
         ADD_ACTIVE_BOX(BOXHEADTRACKERSBUSCENTER);
     }
 #endif

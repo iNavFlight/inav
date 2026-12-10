@@ -1,6 +1,6 @@
 # SBUS Head Tracker
 
-INAV can read head tracking from an SBUS stream, for example the head tracker or trainer output of FPV goggles or a radio, and use it to point a camera gimbal.
+INAV can read head tracking from an SBUS stream, for example the head tracker or trainer output of FPV goggles or a radio, or from three channels of the normal receiver, and use it to point a camera gimbal.
 
 The decoded pan, tilt and roll are used in two ways:
 
@@ -13,6 +13,16 @@ The decoded pan, tilt and roll are used in two ways:
 2. In the **Configuration** tab, set the head tracker type to `SBUS` and pick the SBUS channels that carry pan, tilt and roll.
 3. Save and reboot.
 4. Optional: in the **Modes** tab, assign `SBUS HEADTRACKER CENTER` to a switch. Switching it on makes the current head position the center. If the input is lost at that moment, the center is taken as soon as it returns.
+
+## Head tracking from receiver channels
+
+If the head tracking already reaches the flight controller through the normal receiver (for example a radio that mixes the head tracker into its channels, or a receiver whose SBUS already carries it), set the head tracker type to `RX_CHANNELS` instead of `SBUS`. Pan, tilt and roll are then read from three receiver channels, with any receiver protocol INAV supports, and no UART of its own is needed.
+
+* `headtracker_sbus_pan_channel`, `headtracker_sbus_tilt_channel` and `headtracker_sbus_roll_channel` select the receiver channels (1 up to the receiver's channel count).
+* Receiver values are converted to the SBUS scale, so 1000 to 2000 us is a full turn of pan and roll. Everything else works as with `SBUS`: the center mode, the DJI G3 Deviation Fix, the scale and the ratios.
+* The input counts as lost while the receiver has no signal or is in failsafe.
+* `headtracker_sbus_fast` is not used. For the SBUS output, set up a port as `SBUS Output`, since there is no head tracker UART to share.
+* The resolution is that of the radio link: 1 us is about 0.36 degrees. Use a full-resolution channel mode; some links send the higher channels with only a few bits.
 
 The UART is set up as inverted SBUS (100000 baud, 8E2). Turn on `headtracker_sbus_fast` if the source sends SBUS Fast (200000 baud).
 

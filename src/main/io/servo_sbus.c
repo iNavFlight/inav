@@ -39,6 +39,7 @@
 #include "io/servo_sbus.h"
 #include "rx/sbus_channels.h"
 
+#include "drivers/headtracker_common.h"
 #include "io/headtracker_sbus.h"
 
 #if defined(USE_SERVO_SBUS)
@@ -63,7 +64,7 @@ bool sbusServoInitialize(void)
     // When present, send the servo frame on its TX so one link carries the
     // head tracker input and the gimbal output. It is opened after the servos
     // are configured, so fc_init.c calls this function again once it is open.
-    portConfig = findSerialPortConfig(FUNCTION_SBUS_HEADTRACKER);
+    portConfig = headTrackerConfig()->devType == HEADTRACKER_SBUS ? findSerialPortConfig(FUNCTION_SBUS_HEADTRACKER) : NULL;
     if (portConfig) {
         const serialPortUsage_t *portUsage = findSerialPortUsageByIdentifier(portConfig->identifier);
         if (!portUsage || portUsage->function != FUNCTION_SBUS_HEADTRACKER || !portUsage->serialPort) {

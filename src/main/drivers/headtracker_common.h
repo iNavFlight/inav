@@ -42,6 +42,7 @@ typedef enum {
     HEADTRACKER_SERIAL = 1,
     HEADTRACKER_MSP    = 2,
     HEADTRACKER_SBUS   = 3,
+    HEADTRACKER_RX_CHANNELS = 4,
     HEADTRACKER_UNKNOWN = 0xFF
 } headTrackerDevType_e;
 

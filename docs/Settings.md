@@ -2336,31 +2336,31 @@ Read the SBUS head tracker input at 200000 baud (SBUS Fast) instead of 100000 ba
 
 ### headtracker_sbus_pan_channel
 
-SBUS channel (1-16) used as head tracker pan when `headtracker_type` is `SBUS`
+Channel used as head tracker pan: SBUS channel 1-16 when `headtracker_type` is `SBUS`, receiver channel when it is `RX_CHANNELS`
 
 | Default | Min | Max |
 | --- | --- | --- |
-| 15 | 1 | 16 |
+| 15 | 1 | MAX_SUPPORTED_RC_CHANNEL_COUNT |
 
 ---
 
 ### headtracker_sbus_roll_channel
 
-SBUS channel (1-16) used as head tracker roll when `headtracker_type` is `SBUS`
+Channel used as head tracker roll: SBUS channel 1-16 when `headtracker_type` is `SBUS`, receiver channel when it is `RX_CHANNELS`
 
 | Default | Min | Max |
 | --- | --- | --- |
-| 16 | 1 | 16 |
+| 16 | 1 | MAX_SUPPORTED_RC_CHANNEL_COUNT |
 
 ---
 
 ### headtracker_sbus_tilt_channel
 
-SBUS channel (1-16) used as head tracker tilt when `headtracker_type` is `SBUS`
+Channel used as head tracker tilt: SBUS channel 1-16 when `headtracker_type` is `SBUS`, receiver channel when it is `RX_CHANNELS`
 
 | Default | Min | Max |
 | --- | --- | --- |
-| 14 | 1 | 16 |
+| 14 | 1 | MAX_SUPPORTED_RC_CHANNEL_COUNT |
 
 ---
 
@@ -2384,6 +2384,7 @@ Type of headtrackr dervice
 | SERIAL |  |
 | MSP |  |
 | SBUS |  |
+| RX_CHANNELS |  |
 
 ---
 
