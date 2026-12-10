@@ -79,6 +79,8 @@
 #define DPS310_SAMPLE_PERIOD_US     31250
 #define DPS310_POLL_US              1000
 #define DPS310_POLL_EARLY_US        3000
+// Status reads start 3 ms early, about 2 ms apart: this many in a row without a result is 11 ms late, the chip stopped measuring
+#define DPS310_POLL_MAX_MISSES      8
 
 #define DETECTION_MAX_RETRY_COUNT   5
 #define DPS310_ADDRESS_COUNT        2
@@ -99,6 +101,8 @@ static int32_t pressureRaw;
 static uint8_t measCfg;
 static uint8_t resultBuf[6];
 static bool resultReady;
+static bool readingResult;
+static uint8_t statusMisses;
 static timeUs_t statusReadAtUs;
 
 static int32_t signExtend(uint32_t raw, unsigned bits)
@@ -163,8 +167,9 @@ static bool deviceConfigure(busDevice_t *busDev, uint8_t chipId)
     if (chipId != SPA06_ID) {
         // The coefficients belong to one of the two temperature sensors, the other one reads about 27 degC off
         uint8_t coefSrce;
-        if (!busRead(busDev, DPS310_REG_COEF_SRCE, &coefSrce)) {
-            return false;
+        // Not listed in the SPL06-001 datasheet; read twice, so that one bus error does not change the sensor
+        if (!busRead(busDev, DPS310_REG_COEF_SRCE, &coefSrce) && !busRead(busDev, DPS310_REG_COEF_SRCE, &coefSrce)) {
+            coefSrce = DPS310_TMP_EXT;
         }
         tmpCfg |= coefSrce & DPS310_TMP_EXT;
 
@@ -199,11 +204,14 @@ static bool deviceConfigure(busDevice_t *busDev, uint8_t chipId)
 
 static bool deviceStartRead(baroDev_t *baro)
 {
-    if (!resultReady) {
+    readingResult = resultReady;
+    if (!readingResult) {
         statusReadAtUs = micros();
         return busReadBufStart(baro->busDev, DPS310_REG_MEAS_CFG, &measCfg, sizeof(measCfg));
     }
 
+    // One result read per status read: a failed transfer skips get_up, and the status is read again
+    resultReady = false;
     // The temperature is measured right after the pressure: read it only once TMP_RDY said it is complete
     const uint8_t length = (measCfg & DPS310_MEAS_CFG_TMP_RDY) ? 6 : 3;
     return busReadBufStart(baro->busDev, DPS310_REG_PSR_B2, resultBuf, length);
@@ -211,13 +219,19 @@ static bool deviceStartRead(baroDev_t *baro)
 
 static bool deviceReadResult(baroDev_t *baro)
 {
-    if (!resultReady) {
+    if (!readingResult) {
         // A status read: the phase restarts and reads the result next, or the status again
         resultReady = (measCfg & DPS310_MEAS_CFG_PRS_RDY) != 0;
+        if (resultReady) {
+            statusMisses = 0;
+        } else if (statusMisses < DPS310_POLL_MAX_MISSES) {
+            statusMisses++;
+        }
+        // A chip that stopped measuring is asked once a period, not every 2 ms
+        baro->up_delay = statusMisses >= DPS310_POLL_MAX_MISSES ? DPS310_SAMPLE_PERIOD_US : DPS310_POLL_US;
         return false;
     }
 
-    resultReady = false;
     pressureRaw = read24(&resultBuf[0]);
     if (measCfg & DPS310_MEAS_CFG_TMP_RDY) {
         setTemperature(&resultBuf[3]);

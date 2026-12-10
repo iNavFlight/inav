@@ -52,6 +52,8 @@ static uint8_t statusAfterReset;
 static timeMs_t delaySinceResetMs;
 static int statusReadsSinceReset;
 static timeMs_t delayBeforeFirstStatusMs;
+static int failingReadReg;
+static int failingReadsLeft;    // negative: every read fails
 
 static busDevice_t devSpl06;
 static busDevice_t devDps310_0;
@@ -118,6 +120,13 @@ bool busWrite(const busDevice_t *dev, uint8_t reg, uint8_t data)
 bool busReadBuf(const busDevice_t *dev, uint8_t reg, uint8_t *data, uint8_t length)
 {
     if (dev != chipDev) {
+        return false;
+    }
+
+    if (reg == failingReadReg && failingReadsLeft != 0) {
+        if (failingReadsLeft > 0) {
+            failingReadsLeft--;
+        }
         return false;
     }
 
@@ -195,6 +204,8 @@ protected:
         nowUs = 0;
         statusAfterReset = 0xC0;
         delayBeforeFirstStatusMs = 0;
+        failingReadReg = -1;
+        failingReadsLeft = -1;
     }
 
     void placeChip(busDevice_t *dev, uint8_t id, uint8_t coefSrce, const Coefficients &c)
@@ -282,6 +293,27 @@ TEST_F(BaroDps310Test, CoefSrceZeroKeepsTheInternalSensor)
 
     ASSERT_TRUE(baroSPL06Detect(&baro));
     EXPECT_EQ(&devSpl06, baro.busDev);
+    EXPECT_EQ(0x20, lastWritten[0x07]);
+}
+
+// The SPL06-001 datasheet does not list register 0x28
+TEST_F(BaroDps310Test, Register28NotAnsweringMeansTheExternalSensor)
+{
+    placeChip(&devSpl06, 0x10, 0x00, typical);
+    failingReadReg = 0x28;
+
+    ASSERT_TRUE(baroSPL06Detect(&baro));
+    EXPECT_EQ(&devSpl06, baro.busDev);
+    EXPECT_EQ(0xA0, lastWritten[0x07]);
+}
+
+TEST_F(BaroDps310Test, OneBusErrorOnRegister28KeepsItsSensor)
+{
+    placeChip(&devDps310_0, 0x10, 0x00, typical);
+    failingReadReg = 0x28;
+    failingReadsLeft = 1;
+
+    ASSERT_TRUE(baroDPS310Detect(&baro));
     EXPECT_EQ(0x20, lastWritten[0x07]);
 }
 
@@ -461,4 +493,52 @@ TEST_F(BaroDps310Test, ChipWithoutCoefficientsIsReleased)
     EXPECT_EQ(2, deInitCount);
     EXPECT_EQ(1, writeCount[0x0C]);                     // not configured again on the next retries
     EXPECT_EQ(0, writeCount[0x06]);
+}
+
+// baroUpdate() skips get_up on a bus error: the flags of the status read before it must not choose the next read
+TEST_F(BaroDps310Test, FailedResultReadReadsTheStatusAgain)
+{
+    placeChip(&devDps310_0, 0x10, 0x00, typical);
+    ASSERT_TRUE(baroDPS310Detect(&baro));
+
+    newResult(pressureRaw, temperatureRaw, true);
+    ASSERT_TRUE(baro.read_up(&baro));
+    ASSERT_FALSE(baro.get_up(&baro));
+    ASSERT_TRUE(baro.read_up(&baro));
+    ASSERT_EQ(6, lastReadLength);
+
+    // The transfer failed; the chip has the next pressure, its temperature still being measured
+    newResult(pressureRaw + 1000, 0, false);
+    ASSERT_TRUE(baro.read_up(&baro));
+    EXPECT_EQ(REG_MEAS_CFG, lastReadReg);
+    ASSERT_FALSE(baro.get_up(&baro));
+    ASSERT_TRUE(baro.read_up(&baro));
+    EXPECT_EQ(0x00, lastReadReg);
+    EXPECT_EQ(3, lastReadLength);
+    EXPECT_TRUE(baro.get_up(&baro));
+}
+
+TEST_F(BaroDps310Test, StoppedChipIsAskedOncePerPeriod)
+{
+    placeChip(&devDps310_0, 0x10, 0x00, typical);
+    ASSERT_TRUE(baroDPS310Detect(&baro));
+
+    for (int i = 0; i < 7; i++) {
+        ASSERT_TRUE(baro.read_up(&baro));
+        ASSERT_FALSE(baro.get_up(&baro));
+        EXPECT_EQ(1000, baro.up_delay);
+    }
+    for (int i = 0; i < 300; i++) {
+        ASSERT_TRUE(baro.read_up(&baro));
+        ASSERT_FALSE(baro.get_up(&baro));
+        ASSERT_EQ(31250, baro.up_delay);
+    }
+
+    // Measuring again: the result is read 1 ms after the status read that found it
+    newResult(pressureRaw, temperatureRaw, true);
+    ASSERT_TRUE(baro.read_up(&baro));
+    ASSERT_FALSE(baro.get_up(&baro));
+    EXPECT_EQ(1000, baro.up_delay);
+    ASSERT_TRUE(baro.read_up(&baro));
+    EXPECT_TRUE(baro.get_up(&baro));
 }
