@@ -3207,6 +3207,8 @@
 | `ICM42605_VARIANT_42605` | 0 |  |
 | `ICM42605_VARIANT_42686P` | 1 |  |
 | `ICM42605_VARIANT_42688P` | 2 |  |
+| `ICM42605_VARIANT_IIM42652` | 3 |  |
+| `ICM42605_VARIANT_IIM42653` | 4 |  |
 
 ---
 ## <a id="enum-imu_inertia_comp_method_e"></a>`imu_inertia_comp_method_e`

@@ -107,9 +107,20 @@ typedef enum {
     ICM42605_VARIANT_42605 = 0,
     ICM42605_VARIANT_42686P,
     ICM42605_VARIANT_42688P,
+    ICM42605_VARIANT_IIM42652,
+    ICM42605_VARIANT_IIM42653,
 } icm42605Variant_e;
 
 static icm42605Variant_e icm42605DetectedVariant = ICM42605_VARIANT_42605;
+
+// WHO_AM_I of each variant; they share the register map
+static const uint8_t icm426xxWhoAmI[] = {
+    [ICM42605_VARIANT_42605] = ICM42605_WHO_AM_I_CONST,
+    [ICM42605_VARIANT_42686P] = ICM42686P_WHO_AM_I_CONST,
+    [ICM42605_VARIANT_42688P] = ICM42688P_WHO_AM_I_CONST,
+    [ICM42605_VARIANT_IIM42652] = IIM42652_WHO_AM_I_CONST,
+    [ICM42605_VARIANT_IIM42653] = IIM42653_WHO_AM_I_CONST,
+};
 
 typedef struct aafConfig_s {
     uint8_t delt;
@@ -227,10 +238,8 @@ static void icm42605AccAndGyroInit(gyroDev_t *gyro)
     setUserBank(dev, ICM426XX_BANK_SELECT0);
     busWrite(dev, ICM42605_RA_PWR_MGMT0, 0);
 
-    uint8_t fsSel = 0;
-    if (icm42605DetectedVariant == ICM42605_VARIANT_42686P) {
-        fsSel = 1; // ICM-42686-P normal range: 2000 deg/s, 16G.
-    }
+    // FS_SEL 0 is 4000 deg/s and 32G on the ICM-42686-P and IIM-42653
+    const uint8_t fsSel = (((1 << ICM42605_VARIANT_42686P) | (1 << ICM42605_VARIANT_IIM42653)) >> icm42605DetectedVariant) & 1;
 
     /* ODR and dynamic range */
     busWrite(dev, ICM42605_RA_GYRO_CONFIG0, fsSel << 5 | (config->gyroConfigValues[1] & 0x0F));    /* 2000 deg/s */
@@ -296,29 +305,22 @@ static bool icm42605DeviceDetect(busDevice_t * dev)
         uint8_t whoAmI = 0;
         busRead(dev, MPU_RA_WHO_AM_I, &whoAmI);
 
-        switch (whoAmI) {
-            /* ICM42605, ICM42686P and ICM42688P share the register structure */
-            case ICM42605_WHO_AM_I_CONST:
-                icm42605DetectedVariant = ICM42605_VARIANT_42605;
-                break;
-            case ICM42686P_WHO_AM_I_CONST:
-                icm42605DetectedVariant = ICM42605_VARIANT_42686P;
-                break;
-            case ICM42688P_WHO_AM_I_CONST:
-                icm42605DetectedVariant = ICM42605_VARIANT_42688P;
-                break;
-
-            default: {
-                // A warm restart can leave the chip on bank 1 to 4; only then select bank 0, so another chip on this CS is left alone
-                uint8_t bank = 0;
-                busRead(dev, ICM426XX_RA_REG_BANK_SEL, &bank);
-                if (bank >= ICM426XX_BANK_SELECT1 && bank <= ICM426XX_BANK_SELECT4) {
-                    setUserBank(dev, ICM426XX_BANK_SELECT0);
-                }
-                continue;
-            }
+        unsigned variant = 0;
+        while (variant < ARRAYLEN(icm426xxWhoAmI) && whoAmI != icm426xxWhoAmI[variant]) {
+            variant++;
         }
 
+        if (variant == ARRAYLEN(icm426xxWhoAmI)) {
+            // A warm restart can leave the chip on bank 1 to 4; only then select bank 0, so another chip on this CS is left alone
+            uint8_t bank = 0;
+            busRead(dev, ICM426XX_RA_REG_BANK_SEL, &bank);
+            if (bank >= ICM426XX_BANK_SELECT1 && bank <= ICM426XX_BANK_SELECT4) {
+                setUserBank(dev, ICM426XX_BANK_SELECT0);
+            }
+            continue;
+        }
+
+        icm42605DetectedVariant = variant;
         // Start from the reset values, not from what the last run left, so a failed write is sent again
         if (busWrite(dev, ICM426XX_RA_DEVICE_CONFIG, ICM426XX_DEVICE_CONFIG_SOFT_RESET)) {
             delay(1);

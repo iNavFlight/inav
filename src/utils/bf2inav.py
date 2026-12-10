@@ -775,7 +775,7 @@ def buildMap(inputFile):
 
         m = re.search(r'^#define\s+(\w+)\s*$', l)
         if m:
-            map['empty_defines'].append(re.sub('ICM42688P', 'ICM42605', m.group(1)))
+            map['empty_defines'].append(re.sub('ICM42686P|ICM42688P|IIM42652|IIM42653', 'ICM42605', m.group(1)))
         
         m = re.search(r'^\s*#define\s+DEFAULT_FEATURES\s+\((.+?)\)\s*$', l)
         if m:

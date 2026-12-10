@@ -219,7 +219,8 @@ protected:
 
 TEST_F(Icm426xxTest, DetectsEachChipQuickly)
 {
-    const uint8_t ids[] = { ICM42605_WHO_AM_I_CONST, ICM42686P_WHO_AM_I_CONST, ICM42688P_WHO_AM_I_CONST };
+    const uint8_t ids[] = { ICM42605_WHO_AM_I_CONST, ICM42686P_WHO_AM_I_CONST, ICM42688P_WHO_AM_I_CONST,
+                            IIM42652_WHO_AM_I_CONST, IIM42653_WHO_AM_I_CONST };
     for (uint8_t id : ids) {
         powerUp(id);
         delayMs = 0;
@@ -367,6 +368,21 @@ TEST_F(Icm426xxTest, Icm42686pUses2000dps)
     EXPECT_EQ((1 << 5) | 0x04, regs[0][REG_GYRO_CONFIG0]);     // FS_SEL 0 would be 4000 dps
     EXPECT_EQ((1 << 5) | 0x04, regs[0][REG_ACCEL_CONFIG0]);    // and 32 g
     EXPECT_FLOAT_EQ(1.0f / 16.4f, gyro.scale);
+    EXPECT_EQ(6, regs[1][0x0C]);
+}
+
+TEST_F(Icm426xxTest, IimVariants)
+{
+    powerUp(IIM42652_WHO_AM_I_CONST);
+    detectAndInit();
+    EXPECT_EQ(0x04, regs[0][REG_GYRO_CONFIG0]);                 // FS_SEL 0 is 2000 dps
+    EXPECT_EQ(0x04, regs[0][REG_ACCEL_CONFIG0]);                // and 16 g
+    EXPECT_EQ(6, regs[1][0x0C]);                                // 258 Hz AAF
+
+    powerUp(IIM42653_WHO_AM_I_CONST);
+    detectAndInit();
+    EXPECT_EQ((1 << 5) | 0x04, regs[0][REG_GYRO_CONFIG0]);     // FS_SEL 0 would be 4000 dps
+    EXPECT_EQ((1 << 5) | 0x04, regs[0][REG_ACCEL_CONFIG0]);    // and 32 g
     EXPECT_EQ(6, regs[1][0x0C]);
 }
 

@@ -68,7 +68,7 @@ For information on how to build INAV, check the documents in the [docs/developme
 
 ## Known Generator Gaps
 
-- `buildMap()` rewrites `ICM42688P` → `ICM42605` in `empty_defines`. This is correct behavior, not a bug — see "IMU/flash chip IDs on an existing bus" below for why.
+- `buildMap()` rewrites `ICM42686P`, `ICM42688P`, `IIM42652` and `IIM42653` → `ICM42605` in `empty_defines`. This is correct behavior, not a bug — see "IMU/flash chip IDs on an existing bus" below for why.
 - No handling for `LSM6DSV16X` / `LSM6DSK320X` at all — these silently vanish rather than warning that no driver exists.
 
 ## Recurring Translation Rules
@@ -91,7 +91,7 @@ When the source config lists a chip your existing target doesn't have (e.g. `USE
 
 **Before adding a `USE_IMU_<CHIP>` block, verify that exact macro name is tested somewhere real** — grep the target's own `target.c` (if it registers buses manually) or `src/main/target/common_hardware.c`. Don't stop at "a driver file with this chip's name exists" — some chip families share one driver file gated by only *one* of the macros, with the others only present as harmless-looking copy-paste in target.h that do nothing at build time.
 
-**Concrete example:** `ICM42605`, `ICM42686P`, and `ICM42688P` are one driver (`src/main/drivers/accgyro/accgyro_icm42605.c`), gated by `USE_IMU_ICM42605` only — its `WHO_AM_I` switch matches all three chip IDs (`ICM42605_WHO_AM_I_CONST`, `ICM42686P_WHO_AM_I_CONST`, `ICM42688P_WHO_AM_I_CONST`). `common_hardware.c` registers buses only under `#if defined(USE_IMU_ICM42605)` — `USE_IMU_ICM42688P` appears in no `.c` file's bus-registration logic anywhere in the tree. If a board's source config lists only `ICM42688P` with no `ICM42605`, the correct INAV translation is `USE_IMU_ICM42605` + `ICM42605_CS_PIN`/`ICM42605_SPI_BUS`/`IMU_ICM42605_ALIGN` (the "605" name, even though the physical chip is a 688P) — **not** `USE_IMU_ICM42688P` alone, which would leave the gyro completely undetected on real hardware. This is exactly what the generator's own `ICM42688P` → `ICM42605` rewrite does automatically.
+**Concrete example:** `ICM42605`, `ICM42686P`, `ICM42688P`, `IIM42652` and `IIM42653` are one driver (`src/main/drivers/accgyro/accgyro_icm42605.c`), gated by `USE_IMU_ICM42605` only — its `WHO_AM_I` lookup matches all five chip IDs (`ICM42605_WHO_AM_I_CONST`, `ICM42686P_WHO_AM_I_CONST`, `ICM42688P_WHO_AM_I_CONST`, `IIM42652_WHO_AM_I_CONST`, `IIM42653_WHO_AM_I_CONST`). `common_hardware.c` registers buses only under `#if defined(USE_IMU_ICM42605)` — `USE_IMU_ICM42688P` appears in no `.c` file's bus-registration logic anywhere in the tree. If a board's source config lists only `ICM42688P` with no `ICM42605`, the correct INAV translation is `USE_IMU_ICM42605` + `ICM42605_CS_PIN`/`ICM42605_SPI_BUS`/`IMU_ICM42605_ALIGN` (the "605" name, even though the physical chip is a 688P) — **not** `USE_IMU_ICM42688P` alone, which would leave the gyro completely undetected on real hardware. This is exactly what the generator's own rewrite to `ICM42605` does automatically.
 
 Once you've confirmed the real macro, add it as an *additional* block on the **same** bus/CS/EXTI as the sibling entries already in that target.h when a target genuinely has multiple distinct chip options (INAV auto-detects at boot via `WHO_AM_I`) — just don't assume every `USE_ACC_SPI_<X>` in a source config maps 1:1 to its own working INAV macro.
 
