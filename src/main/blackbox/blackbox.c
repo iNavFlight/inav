@@ -538,6 +538,8 @@ static const blackboxSimpleFieldDefinition_t blackboxSlowFields[] = {
     {"terrainAGL",                -1, SIGNED,   PREDICT(0),             ENCODING(SIGNED_VB)},
     {"terrainAMSL",               -1, SIGNED,   PREDICT(0),             ENCODING(SIGNED_VB)},
 #endif
+    // boxId_e 64 and up (HEADTRACKER RECENTER). Last, so older decoders keep their field order.
+    {"flightModeFlags3",      -1, UNSIGNED, PREDICT(0),      ENCODING(UNSIGNED_VB)},
 };
 
 #define BLACKBOX_FIRST_HEADER_SENDING_STATE BLACKBOX_STATE_SEND_HEADER
@@ -625,6 +627,7 @@ typedef struct blackboxGpsState_s {
 typedef struct blackboxSlowState_s {
     uint32_t rcModeFlags;
     uint32_t rcModeFlags2;
+    uint32_t rcModeFlags3;
     uint32_t activeFlightModeFlags;
     uint32_t stateFlags;
     uint8_t failsafePhase;
@@ -1480,6 +1483,7 @@ static void writeSlowFrame(void)
 #ifdef USE_DRONECAN
     blackboxWriteUnsignedVB(slowHistory.droneCANBusOffCount);
 #endif
+    blackboxWriteUnsignedVB(slowHistory.rcModeFlags3);
 
     blackboxSlowFrameIterationTimer = 0;
 }
@@ -1511,9 +1515,11 @@ static void loadSlowState(blackboxSlowState_t *slow)
 
     slow->rcModeFlags = reportedRcModeFlags.bits[0];   // first 32 bits of boxId_e
     slow->rcModeFlags2 = reportedRcModeFlags.bits[1];  // remaining bits of boxId_e
+    slow->rcModeFlags3 = reportedRcModeFlags.bits[2];  // boxId_e 64 and up
 #else
     slow->rcModeFlags = rcModeActivationMask.bits[0];   // first 32 bits of boxId_e
     slow->rcModeFlags2 = rcModeActivationMask.bits[1];  // remaining bits of boxId_e
+    slow->rcModeFlags3 = rcModeActivationMask.bits[2];  // boxId_e 64 and up
 #endif
 
     // Also log Nav auto enabled flight modes rather than just those selected by boxmode
