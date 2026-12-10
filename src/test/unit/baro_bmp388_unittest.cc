@@ -178,10 +178,10 @@ TEST_F(BaroBmp388Test, BelowZeroDegrees)
 TEST_F(BaroBmp388Test, MatchesTheFloatFormulaOverTheWholeRange)
 {
     const uint32_t temperatures[] = { 4800000, 7000000, 8300000, 9000000, sampleUt };  // about -40, -2, 21, 33 and 49 degC
-    int checked = 0;
 
     for (uint32_t ut : temperatures) {
-        for (uint32_t up = 5000000; up < (1 << 24); up += 20000) {
+        double lowest = 1e9, highest = 0;
+        for (uint32_t up = 3000000; up < (1 << 24); up += 20000) {
             const double expected = floatPressure(sample, up, ut);
             if (expected < 30000 || expected > 125000) {
                 continue;                               // outside the 300-1250 hPa the sensor covers
@@ -189,9 +189,11 @@ TEST_F(BaroBmp388Test, MatchesTheFloatFormulaOverTheWholeRange)
             int32_t pressure, temperature;
             measure(up, ut, &pressure, &temperature);
             ASSERT_NEAR(expected, pressure, 1.5) << "up " << up << " ut " << ut;   // truncation + integer vs float
-            checked++;
+            lowest = fmin(lowest, expected);
+            highest = fmax(highest, expected);
         }
+        // One step of the sweep is about 260 Pa
+        EXPECT_LT(lowest, 30500) << "ut " << ut;
+        EXPECT_GT(highest, 124500) << "ut " << ut;
     }
-
-    EXPECT_GT(checked, 300);
 }
