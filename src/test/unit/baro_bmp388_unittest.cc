@@ -165,9 +165,19 @@ TEST_F(BaroBmp388Test, LowPressureDoesNotOverflow)
     EXPECT_NEAR(floatPressure(sample, 8105000, sampleUt), pressure, 1.5);     // truncation + integer vs float
 }
 
+// The unsigned subtraction wrapped here: 9047 degC and 57518 Pa
+TEST_F(BaroBmp388Test, BelowZeroDegrees)
+{
+    int32_t pressure, temperature;
+    measure(sampleUp, 7000000, &pressure, &temperature);
+
+    EXPECT_EQ(-190, temperature);
+    EXPECT_EQ(89587, pressure);                     // Bosch's integer code gives 8958764
+}
+
 TEST_F(BaroBmp388Test, MatchesTheFloatFormulaOverTheWholeRange)
 {
-    const uint32_t temperatures[] = { 8300000, 9000000, sampleUt };    // about 21, 33 and 49 degC
+    const uint32_t temperatures[] = { 4800000, 7000000, 8300000, 9000000, sampleUt };  // about -40, -2, 21, 33 and 49 degC
     int checked = 0;
 
     for (uint32_t ut : temperatures) {

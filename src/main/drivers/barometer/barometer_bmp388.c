@@ -216,15 +216,16 @@ static bool bmp388GetUP(baroDev_t *baro)
 // Returns temperature in DegC, resolution is 0.01 DegC. Output value of "5123" equals 51.23 DegC
 static int64_t bmp388CompensateTemperature(uint32_t uncomp_temperature)
 {
-    uint64_t partial_data1;
-    uint64_t partial_data2;
-    uint64_t partial_data3;
+    int64_t partial_data1;
+    int64_t partial_data2;
+    int64_t partial_data3;
     int64_t partial_data4;
     int64_t partial_data5;
     int64_t partial_data6;
     int64_t comp_temp;
 
-    partial_data1 = uncomp_temperature - (256 * bmp388_cal.T1);
+    // Negative below 0 degC. int32 lets the products below use 32x32 multiplies
+    partial_data1 = (int32_t)uncomp_temperature - 256 * bmp388_cal.T1;
     partial_data2 = bmp388_cal.T2 * partial_data1;
     partial_data3 = partial_data1 * partial_data1;
     partial_data4 = (int64_t)partial_data3 * bmp388_cal.T3;
