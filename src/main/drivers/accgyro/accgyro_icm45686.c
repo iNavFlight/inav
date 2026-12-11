@@ -435,7 +435,8 @@ static bool icm45686DeviceDetect(busDevice_t * dev)
     do {
         delay(150);
         busRead(dev, ICM456XX_WHO_AM_REGISTER, &tmp);
-        if (tmp == ICM45686_WHO_AM_I_CONST) {
+        // Same registers on the ICM-45605 and ICM-45685; the 45605 stops at 16 g and 2000 dps, which is what the driver sets
+        if (tmp == ICM45686_WHO_AM_I_CONST || tmp == ICM45605_WHO_AM_I_CONST || tmp == ICM45685_WHO_AM_I_CONST) {
             return true;
         }
     } while (attemptsRemaining--);
