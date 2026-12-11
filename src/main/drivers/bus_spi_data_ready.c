@@ -46,6 +46,8 @@ typedef struct {
     volatile bool pending;              // a data-ready came while the bus was taken
     volatile uint8_t mainLoopHolds;     // the main loop's acquires not yet released
     uint8_t failures;                   // reads that never ended
+    volatile uint32_t readEndTicks;     // when the last read ended
+    volatile uint32_t lastEndTicks;     // when the last transfer on the bus ended, the main loop's too
 } spiDataReadyState_t;
 
 static spiDataReadyState_t spiDataReady[SPIDEV_COUNT];
@@ -54,12 +56,20 @@ static spiDataReadyState_t spiDataReady[SPIDEV_COUNT];
 #define SPI_DATA_READY_WAIT_US  300
 // After this many reads that never ended the device goes back to being polled
 #define SPI_DATA_READY_MAX_FAILURES 3
+// The BMI270 needs its CS high this long after each transfer (tIDLE_rd, tIDLE_wr_act)
+#define SPI_DATA_READY_IDLE_US  2
+
+static void spiDataReadyIdleSince(uint32_t endTicks)
+{
+    while (ticks() - endTicks < SPI_DATA_READY_IDLE_US * usTicks);
+}
 
 static void spiDataReadyStart(SPIDevice device)
 {
     spiDataReadyState_t *r = &spiDataReady[device];
 
     r->running = true;
+    spiDataReadyIdleSince(r->lastEndTicks);
     IOLo(r->dev->busdev.spi.csnPin);
     spiDataReadyHwStart(device);
 }
@@ -71,6 +81,7 @@ static void spiDataReadyStop(SPIDevice device)
 
     spiDataReadyHwStop(device);
     IOHi(r->dev->busdev.spi.csnPin);
+    r->readEndTicks = r->lastEndTicks = ticks();
     r->running = false;
 }
 
@@ -115,7 +126,7 @@ bool spiDataReadyInit(const busDevice_t *dev, uint8_t reg, uint8_t len, spiDataR
     return true;
 }
 
-void spiDataReadyRequest(const busDevice_t *dev)
+void spiDataReadyRequest(const busDevice_t *dev, bool laterIfBusy)
 {
     const SPIDevice device = dev->busdev.spi.spiBus;
     spiDataReadyState_t *r = &spiDataReady[device];
@@ -125,7 +136,9 @@ void spiDataReadyRequest(const busDevice_t *dev)
         return;
     }
     if (r->mainLoopHolds || r->running) {
-        r->pending = true;
+        if (laterIfBusy) {
+            r->pending = true;
+        }
         return;
     }
     spiDataReadyStart(device);
@@ -158,6 +171,8 @@ void spiBusAcquire(SPIDevice device)
             }
         }
     }
+    // Only after a read: the main loop's transfers keep their own pace among themselves
+    spiDataReadyIdleSince(r->readEndTicks);
 }
 
 void spiDataReadyCancelPending(SPIDevice device)
@@ -179,9 +194,12 @@ void spiBusRelease(SPIDevice device)
     spiDataReadyState_t *r = &spiDataReady[device];
     ATOMIC_BLOCK(NVIC_PRIO_GYRO_DATA_READY) {
         // An acquire from before the reads were set up has nothing to release
-        if (r->mainLoopHolds && --r->mainLoopHolds == 0 && r->pending) {
-            r->pending = false;
-            spiDataReadyStart(device);
+        if (r->mainLoopHolds && --r->mainLoopHolds == 0) {
+            r->lastEndTicks = ticks();
+            if (r->pending) {
+                r->pending = false;
+                spiDataReadyStart(device);
+            }
         }
     }
 }
