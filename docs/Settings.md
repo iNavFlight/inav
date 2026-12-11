@@ -804,6 +804,7 @@ Defines debug values exposed in debug variables (developer / debugging setting)
 | FW_TURN |  |
 | MAG |  |
 | I2C |  |
+| GYRO_FIFO |  |
 
 ---
 
@@ -2178,6 +2179,16 @@ Minimum frequency of the gyro Dynamic LPF
 | Default | Min | Max |
 | --- | --- | --- |
 | 200 | 40 | 400 |
+
+---
+
+### gyro_fifo_samples
+
+With gyro_data_ready, the IMU queues this many samples in its FIFO and signals once for all of them, read in one transfer: fewer interrupts, and a sample read late is kept, but the older samples of a group wait up to that many sample periods. 0 reads each sample from the IMU's registers. ICM-426xx IMUs.
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 0 | 0 | 4 |
 
 ---
 
