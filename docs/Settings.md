@@ -2294,16 +2294,6 @@ This setting limits yaw rotation rate that HEADING_HOLD controller can request f
 
 ---
 
-### headtracker_center_on_any_flip
-
-With the SBUS and RX_CHANNELS head trackers, HEADTRACKER CENTER takes the center each time the mode changes, when it is switched off as well as on, so every flip of a toggle switch recenters. OFF: only when it is switched on
-
-| Default | Min | Max |
-| --- | --- | --- |
-| OFF | OFF | ON |
-
----
-
 ### headtracker_pan_channel
 
 Channel used as head tracker pan: SBUS channel 1-16 when `headtracker_type` is `SBUS`, receiver channel when it is `RX_CHANNELS`

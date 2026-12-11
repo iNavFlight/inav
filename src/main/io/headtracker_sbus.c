@@ -495,13 +495,12 @@ static void headTrackerSbusProcess(headTrackerDevice_t *device, timeUs_t current
     UNUSED(device);
     UNUSED(currentTimeUs);
 
-    // The center is taken when the mode is switched on, or on every change
-    // with headtracker_center_on_any_flip. A request is taken with the next
+    // The center is taken on every change of the mode, on and off, so each
+    // flip of a toggle switch recenters. A request is taken with the next
     // valid frame, so one made while the input is lost, even a quick tap,
     // applies when the input returns.
     const bool centerModeActive = IS_RC_MODE_ACTIVE(BOXHEADTRACKERCENTER);
-    if (centerModeActive != headTrackerSbusCenterModeActive &&
-        (centerModeActive || headTrackerConfig()->center_on_any_flip)) {
+    if (centerModeActive != headTrackerSbusCenterModeActive) {
         headTrackerSbusCenterCapturePending = true;
     }
     headTrackerSbusCenterModeActive = centerModeActive;
