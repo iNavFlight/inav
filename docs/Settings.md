@@ -804,6 +804,7 @@ Defines debug values exposed in debug variables (developer / debugging setting)
 | FW_TURN |  |
 | MAG |  |
 | I2C |  |
+| GYRO_FIFO |  |
 
 ---
 
@@ -2141,7 +2142,7 @@ Gyro processing anti-aliasing filter cutoff frequency. In normal operation this 
 
 ### gyro_data_ready
 
-Read the gyro when it signals a new sample, on its data-ready interrupt, instead of polling it: every sample once, and the CPU no longer waits on the bus. Needs a supported IMU (ICM-42605, ICM-42688-P) and a target that declares the interrupt pin; without interrupts the gyro is read as before. AUTO and ON do it, OFF polls the gyro.
+Read the gyro when it signals a new sample, on its data-ready interrupt, instead of polling it: every sample once, and the CPU no longer waits on the bus. Needs a supported IMU and a target that declares the interrupt pin; without interrupts the gyro is read as before. AUTO does it with the ICM-42605, ICM-42688-P, BMI270 and LSM6DXX; ON also with the ICM-45686, MPU6000, MPU6500 (and the ICM-20602 and ICM-20608 it drives), MPU9250 and ICM-20689, not yet run on hardware. OFF polls the gyro.
 
 | Allowed Values |  |
 | --- | --- |
@@ -2178,6 +2179,16 @@ Minimum frequency of the gyro Dynamic LPF
 | Default | Min | Max |
 | --- | --- | --- |
 | 200 | 40 | 400 |
+
+---
+
+### gyro_fifo_samples
+
+With gyro_data_ready, the IMU queues this many samples in its FIFO and signals once for all of them, read in one transfer: fewer interrupts, and a sample read late is kept, but the older samples of a group wait up to that many sample periods. 0 reads each sample from the IMU's registers. ICM-426xx and BMI270 IMUs; the BMI270's FIFO holds the gyro only, and its accelerometer is read from the registers.
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 0 | 0 | 4 |
 
 ---
 

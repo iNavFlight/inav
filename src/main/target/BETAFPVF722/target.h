@@ -35,6 +35,7 @@
 #define SPI1_MOSI_PIN           PA7
 
 #define MPU6000_CS_PIN          PA4
+#define MPU6000_EXTI_PIN       PC4
 #define MPU6000_SPI_BUS         BUS_SPI1
 
 #define USE_IMU_MPU6000
@@ -50,6 +51,7 @@
 #define IMU_BMI270_ALIGN        CW180_DEG
 #define BMI270_SPI_BUS          BUS_SPI1
 #define BMI270_CS_PIN           PA4
+#define BMI270_EXTI_PIN         PC4
 
 // *************** I2C/Baro/Mag *********************
 #define USE_I2C
