@@ -511,7 +511,13 @@ static void icm45686AccAndGyroInit(gyroDev_t *gyro)
     const gyroFilterAndRateConfig_t * config = chooseGyroConfig(gyro->lpf, 1000000 / gyro->requestedSampleIntervalUs,
                                                                 &icm45xxGyroConfigs[0], ARRAYLEN(icm45xxGyroConfigs));
     gyro->sampleRateIntervalUs = 1000000 / config->gyroRateHz;
-        
+#if defined(USE_SPI_DATA_READY)
+    // On data-ready every sample reaches the gyro task and its first filter, so they run at the 6.4 kHz of ODR code 0x03
+    if (gyroDataReadyWanted(gyro)) {
+        gyro->sampleRateIntervalUs = 156;
+    }
+#endif
+
     busSetSpeed(dev, BUS_SPEED_INITIALIZATION);
 
     // enable sensors
