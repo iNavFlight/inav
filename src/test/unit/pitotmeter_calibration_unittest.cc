@@ -91,7 +91,11 @@ extern "C" {
 }
 
 static constexpr int TICK_MS = 20;
-static constexpr int WINDOW_TICKS = 200;    // CALIBRATING_PITOT_TIME_MS (4000) / TICK_MS
+// The median needs 3 samples, so the first value reaches the calibration on the third tick
+static constexpr int MEDIAN_FILL_TICKS = 2;
+// A window ends on the first sample later than CALIBRATING_PITOT_TIME_MS (4000) after its first
+// sample: 4000 / TICK_MS + 2 samples. The next window starts on the following tick.
+static constexpr int WINDOW_TICKS = 202;
 static constexpr float BASE_PA = 37.0f;
 
 typedef std::function<float(int)> InputFn;  // tick index since pitotStartCalibration() -> Pa
@@ -178,19 +182,39 @@ TEST_F(PitotCalibration, TwoLevelQuantisationNoiseCalibrates) {
     EXPECT_NEAR(pitot.pressureZero, 37.8f, 0.2f);
 }
 
+// 5. A disturbance over the first window rejects it; the next, clean window calibrates.
+TEST_F(PitotCalibration, RejectedWindowThenCleanWindowCalibrates) {
+    InputFn input = [](int i) { return i < 100 ? BASE_PA + ((i & 1) ? 200.0f : -200.0f) : BASE_PA; };
+    const int ticks = runUntilCalibrated(input, 3 * WINDOW_TICKS);
+    EXPECT_EQ(ticks, MEDIAN_FILL_TICKS + 2 * WINDOW_TICKS) << "expected: first window rejected, second accepted";
+    EXPECT_FALSE(pitotCalibrationHasFailed());
+    EXPECT_NEAR(pitot.pressureZero, BASE_PA, 0.2f);
+}
+
+// 6. A +25 Pa burst of 2 consecutive samples passes the median of 3; the low-pass filter has to
+// keep the window under the threshold (unfiltered std dev would be about 2.5 Pa).
+TEST_F(PitotCalibration, TwoSampleBurstStillCalibratesInFirstWindow) {
+    InputFn input = [](int i) { return BASE_PA + ((i % 150) >= 148 ? 25.0f : 0.0f); };
+    const int ticks = runUntilCalibrated(input, 3 * WINDOW_TICKS);
+    EXPECT_EQ(ticks, MEDIAN_FILL_TICKS + WINDOW_TICKS) << "expected: first window accepted";
+    // each burst adds 2 * 25 Pa * 20 ms = 1 Pa*s to the 4 s window, there are 2 of them at most
+    EXPECT_NEAR(pitot.pressureZero, BASE_PA, 0.7f);
+}
+
 // Bad input: large alternating swing that the LPF cannot bring under the threshold
 // (+-200 Pa; +-50 Pa would be attenuated to ~1.07 Pa std dev, right at the 1.013 threshold).
 static float badInput(int i) { return BASE_PA + ((i & 1) ? 200.0f : -200.0f); }
 
-// 5. Persistent bad input: fails after at most 10 windows, stays failed, never silently restarts.
+// 7. Persistent bad input: fails exactly when the 10th window ends, stays failed, never silently restarts.
 TEST_F(PitotCalibration, PersistentBadInputLatchesFailureAfterTenWindows) {
-    for (int i = 0; i < 9 * WINDOW_TICKS; i++) tick(badInput);
-    EXPECT_FALSE(pitotCalibrationHasFailed()) << "failed before 9 windows elapsed";
+    for (int i = 0; i < MEDIAN_FILL_TICKS + 10 * WINDOW_TICKS - 1; i++) tick(badInput);
+    EXPECT_FALSE(pitotCalibrationHasFailed()) << "failed before the 10th window ended";
     EXPECT_FALSE(pitotIsCalibrationComplete());
 
-    for (int i = 0; i < 10 * 210 - 9 * WINDOW_TICKS; i++) tick(badInput);
-    EXPECT_TRUE(pitotCalibrationHasFailed()) << "not failed after 10 windows";
+    tick(badInput);
+    EXPECT_TRUE(pitotCalibrationHasFailed()) << "not failed at the end of the 10th window";
     EXPECT_FALSE(pitotIsCalibrationComplete());
+    EXPECT_EQ(pitot.pressureZero, 0.0f);
 
     // 20 s of clean input: no silent restart, arming stays blocked
     for (int i = 0; i < 1000; i++) {
@@ -200,7 +224,7 @@ TEST_F(PitotCalibration, PersistentBadInputLatchesFailureAfterTenWindows) {
     }
 }
 
-// 6. pitotStartCalibration() after a failure clears it and calibration works again.
+// 8. pitotStartCalibration() after a failure clears it and calibration works again.
 TEST_F(PitotCalibration, RestartAfterFailureClearsFailureAndCalibrates) {
     for (int i = 0; i < 10 * 210; i++) tick(badInput);
     ASSERT_TRUE(pitotCalibrationHasFailed());
@@ -213,7 +237,7 @@ TEST_F(PitotCalibration, RestartAfterFailureClearsFailureAndCalibrates) {
     EXPECT_NEAR(pitot.pressureZero, BASE_PA, 0.05f);
 }
 
-// 7. Not failed right after start, nor after a successful calibration.
+// 9. Not failed right after start, nor after a successful calibration.
 TEST_F(PitotCalibration, NotFailedAfterStartAndAfterSuccess) {
     EXPECT_FALSE(pitotCalibrationHasFailed());
     for (int i = 0; i < 5; i++) tick(constant(BASE_PA));
