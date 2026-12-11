@@ -445,6 +445,11 @@ static char * osdArmingDisabledReasonMessage(void)
         case ARMING_DISABLED_NOT_LEVEL:
             return OSD_MESSAGE_STR("!LEVEL");
         case ARMING_DISABLED_SENSORS_CALIBRATING:
+#ifdef USE_PITOT
+            if (pitotCalibrationHasFailed()) {
+                return OSD_MESSAGE_STR("PITOT CAL ERR");
+            }
+#endif
             return OSD_MESSAGE_STR("CALIBRATING");
         case ARMING_DISABLED_SYSTEM_OVERLOADED:
             return OSD_MESSAGE_STR("OVERLOAD");

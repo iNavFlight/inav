@@ -860,6 +860,11 @@ static const char * osdArmingDisabledReasonMessage(void)
         case ARMING_DISABLED_NOT_LEVEL:
             return OSD_MESSAGE_STR(OSD_MSG_AIRCRAFT_UNLEVEL);
         case ARMING_DISABLED_SENSORS_CALIBRATING:
+#ifdef USE_PITOT
+            if (pitotCalibrationHasFailed()) {
+                return OSD_MESSAGE_STR(OSD_MSG_PITOT_CAL_ERROR);
+            }
+#endif
             return OSD_MESSAGE_STR(OSD_MSG_SENSORS_CAL);
         case ARMING_DISABLED_SYSTEM_OVERLOADED:
             return OSD_MESSAGE_STR(OSD_MSG_SYS_OVERLOADED);

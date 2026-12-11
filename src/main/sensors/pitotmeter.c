@@ -210,6 +210,21 @@ bool pitotInit(void)
     return true;
 }
 
+// The zero is taken from a median-of-3 + low-pass filtered pressure, so that a short disturbance
+// of the sensor signal does not reject a whole calibration window
+#define PITOT_CALIBRATION_LPF_HZ        0.35f
+#define PITOT_CALIBRATION_MAX_WINDOWS   10
+
+static struct {
+    pt1Filter_t lpfState;
+    float samples[3];
+    uint8_t sampleCount;
+    bool lpfStarted;
+    uint8_t windowCount;    // rejected windows since pitotStartCalibration()
+    bool failed;
+    timeUs_t lastSampleUs;
+} pitotCalibration;
+
 bool pitotIsCalibrationComplete(void)
 {
 #if defined(USE_WIND_ESTIMATOR) && defined(USE_PITOT_VIRTUAL)
@@ -218,18 +233,68 @@ bool pitotIsCalibrationComplete(void)
     return zeroCalibrationIsCompleteS(&pitot.zeroCalibration) && zeroCalibrationIsSuccessfulS(&pitot.zeroCalibration);
 }
 
+bool pitotCalibrationHasFailed(void)
+{
+    return pitotCalibration.failed;
+}
+
+static void pitotStartCalibrationWindow(void)
+{
+    zeroCalibrationStartS(&pitot.zeroCalibration, CALIBRATING_PITOT_TIME_MS, SSL_AIR_PRESSURE * pitot.dev.calibThreshold, true);
+}
+
 void pitotStartCalibration(void)
 {
-    zeroCalibrationStartS(&pitot.zeroCalibration, CALIBRATING_PITOT_TIME_MS, SSL_AIR_PRESSURE * pitot.dev.calibThreshold, false);
+    pitotCalibration.sampleCount = 0;
+    pitotCalibration.lpfStarted = false;
+    pitotCalibration.windowCount = 0;
+    pitotCalibration.failed = false;
+    pitotStartCalibrationWindow();
 }
 
 static void performPitotCalibrationCycle(void)
 {
-    zeroCalibrationAddValueS(&pitot.zeroCalibration, pitot.pressure);
+    if (pitotCalibration.failed) {
+        return;
+    }
 
-    if (zeroCalibrationIsCompleteS(&pitot.zeroCalibration)) {
+    const timeUs_t currentTimeUs = micros();
+    const float dT = US2S(currentTimeUs - pitotCalibration.lastSampleUs);
+    pitotCalibration.lastSampleUs = currentTimeUs;
+
+    pitotCalibration.samples[pitotCalibration.sampleCount++ % ARRAYLEN(pitotCalibration.samples)] = pitot.pressure;
+    if (pitotCalibration.sampleCount < ARRAYLEN(pitotCalibration.samples)) {
+        return;
+    }
+    pitotCalibration.sampleCount = ARRAYLEN(pitotCalibration.samples) + pitotCalibration.sampleCount % ARRAYLEN(pitotCalibration.samples);
+
+    const float a = pitotCalibration.samples[0], b = pitotCalibration.samples[1], c = pitotCalibration.samples[2];
+    const float median = MAX(MIN(a, b), MIN(MAX(a, b), c));
+
+    if (!pitotCalibration.lpfStarted) {
+        // Start the low-pass filter settled on the first median. It keeps its state over window restarts.
+        pitotCalibration.lpfStarted = true;
+        pt1FilterSetCutoff(&pitotCalibration.lpfState, PITOT_CALIBRATION_LPF_HZ);
+        pt1FilterReset(&pitotCalibration.lpfState, median);
+    }
+
+    zeroCalibrationAddValueS(&pitot.zeroCalibration, pt1FilterApply3(&pitotCalibration.lpfState, median, dT));
+
+    if (!zeroCalibrationIsCompleteS(&pitot.zeroCalibration)) {
+        return;
+    }
+
+    if (zeroCalibrationIsSuccessfulS(&pitot.zeroCalibration)) {
         zeroCalibrationGetZeroS(&pitot.zeroCalibration, &pitot.pressureZero);
         LOG_DEBUG(PITOT, "Pitot calibration complete (%d)", (int)lrintf(pitot.pressureZero));
+        return;
+    }
+
+    if (++pitotCalibration.windowCount < PITOT_CALIBRATION_MAX_WINDOWS) {
+        pitotStartCalibrationWindow();
+    } else {
+        pitotCalibration.failed = true;
+        LOG_DEBUG(PITOT, "Pitot calibration failed");
     }
 }
 
