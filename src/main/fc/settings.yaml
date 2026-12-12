@@ -213,8 +213,11 @@ tables:
     values: ["OFF", "STATIC", "DYNAMIC", "ADAPTIVE"]
     enum: gyroFilterType_e
   - name: headtracker_dev_type
-    values: ["NONE", "SERIAL", "MSP", "DJI_RC", "DJI_SBUS"]
+    values: ["NONE", "SERIAL", "MSP", "DJI_RC", "SBUS"]
     enum: headTrackerDevType_e
+  - name: headtracker_sbus_mode
+    values: ["STANDARD", "FAST", "STANDARD_INVERTED", "FAST_INVERTED"]
+    enum: headTrackerSbusMode_e
   - name: mavlink_radio_type
     values: ["GENERIC", "ELRS", "SIK", "MLRS"]
     enum: mavlinkRadio_e
@@ -4804,63 +4807,38 @@ groups:
       field: roll_ratio
       min: 0
       max: 5
-  - name: PG_HEADTRACKER_DJI_CONFIG
-    type: headTrackerDjiConfig_t
+  - name: PG_HEADTRACKER_CHANNEL_CONFIG
+    type: headTrackerChannelConfig_t
     headers: ["io/headtracker_dji.h"]
     condition: USE_HEADTRACKER
     members:
-    - name: headtracker_dji_rc_pitch_channel
-      description: "RC channel for DJI headtracker pitch/tilt (1-based, 0 = off)"
+    - name: headtracker_pitch_channel
+      description: "Headtracker pitch/tilt channel for headtracker_type DJI_RC and SBUS (1-based, 0 = off). A receiver channel with DJI_RC, a channel of the headtracker SBUS stream with SBUS (1-16; a higher value turns the axis off)"
       type: uint8_t
       default_value: 14
-      field: rc_pitch_channel
+      field: pitch_channel
       min: 0
       max: 32
-    - name: headtracker_dji_rc_yaw_channel
-      description: "RC channel for DJI headtracker yaw/pan (1-based, 0 = off)"
+    - name: headtracker_yaw_channel
+      description: "Headtracker yaw/pan channel for headtracker_type DJI_RC and SBUS (1-based, 0 = off). A receiver channel with DJI_RC, a channel of the headtracker SBUS stream with SBUS (1-16; a higher value turns the axis off)"
       type: uint8_t
       default_value: 15
-      field: rc_yaw_channel
+      field: yaw_channel
       min: 0
       max: 32
-    - name: headtracker_dji_rc_roll_channel
-      description: "RC channel for DJI headtracker roll (1-based, 0 = off)"
+    - name: headtracker_roll_channel
+      description: "Headtracker roll channel for headtracker_type DJI_RC and SBUS (1-based, 0 = off). A receiver channel with DJI_RC, a channel of the headtracker SBUS stream with SBUS (1-16; a higher value turns the axis off)"
       type: uint8_t
       default_value: 16
-      field: rc_roll_channel
+      field: roll_channel
       min: 0
       max: 32
-    - name: headtracker_dji_sbus_pitch_channel
-      description: "SBUS channel for DJI headtracker pitch/tilt (1-based, 0 = off)"
+    - name: headtracker_sbus_mode
+      description: "Speed and signal of the SBUS headtracker stream. STANDARD = 100000 baud, FAST = 200000 baud (on DJI Goggles 3 / N3: Settings > Control > Protocol), for a standard (inverted) SBUS signal. F4 and AT32 boards need a board inverter on that UART for it (F7, H7 and RP2350 UART1/UART2 invert internally). STANDARD_INVERTED and FAST_INVERTED reverse the inversion, like serialrx_inverted: for a signal that is already non-inverted, for example through an external inverter"
+      default_value: "FAST"
+      field: sbus_mode
+      table: headtracker_sbus_mode
       type: uint8_t
-      default_value: 14
-      field: sbus_pitch_channel
-      min: 0
-      max: 16
-    - name: headtracker_dji_sbus_yaw_channel
-      description: "SBUS channel for DJI headtracker yaw/pan (1-based, 0 = off)"
-      type: uint8_t
-      default_value: 15
-      field: sbus_yaw_channel
-      min: 0
-      max: 16
-    - name: headtracker_dji_sbus_roll_channel
-      description: "SBUS channel for DJI headtracker roll (1-based, 0 = off)"
-      type: uint8_t
-      default_value: 16
-      field: sbus_roll_channel
-      min: 0
-      max: 16
-    - name: headtracker_dji_sbus_fast
-      description: "DJI headtracker SBUS baud. ON = 200000 (Goggles 3 SBUS baud fast), OFF = 100000"
-      type: bool
-      default_value: ON
-      field: sbus_fast
-    - name: headtracker_dji_sbus_inverted
-      description: "DJI headtracker SBUS invert. ON matches classic SBUS with serialrx_inverted = OFF. F4 and AT32 boards need a board inverter on that UART (F7/H7 invert internally); without one, use a non-inverted signal and OFF"
-      type: bool
-      default_value: ON
-      field: sbus_inverted
   - name: PG_GEOZONE_CONFIG
     type: geozone_config_t
     headers: ["navigation/navigation.h"]

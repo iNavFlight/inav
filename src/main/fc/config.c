@@ -259,7 +259,7 @@ void validateAndFixConfig(void)
 #endif
 
 #ifdef USE_HEADTRACKER
-    djiSbusPrepareSerialConfig();
+    headTrackerSbusPrepareSerialConfig();
 #endif
     if (!isSerialConfigValid(serialConfigMutable())) {
         pgResetCopy(serialConfigMutable(), PG_SERIAL_CONFIG);
