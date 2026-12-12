@@ -29,7 +29,8 @@
 typedef struct ioPortExpanderState_s {
     uint8_t active;
     uint8_t state;
-    uint8_t shouldSync;
+    uint8_t shouldSync;     // state has to be written: it changed, or the last write failed
+    uint8_t writePending;   // a write is on the bus
 } ioPortExpanderState_t;
 
 void ioPortExpanderInit(void);

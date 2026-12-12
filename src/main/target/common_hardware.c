@@ -495,7 +495,7 @@
         #define PCF8574_I2C_BUS BUS_I2C1
     #endif
 
-    BUSDEV_REGISTER_I2C(busdev_pcf8574,      DEVHW_PCF8574,       PCF8574_I2C_BUS,     0x20,               NONE,           DEVFLAGS_NONE, 0);
+    BUSDEV_REGISTER_I2C(busdev_pcf8574,      DEVHW_PCF8574,       PCF8574_I2C_BUS,     0x20,               NONE,           DEVFLAGS_USE_RAW_REGISTERS, 0);
 #endif
 
 #endif  // USE_TARGET_HARDWARE_DESCRIPTORS
