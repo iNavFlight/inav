@@ -168,3 +168,6 @@
 
 #define MSP2_INAV_SERIAL_PADS                   0x2236
 #define MSP2_INAV_SET_SERIAL_PAD                0x2237
+
+// 0x2240-0x2249 are used by the Configurator for the MassZero thermal camera
+#define MSP2_INAV_HEADTRACKER_SBUS              0x2250  //out message  SBUS head tracker input, output and link statistics

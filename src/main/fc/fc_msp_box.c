@@ -120,6 +120,8 @@ static const box_t boxes[CHECKBOX_ITEM_COUNT + 1] = {
     { .boxId = BOXTERRAINAGLHOLD,   .boxName = "TERRAIN AGL HOLD",  .permanentId = 70 },
     { .boxId = BOXINFLIGHTMENU,     .boxName = "IN FLIGHT MENU",    .permanentId = 71 },
     { .boxId = BOXTHRUSTREVERSE,    .boxName = "THRUST REVERSE",    .permanentId = 72 },
+    // permanentId 73 is used by the Configurator for THERMAL CALIBRATE
+    { .boxId = BOXHEADTRACKERCENTER, .boxName = "HEADTRACKER CENTER", .permanentId = 74 },
     { .boxId = CHECKBOX_ITEM_COUNT, .boxName = NULL,                .permanentId = 0xFF }
 };
 
@@ -393,6 +395,13 @@ void initActiveBoxIds(void)
         ADD_ACTIVE_BOX(BOXGIMBALHTRK);
     }
 #endif
+#if defined(USE_HEADTRACKER) && defined(USE_HEADTRACKER_SBUS)
+    // Only while it fits in the 64 bits of mode flags sent over MSP
+    if ((headTrackerConfig()->devType == HEADTRACKER_SBUS || headTrackerConfig()->devType == HEADTRACKER_RX_CHANNELS) &&
+        activeBoxIdCount < MSP_BOX_MODE_FLAGS_BYTES * 8) {
+        ADD_ACTIVE_BOX(BOXHEADTRACKERCENTER);
+    }
+#endif
 #ifdef USE_CMS
     ADD_ACTIVE_BOX(BOXINFLIGHTMENU);
 #endif
@@ -421,6 +430,8 @@ void initActiveBoxIds(void)
 }
 
 #define IS_ENABLED(mask) ((mask) == 0 ? 0 : 1)
+STATIC_ASSERT(sizeof(boxBitmask_t) >= MSP_BOX_MODE_FLAGS_BYTES, msp_box_mode_flags_fit);
+
 #define CHECK_ACTIVE_BOX(condition, index)    do { if (IS_ENABLED(condition)) { activeBoxes[index] = 1; } } while(0)
 
 void packBoxModeFlags(boxBitmask_t * mspBoxModeFlags)
@@ -513,6 +524,9 @@ void packBoxModeFlags(boxBitmask_t * mspBoxModeFlags)
     }
 #endif
     CHECK_ACTIVE_BOX(IS_ENABLED(IS_RC_MODE_ACTIVE(BOXAUTOSPEED)),    BOXAUTOSPEED);
+#if defined(USE_HEADTRACKER) && defined(USE_HEADTRACKER_SBUS)
+    CHECK_ACTIVE_BOX(IS_ENABLED(IS_RC_MODE_ACTIVE(BOXHEADTRACKERCENTER)), BOXHEADTRACKERCENTER);
+#endif
 #ifdef USE_CMS
     CHECK_ACTIVE_BOX(IS_ENABLED(IS_RC_MODE_ACTIVE(BOXINFLIGHTMENU)), BOXINFLIGHTMENU);
 #endif

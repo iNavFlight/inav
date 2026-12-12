@@ -2294,19 +2294,49 @@ This setting limits yaw rotation rate that HEADING_HOLD controller can request f
 
 ---
 
+### headtracker_center_on_any_flip
+
+With the SBUS and RX_CHANNELS head trackers, HEADTRACKER CENTER takes the center each time the mode changes, when it is switched off as well as on, so every flip of a toggle switch recenters. OFF: only when it is switched on
+
+| Default | Min | Max |
+| --- | --- | --- |
+| OFF | OFF | ON |
+
+---
+
+### headtracker_pan_channel
+
+Channel used as head tracker pan: SBUS channel 1-16 when `headtracker_type` is `SBUS`, receiver channel when it is `RX_CHANNELS`
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 15 | 1 | MAX_SUPPORTED_RC_CHANNEL_COUNT |
+
+---
+
 ### headtracker_pan_ratio
 
-Head pan movement vs camera movement ratio
+Head pan movement vs camera movement ratio. For the SBUS head tracker, 1 makes a 180 degree head turn full travel
 
 | Default | Min | Max |
 | --- | --- | --- |
 | 1 | 0 | 5 |
+
+---
+
+### headtracker_roll_channel
+
+Channel used as head tracker roll: SBUS channel 1-16 when `headtracker_type` is `SBUS`, receiver channel when it is `RX_CHANNELS`
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 16 | 1 | MAX_SUPPORTED_RC_CHANNEL_COUNT |
 
 ---
 
 ### headtracker_roll_ratio
 
-Head roll movement vs camera movement ratio
+Head roll movement vs camera movement ratio. For the SBUS head tracker, 1 makes a 180 degree head turn full travel
 
 | Default | Min | Max |
 | --- | --- | --- |
@@ -2314,9 +2344,49 @@ Head roll movement vs camera movement ratio
 
 ---
 
+### headtracker_sbus_dji_g3_fix
+
+Ignore the 180 degree pan and roll flips that head trackers such as the DJI Goggles 3 report near straight up or down, and hold pan and roll while tilt is over 75 degrees from center or the goggles are upside down
+
+| Default | Min | Max |
+| --- | --- | --- |
+| OFF | OFF | ON |
+
+---
+
+### headtracker_sbus_fast
+
+Read the SBUS head tracker input at 200000 baud (SBUS Fast) instead of 100000 baud
+
+| Default | Min | Max |
+| --- | --- | --- |
+| OFF | OFF | ON |
+
+---
+
+### headtracker_sbus_inverted
+
+The SBUS head tracker UART uses inverted (standard) SBUS, on both RX and TX. Turn OFF to read non-inverted SBUS, for example through an external inverter on a UART that cannot invert, or from a source that sends it non-inverted
+
+| Default | Min | Max |
+| --- | --- | --- |
+| ON | OFF | ON |
+
+---
+
+### headtracker_tilt_channel
+
+Channel used as head tracker tilt: SBUS channel 1-16 when `headtracker_type` is `SBUS`, receiver channel when it is `RX_CHANNELS`
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 14 | 1 | MAX_SUPPORTED_RC_CHANNEL_COUNT |
+
+---
+
 ### headtracker_tilt_ratio
 
-Head tilt movement vs camera movement ratio
+Head tilt movement vs camera movement ratio. For the SBUS head tracker, 1 makes a 180 degree head turn full travel
 
 | Default | Min | Max |
 | --- | --- | --- |
@@ -2333,6 +2403,8 @@ Type of headtrackr dervice
 | NONE | Default |
 | SERIAL |  |
 | MSP |  |
+| SBUS |  |
+| RX_CHANNELS |  |
 
 ---
 

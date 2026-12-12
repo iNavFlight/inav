@@ -441,6 +441,9 @@
 #ifndef USE_HEADTRACKER_MSP
 #define USE_HEADTRACKER_MSP
 #endif
+#ifndef USE_HEADTRACKER_SBUS
+#define USE_HEADTRACKER_SBUS
+#endif
 
 #if defined(STM32F7) || defined(STM32H7) || defined(RP2350)
 // needs bi-directional inverter; not available on F4 or AT32F43x hardware

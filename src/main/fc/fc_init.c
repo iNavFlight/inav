@@ -112,6 +112,8 @@
 #include "io/flashfs.h"
 #include "io/gimbal_serial.h"
 #include "io/headtracker_msp.h"
+#include "io/headtracker_sbus.h"
+#include "io/servo_sbus.h"
 #include "io/gps.h"
 #include "io/ledstrip.h"
 #include "io/osd.h"
@@ -807,6 +809,17 @@ void init(void)
 #endif
 #ifdef USE_HEADTRACKER_MSP
     mspHeadTrackerInit();
+#endif
+#ifdef USE_HEADTRACKER_SBUS
+    if (sbusHeadTrackerInit()) {
+#ifdef USE_SERVO_SBUS
+        // The SBUS servo output can share the head tracker UART, which is
+        // opened after the servos were configured. Attach it now.
+        if (servoConfig()->servo_protocol == SERVO_TYPE_SBUS || servoConfig()->servo_protocol == SERVO_TYPE_SBUS_PWM) {
+            sbusServoInitialize();
+        }
+#endif
+    }
 #endif
 #endif
 

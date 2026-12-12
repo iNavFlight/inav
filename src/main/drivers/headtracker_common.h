@@ -41,6 +41,8 @@ typedef enum {
     HEADTRACKER_NONE   = 0,
     HEADTRACKER_SERIAL = 1,
     HEADTRACKER_MSP    = 2,
+    HEADTRACKER_SBUS   = 3,
+    HEADTRACKER_RX_CHANNELS = 4,
     HEADTRACKER_UNKNOWN = 0xFF
 } headTrackerDevType_e;
 
@@ -78,6 +80,13 @@ typedef struct headTrackerConfig_s {
     float pan_ratio;
     float tilt_ratio;
     float roll_ratio;
+    uint8_t pan_channel;        // 1-based SBUS or receiver channel (SBUS, RX_CHANNELS)
+    uint8_t tilt_channel;
+    uint8_t roll_channel;
+    bool sbus_fast;             // 200000 baud SBUS input
+    bool sbus_dji_g3_fix;       // Ignore pan/roll flips near straight up/down
+    bool sbus_inverted;         // SBUS UART inverted (standard SBUS); OFF for non-inverted input
+    bool center_on_any_flip;    // HEADTRACKER CENTER recenters when switched off too
 } headTrackerConfig_t;
 
 #ifdef USE_HEADTRACKER

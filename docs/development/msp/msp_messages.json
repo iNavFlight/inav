@@ -2,7 +2,7 @@
     "version": {
         "major": 2,
         "minor": 1,
-        "patch": 3
+        "patch": 4
     },
     "messages": {
         "MSP_API_VERSION": {
@@ -12061,6 +12061,179 @@
             "reply": null,
             "notes": "Requires USE_SERIAL_PADS. Returns an error for a pad `MSP2_INAV_SERIAL_PADS` does not list for that pin. A pad already chosen for another pin is taken from it. Takes effect after a save and reboot; a motor or servo the mixer drives on the chosen pad blocks arming with a PWM output error.",
             "description": "Moves a UART's TX or RX to an output pad, or back to its own pin."
+        },
+        "MSP2_INAV_HEADTRACKER_SBUS": {
+            "code": 8784,
+            "mspv": 2,
+            "request": null,
+            "reply": {
+                "payload": [
+                    {
+                        "name": "valid",
+                        "ctype": "uint8_t",
+                        "desc": "1 if a valid frame arrived within `MAX_HEADTRACKER_DATA_AGE_US`, else 0.",
+                        "units": ""
+                    },
+                    {
+                        "name": "panChannel",
+                        "ctype": "uint8_t",
+                        "desc": "SBUS channel used for pan (`headtracker_pan_channel`), 1-based.",
+                        "units": ""
+                    },
+                    {
+                        "name": "panRaw",
+                        "ctype": "uint16_t",
+                        "desc": "Last raw pan value. 0 when not valid.",
+                        "units": "SBUS"
+                    },
+                    {
+                        "name": "tiltChannel",
+                        "ctype": "uint8_t",
+                        "desc": "SBUS channel used for tilt, 1-based.",
+                        "units": ""
+                    },
+                    {
+                        "name": "tiltRaw",
+                        "ctype": "uint16_t",
+                        "desc": "Last raw tilt value. 0 when not valid.",
+                        "units": "SBUS"
+                    },
+                    {
+                        "name": "rollChannel",
+                        "ctype": "uint8_t",
+                        "desc": "SBUS channel used for roll, 1-based.",
+                        "units": ""
+                    },
+                    {
+                        "name": "rollRaw",
+                        "ctype": "uint16_t",
+                        "desc": "Last raw roll value. 0 when not valid.",
+                        "units": "SBUS"
+                    },
+                    {
+                        "name": "panMin",
+                        "ctype": "uint16_t",
+                        "desc": "Lowest raw pan value since boot or since the channel assignment changed.",
+                        "units": "SBUS"
+                    },
+                    {
+                        "name": "panMax",
+                        "ctype": "uint16_t",
+                        "desc": "Highest raw pan value.",
+                        "units": "SBUS"
+                    },
+                    {
+                        "name": "tiltMin",
+                        "ctype": "uint16_t",
+                        "desc": "Lowest raw tilt value.",
+                        "units": "SBUS"
+                    },
+                    {
+                        "name": "tiltMax",
+                        "ctype": "uint16_t",
+                        "desc": "Highest raw tilt value.",
+                        "units": "SBUS"
+                    },
+                    {
+                        "name": "rollMin",
+                        "ctype": "uint16_t",
+                        "desc": "Lowest raw roll value.",
+                        "units": "SBUS"
+                    },
+                    {
+                        "name": "rollMax",
+                        "ctype": "uint16_t",
+                        "desc": "Highest raw roll value.",
+                        "units": "SBUS"
+                    },
+                    {
+                        "name": "minMaxValid",
+                        "ctype": "uint8_t",
+                        "desc": "1 once at least one frame was decoded, so the min/max fields are meaningful.",
+                        "units": ""
+                    },
+                    {
+                        "name": "panOutput",
+                        "ctype": "uint16_t",
+                        "desc": "Centered pan value written to the SBUS output. 0 when not valid.",
+                        "units": "SBUS"
+                    },
+                    {
+                        "name": "tiltOutput",
+                        "ctype": "uint16_t",
+                        "desc": "Centered tilt value written to the SBUS output. 0 when not valid.",
+                        "units": "SBUS"
+                    },
+                    {
+                        "name": "rollOutput",
+                        "ctype": "uint16_t",
+                        "desc": "Centered roll value written to the SBUS output. 0 when not valid.",
+                        "units": "SBUS"
+                    },
+                    {
+                        "name": "bytesReceived",
+                        "ctype": "uint32_t",
+                        "desc": "UART bytes received since boot.",
+                        "units": ""
+                    },
+                    {
+                        "name": "framesReceived",
+                        "ctype": "uint32_t",
+                        "desc": "Complete 25-byte frames assembled since boot.",
+                        "units": ""
+                    },
+                    {
+                        "name": "framesAccepted",
+                        "ctype": "uint32_t",
+                        "desc": "Frames used for head tracking (valid end byte, no failsafe or signal-loss flag).",
+                        "units": ""
+                    },
+                    {
+                        "name": "framesFailsafe",
+                        "ctype": "uint32_t",
+                        "desc": "Frames with the failsafe flag set.",
+                        "units": ""
+                    },
+                    {
+                        "name": "framesSignalLoss",
+                        "ctype": "uint32_t",
+                        "desc": "Frames with the signal-loss flag set.",
+                        "units": ""
+                    },
+                    {
+                        "name": "framesBadEndByte",
+                        "ctype": "uint32_t",
+                        "desc": "Frames rejected because of an unknown end byte.",
+                        "units": ""
+                    },
+                    {
+                        "name": "lastFlags",
+                        "ctype": "uint8_t",
+                        "desc": "Flags byte of the last complete frame.",
+                        "units": ""
+                    },
+                    {
+                        "name": "lastEndByte",
+                        "ctype": "uint8_t",
+                        "desc": "End byte of the last complete frame.",
+                        "units": ""
+                    },
+                    {
+                        "name": "frameGapResets",
+                        "ctype": "uint32_t",
+                        "desc": "Partial frames dropped because of a gap between bytes.",
+                        "units": ""
+                    },
+                    {
+                        "name": "configError",
+                        "ctype": "uint8_t",
+                        "desc": "0 = none, 1 = type SBUS with a channel setting above 16 (no input).",
+                        "units": ""
+                    }
+                ]
+            },
+            "notes": "Requires `USE_HEADTRACKER_SBUS`; otherwise the FC returns an MSP error. Fixed 60-byte reply.",
+            "description": "Reads SBUS head tracker input values, output values and link statistics for the Configurator Sensors tab."
         }
     }
 }

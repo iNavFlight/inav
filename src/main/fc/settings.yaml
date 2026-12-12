@@ -216,7 +216,7 @@ tables:
     values: ["AUTO", "ON", "OFF"]
     enum: gyroDataReady_e
   - name: headtracker_dev_type
-    values: ["NONE", "SERIAL", "MSP"]
+    values: ["NONE", "SERIAL", "MSP", "SBUS", "RX_CHANNELS"]
     enum: headTrackerDevType_e
   - name: mavlink_radio_type
     values: ["GENERIC", "ELRS", "SIK", "MLRS"]
@@ -4783,7 +4783,7 @@ groups:
       field: singleUart
   - name: PG_HEADTRACKER_CONFIG
     type: headTrackerConfig_t
-    headers: ["drivers/headtracker_common.h"]
+    headers: ["drivers/headtracker_common.h", "rx/rx.h"]
     condition: USE_HEADTRACKER
     members:
     - name: headtracker_type
@@ -4793,26 +4793,67 @@ groups:
       type: uint8_t
       table: headtracker_dev_type
     - name: headtracker_pan_ratio
-      description: "Head pan movement vs camera movement ratio"
+      description: "Head pan movement vs camera movement ratio. For the SBUS head tracker, 1 makes a 180 degree head turn full travel"
       type: float
       default_value: 1
       field: pan_ratio
       min: 0
       max: 5
     - name: headtracker_tilt_ratio
-      description: "Head tilt movement vs camera movement ratio"
+      description: "Head tilt movement vs camera movement ratio. For the SBUS head tracker, 1 makes a 180 degree head turn full travel"
       type: float
       default_value: 1
       field: tilt_ratio
       min: 0
       max: 5
     - name: headtracker_roll_ratio
-      description: "Head roll movement vs camera movement ratio"
+      description: "Head roll movement vs camera movement ratio. For the SBUS head tracker, 1 makes a 180 degree head turn full travel"
       type: float
       default_value: 1
       field: roll_ratio
       min: 0
       max: 5
+    - name: headtracker_pan_channel
+      description: "Channel used as head tracker pan: SBUS channel 1-16 when `headtracker_type` is `SBUS`, receiver channel when it is `RX_CHANNELS`"
+      type: uint8_t
+      default_value: 15
+      field: pan_channel
+      min: 1
+      max: MAX_SUPPORTED_RC_CHANNEL_COUNT
+    - name: headtracker_tilt_channel
+      description: "Channel used as head tracker tilt: SBUS channel 1-16 when `headtracker_type` is `SBUS`, receiver channel when it is `RX_CHANNELS`"
+      type: uint8_t
+      default_value: 14
+      field: tilt_channel
+      min: 1
+      max: MAX_SUPPORTED_RC_CHANNEL_COUNT
+    - name: headtracker_roll_channel
+      description: "Channel used as head tracker roll: SBUS channel 1-16 when `headtracker_type` is `SBUS`, receiver channel when it is `RX_CHANNELS`"
+      type: uint8_t
+      default_value: 16
+      field: roll_channel
+      min: 1
+      max: MAX_SUPPORTED_RC_CHANNEL_COUNT
+    - name: headtracker_sbus_fast
+      description: "Read the SBUS head tracker input at 200000 baud (SBUS Fast) instead of 100000 baud"
+      type: bool
+      default_value: OFF
+      field: sbus_fast
+    - name: headtracker_sbus_inverted
+      description: "The SBUS head tracker UART uses inverted (standard) SBUS, on both RX and TX. Turn OFF to read non-inverted SBUS, for example through an external inverter on a UART that cannot invert, or from a source that sends it non-inverted"
+      type: bool
+      default_value: ON
+      field: sbus_inverted
+    - name: headtracker_center_on_any_flip
+      description: "With the SBUS and RX_CHANNELS head trackers, HEADTRACKER CENTER takes the center each time the mode changes, when it is switched off as well as on, so every flip of a toggle switch recenters. OFF: only when it is switched on"
+      type: bool
+      default_value: OFF
+      field: center_on_any_flip
+    - name: headtracker_sbus_dji_g3_fix
+      description: "Ignore the 180 degree pan and roll flips that head trackers such as the DJI Goggles 3 report near straight up or down, and hold pan and roll while tilt is over 75 degrees from center or the goggles are upside down"
+      type: bool
+      default_value: OFF
+      field: sbus_dji_g3_fix
   - name: PG_GEOZONE_CONFIG
     type: geozone_config_t
     headers: ["navigation/navigation.h"]

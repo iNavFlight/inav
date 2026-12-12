@@ -39,6 +39,9 @@
 #include "io/servo_sbus.h"
 #include "rx/sbus_channels.h"
 
+#include "drivers/headtracker_common.h"
+#include "io/headtracker_sbus.h"
+
 #if defined(USE_SERVO_SBUS)
 
 #define SERVO_SBUS_UART_BAUD            100000
@@ -56,12 +59,23 @@ bool sbusServoInitialize(void)
         return true;
     }
 
+    // A dedicated SBUS output port comes first. Without one, the servo frame
+    // is sent on the TX of the SBUS head tracker UART, which sbusHeadTrackerInit()
+    // opens RX+TX, so one link carries the head tracker input and the gimbal
+    // output. That UART is opened after the servos are configured, so
+    // fc_init.c calls this function again once it is open.
     portConfig = findSerialPortConfig(FUNCTION_SERVO_SERIAL);
-    if (!portConfig) {
-        return false;
+    if (portConfig) {
+        servoSbusPort = openSerialPort(portConfig->identifier, FUNCTION_SERVO_SERIAL, NULL, NULL, SERVO_SBUS_UART_BAUD, MODE_TX, SERVO_SBUS_OPTIONS);
     }
-
-    servoSbusPort = openSerialPort(portConfig->identifier, FUNCTION_SERVO_SERIAL, NULL, NULL, SERVO_SBUS_UART_BAUD, MODE_TX, SERVO_SBUS_OPTIONS);
+#if defined(USE_HEADTRACKER) && defined(USE_HEADTRACKER_SBUS)
+    else if (headTrackerConfig()->devType == HEADTRACKER_SBUS && (portConfig = findSerialPortConfig(FUNCTION_SBUS_HEADTRACKER))) {
+        const serialPortUsage_t *portUsage = findSerialPortUsageByIdentifier(portConfig->identifier);
+        if (portUsage && portUsage->function == FUNCTION_SBUS_HEADTRACKER) {
+            servoSbusPort = portUsage->serialPort;
+        }
+    }
+#endif
     if (!servoSbusPort) {
         return false;
     }
@@ -116,6 +130,33 @@ void sbusServoUpdate(uint8_t index, uint16_t value)
     }
 }
 
+#if defined(USE_HEADTRACKER) && defined(USE_HEADTRACKER_SBUS)
+// channel is 1-based, value is a raw SBUS value
+static void sbusServoUpdateRawChannel(sbusFrame_t *frame, uint8_t channel, uint16_t value)
+{
+    const uint16_t rawValue = MIN(value, 2047);
+    switch (channel) {
+        case 1: frame->channels.chan0 = rawValue; break;
+        case 2: frame->channels.chan1 = rawValue; break;
+        case 3: frame->channels.chan2 = rawValue; break;
+        case 4: frame->channels.chan3 = rawValue; break;
+        case 5: frame->channels.chan4 = rawValue; break;
+        case 6: frame->channels.chan5 = rawValue; break;
+        case 7: frame->channels.chan6 = rawValue; break;
+        case 8: frame->channels.chan7 = rawValue; break;
+        case 9: frame->channels.chan8 = rawValue; break;
+        case 10: frame->channels.chan9 = rawValue; break;
+        case 11: frame->channels.chan10 = rawValue; break;
+        case 12: frame->channels.chan11 = rawValue; break;
+        case 13: frame->channels.chan12 = rawValue; break;
+        case 14: frame->channels.chan13 = rawValue; break;
+        case 15: frame->channels.chan14 = rawValue; break;
+        case 16: frame->channels.chan15 = rawValue; break;
+        default: break;
+    }
+}
+#endif
+
 void sbusServoSendUpdate(void)
 {
     // Check if the port is initialized
@@ -128,6 +169,22 @@ void sbusServoSendUpdate(void)
     if (!isSerialTransmitBufferEmpty(servoSbusPort)) {
         return;
     }
+
+#if defined(USE_HEADTRACKER) && defined(USE_HEADTRACKER_SBUS)
+    // Head tracker channels replace the mixer servo values on the same
+    // channels. They go in a copy, so the mixer frame is sent unchanged, with
+    // 1500 us on unused channels, once the head tracker input stops.
+    uint8_t channel[HEADTRACKER_SBUS_AXIS_COUNT];
+    uint16_t value[HEADTRACKER_SBUS_AXIS_COUNT];
+    if (sbusHeadTrackerGetOutput(channel, value)) {
+        sbusFrame_t frame = sbusFrame;
+        for (int i = 0; i < HEADTRACKER_SBUS_AXIS_COUNT; i++) {
+            sbusServoUpdateRawChannel(&frame, channel[i], value[i]);
+        }
+        serialWriteBuf(servoSbusPort, (const uint8_t *)&frame, sizeof(frame));
+        return;
+    }
+#endif
 
     serialWriteBuf(servoSbusPort, (const uint8_t *)&sbusFrame, sizeof(sbusFrame));
 }

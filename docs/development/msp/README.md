@@ -474,6 +474,7 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 [8756 - MSP2_INAV_ESC_SRXL2_CALIBRATE](#msp2_inav_esc_srxl2_calibrate)  
 [8758 - MSP2_INAV_SERIAL_PADS](#msp2_inav_serial_pads)  
 [8759 - MSP2_INAV_SET_SERIAL_PAD](#msp2_inav_set_serial_pad)  
+[8784 - MSP2_INAV_HEADTRACKER_SBUS](#msp2_inav_headtracker_sbus)  
 [12288 - MSP2_BETAFLIGHT_BIND](#msp2_betaflight_bind)  
 [12289 - MSP2_RX_BIND](#msp2_rx_bind)  
 
@@ -5052,6 +5053,44 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 **Reply Payload:** **None**  
 
 **Notes:** Requires USE_SERIAL_PADS. Returns an error for a pad `MSP2_INAV_SERIAL_PADS` does not list for that pin. A pad already chosen for another pin is taken from it. Takes effect after a save and reboot; a motor or servo the mixer drives on the chosen pad blocks arming with a PWM output error.
+
+## <a id="msp2_inav_headtracker_sbus"></a>`MSP2_INAV_HEADTRACKER_SBUS (8784 / 0x2250)`
+**Description:** Reads SBUS head tracker input values, output values and link statistics for the Configurator Sensors tab.  
+
+**Request Payload:** **None**  
+  
+**Reply Payload:**
+|Field|C Type|Size (Bytes)|Units|Description|
+|---|---|---|---|---|
+| `valid` | `uint8_t` | 1 | - | 1 if a valid frame arrived within `MAX_HEADTRACKER_DATA_AGE_US`, else 0. |
+| `panChannel` | `uint8_t` | 1 | - | SBUS channel used for pan (`headtracker_pan_channel`), 1-based. |
+| `panRaw` | `uint16_t` | 2 | SBUS | Last raw pan value. 0 when not valid. |
+| `tiltChannel` | `uint8_t` | 1 | - | SBUS channel used for tilt, 1-based. |
+| `tiltRaw` | `uint16_t` | 2 | SBUS | Last raw tilt value. 0 when not valid. |
+| `rollChannel` | `uint8_t` | 1 | - | SBUS channel used for roll, 1-based. |
+| `rollRaw` | `uint16_t` | 2 | SBUS | Last raw roll value. 0 when not valid. |
+| `panMin` | `uint16_t` | 2 | SBUS | Lowest raw pan value since boot or since the channel assignment changed. |
+| `panMax` | `uint16_t` | 2 | SBUS | Highest raw pan value. |
+| `tiltMin` | `uint16_t` | 2 | SBUS | Lowest raw tilt value. |
+| `tiltMax` | `uint16_t` | 2 | SBUS | Highest raw tilt value. |
+| `rollMin` | `uint16_t` | 2 | SBUS | Lowest raw roll value. |
+| `rollMax` | `uint16_t` | 2 | SBUS | Highest raw roll value. |
+| `minMaxValid` | `uint8_t` | 1 | - | 1 once at least one frame was decoded, so the min/max fields are meaningful. |
+| `panOutput` | `uint16_t` | 2 | SBUS | Centered pan value written to the SBUS output. 0 when not valid. |
+| `tiltOutput` | `uint16_t` | 2 | SBUS | Centered tilt value written to the SBUS output. 0 when not valid. |
+| `rollOutput` | `uint16_t` | 2 | SBUS | Centered roll value written to the SBUS output. 0 when not valid. |
+| `bytesReceived` | `uint32_t` | 4 | - | UART bytes received since boot. |
+| `framesReceived` | `uint32_t` | 4 | - | Complete 25-byte frames assembled since boot. |
+| `framesAccepted` | `uint32_t` | 4 | - | Frames used for head tracking (valid end byte, no failsafe or signal-loss flag). |
+| `framesFailsafe` | `uint32_t` | 4 | - | Frames with the failsafe flag set. |
+| `framesSignalLoss` | `uint32_t` | 4 | - | Frames with the signal-loss flag set. |
+| `framesBadEndByte` | `uint32_t` | 4 | - | Frames rejected because of an unknown end byte. |
+| `lastFlags` | `uint8_t` | 1 | - | Flags byte of the last complete frame. |
+| `lastEndByte` | `uint8_t` | 1 | - | End byte of the last complete frame. |
+| `frameGapResets` | `uint32_t` | 4 | - | Partial frames dropped because of a gap between bytes. |
+| `configError` | `uint8_t` | 1 | - | 0 = none, 1 = type SBUS with a channel setting above 16 (no input). |
+
+**Notes:** Requires `USE_HEADTRACKER_SBUS`; otherwise the FC returns an MSP error. Fixed 60-byte reply.
 
 ## <a id="msp2_betaflight_bind"></a>`MSP2_BETAFLIGHT_BIND (12288 / 0x3000)`
 **Description:** Initiates the receiver binding procedure for supported serial protocols (CRSF, SRXL2).  
