@@ -874,6 +874,9 @@ void powerMeterUpdate(timeUs_t timeDelta)
 // batteryWarningVoltage is in cV (0.01V)
 int32_t heatLossesCompensatedPower(int32_t power)
 {
+    if (!batteryWarningVoltage) {
+        return power;
+    }
     return power + sq(power * 100 / batteryWarningVoltage) * powerSupplyImpedance / 100000;
 }
 
