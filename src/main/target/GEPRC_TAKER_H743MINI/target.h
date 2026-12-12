@@ -138,6 +138,7 @@
 #define UART7_RX_PIN            PE7
 #define UART7_TX_PIN            PE8
 
+// Bluetooth connection
 #define USE_UART8
 #define UART8_RX_PIN            PE0
 #define UART8_TX_PIN            PE1
