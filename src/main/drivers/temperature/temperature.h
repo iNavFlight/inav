@@ -4,5 +4,6 @@
 
 typedef struct temperatureDev_s {
     busDevice_t *busDev;
-    sensorTempReadFuncPtr read;
+    sensorTempReadStartFuncPtr readStart;   // starts a non-blocking read, false when the bus is busy
+    sensorTempReadFuncPtr read;             // parses the result of a completed readStart(), no bus access
 } temperatureDev_t;
