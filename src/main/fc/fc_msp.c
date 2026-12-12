@@ -4576,8 +4576,9 @@ static void readMspSimulatorValues(sbuf_t *src, const int dataSize, const uint8_
         ENABLE_ARMING_FLAG(SIMULATOR_MODE_HITL);
         ENABLE_STATE(ACCELEROMETER_CALIBRATED);
         // Each simulator frame carries the gyro: at the serial task's usual 100 Hz a frame waits up to 10 ms
-        // before INAV reads it, too late for a multirotor's rate loop
-        rescheduleTask(TASK_SERIAL, TASK_PERIOD_HZ(1000));
+        // before INAV reads it, too late for a multirotor's rate loop. As often as the PID loop, a frame is read
+        // before the PID runs again.
+        rescheduleTask(TASK_SERIAL, getLooptime());
         LOG_DEBUG(SYSTEM, "Simulator enabled");
     }
 
