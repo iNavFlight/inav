@@ -15,7 +15,7 @@ A Headtracker device is a device that transmits headtracker information by a sid
 
 In head tracker mode, the Serial Gimbal will ignore the axis rc channel inputs and replace it with the inputs coming from the Headtracker device.
 
-For DJI Goggles 3 / N3 head tracking (`headtracker_type` `SBUS` or `DJI_RC`), see [Head tracking](Headtracker.md).
+For DJI Goggles 3 / N3 head tracking (`headtracker_type` `DJI_RC` or `SBUS`), see [Headtracker](Headtracker.md).
 
 # Gimbal Modes
 ## No Gimbal mode selected

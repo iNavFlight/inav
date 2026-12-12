@@ -112,7 +112,7 @@
 #include "io/flashfs.h"
 #include "io/gimbal_serial.h"
 #include "io/headtracker_msp.h"
-#include "io/headtracker_dji.h"
+#include "io/headtracker_channel.h"
 #include "io/gps.h"
 #include "io/ledstrip.h"
 #include "io/osd.h"
@@ -797,7 +797,7 @@ void init(void)
 
 #ifdef USE_HEADTRACKER
     headTrackerCommonInit();
-    djiHeadTrackerInit();
+    channelHeadTrackerInit();
 #ifdef USE_HEADTRACKER_SERIAL
     // Needs to be called after gimbalSerialInit
     gimbalSerialHeadTrackerInit();
