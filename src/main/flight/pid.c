@@ -1699,7 +1699,7 @@ static void iTermLockApply(pidState_t *pidState, const float rateTarget, const f
     pidState->attenuation.aD = dampingFactor;
 }
 
-static void NOINLINE pidApplyFixedWingRateController(pidState_t *pidState, float dT, float dT_inv)
+static RP2350_FAST_CODE void NOINLINE pidApplyFixedWingRateController(pidState_t *pidState, float dT, float dT_inv)
 {
     const float rateTarget = getFlightAxisRateOverride(pidState->axis, pidState->rateTarget);
 
