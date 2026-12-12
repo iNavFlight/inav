@@ -15,7 +15,7 @@ A Headtracker device is a device that transmits headtracker information by a sid
 
 In head tracker mode, the Serial Gimbal will ignore the axis rc channel inputs and replace it with the inputs coming from the Headtracker device.
 
-Supported Headtracker devices are the Walksnail serial headtracker, MSP and [SBUS](SBUS%20Headtracker.md).
+Supported Headtracker devices are the Walksnail serial headtracker, MSP, [SBUS](SBUS%20Headtracker.md) and [receiver channels](SBUS%20Headtracker.md#head-tracking-from-receiver-channels).
 
 # Gimbal Modes
 ## No Gimbal mode selected

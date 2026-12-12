@@ -51,17 +51,21 @@ The **Sensors** tab can show the incoming values and link statistics (frames rec
 
 ## HEADTRACKER CENTER mode
 
-When this mode is switched on, the current head position becomes the new center: pan and roll restart from center and the current tilt is used as the tilt center. Switch it off and on again to recenter.
+Each time this mode changes, when it is switched on and when it is switched off, the current head position becomes the new center: pan and roll restart from center and the current tilt is used as the tilt center. A toggle switch recenters on every flip; a momentary button recenters on press and again on release.
 
 ## Settings
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `headtracker_type` | `NONE` | Set to `SBUS` |
-| `headtracker_pan_channel` | 15 | SBUS channel used for pan (1-16) |
-| `headtracker_tilt_channel` | 14 | SBUS channel used for tilt (1-16) |
-| `headtracker_roll_channel` | 16 | SBUS channel used for roll (1-16) |
-| `headtracker_sbus_fast` | `OFF` | Read SBUS Fast (200000 baud) |
+| `headtracker_type` | `NONE` | Set to `SBUS`, or `RX_CHANNELS` for receiver channels |
+| `headtracker_pan_channel` | 15 | Channel used for pan (SBUS: 1-16; RX_CHANNELS: receiver channel) |
+| `headtracker_tilt_channel` | 14 | Channel used for tilt (SBUS: 1-16; RX_CHANNELS: receiver channel) |
+| `headtracker_roll_channel` | 16 | Channel used for roll (SBUS: 1-16; RX_CHANNELS: receiver channel) |
+| `headtracker_pan_ratio` | 1.0 | Scales pan movement around the center |
+| `headtracker_tilt_ratio` | 1.0 | Scales tilt movement around the center |
+| `headtracker_roll_ratio` | 1.0 | Scales roll movement around the center |
+| `headtracker_sbus_fast` | `OFF` | Read SBUS Fast (200000 baud). `SBUS` only |
+| `headtracker_sbus_inverted` | `ON` | Inverted (standard) SBUS on the head tracker UART. `SBUS` only |
 | `headtracker_sbus_dji_g3_fix` | `OFF` | Ignore pan/roll flips near straight up/down and hold pan/roll there |
 
 Example CLI setup with the head tracker on UART3:
@@ -69,6 +73,16 @@ Example CLI setup with the head tracker on UART3:
 ```
 serial 2 1073741824 115200 115200 0 115200
 set headtracker_type = SBUS
+set headtracker_pan_channel = 15
+set headtracker_tilt_channel = 14
+set headtracker_roll_channel = 16
+save
+```
+
+Example CLI setup with head tracking on receiver channels 14 to 16:
+
+```
+set headtracker_type = RX_CHANNELS
 set headtracker_pan_channel = 15
 set headtracker_tilt_channel = 14
 set headtracker_roll_channel = 16
