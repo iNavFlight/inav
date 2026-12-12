@@ -395,9 +395,9 @@ void initActiveBoxIds(void)
     if(headTrackerConfig()->devType != HEADTRACKER_NONE) {
         ADD_ACTIVE_BOX(BOXGIMBALHTRK);
     }
-    // Only the DJI backends recenter. Keep the packed MSP mode list inside the
+    // Only the DJI_RC and SBUS backends recenter. Keep the packed MSP mode list inside the
     // 64 bits that maintenance-10.x clients read.
-    if ((headTrackerConfig()->devType == HEADTRACKER_DJI_RC || headTrackerConfig()->devType == HEADTRACKER_DJI_SBUS)
+    if ((headTrackerConfig()->devType == HEADTRACKER_DJI_RC || headTrackerConfig()->devType == HEADTRACKER_SBUS)
         && activeBoxIdCount < MSP_BOX_MODE_FLAGS_WIRE_BITS) {
         ADD_ACTIVE_BOX(BOXHEADTRACKERRECENTER);
     }

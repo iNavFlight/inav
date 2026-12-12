@@ -883,9 +883,11 @@ static void cliSerial(char *cmdline)
 
     ptr = nextArg(ptr);
     if (ptr) {
-        // DJI_SBUS names function bit 30, alone or after + or -.
+        // HEADTRACKER_SBUS names function bit 30, alone or after + or -.
+        static const char headTrackerSbusName[] = "HEADTRACKER_SBUS";
+        const size_t nameLength = sizeof(headTrackerSbusName) - 1;
         const char *name = ptr + (*ptr == '+' || *ptr == '-');
-        if (sl_strncasecmp(name, "DJI_SBUS", 8) == 0 && (name[8] == '\0' || name[8] == ' ')) {
+        if (sl_strncasecmp(name, headTrackerSbusName, nameLength) == 0 && (name[nameLength] == '\0' || name[nameLength] == ' ')) {
             if (*ptr == '+') {
                 portConfig.functionMask |= FUNCTION_HEADTRACKER_SBUS;
             } else if (*ptr == '-') {
@@ -956,8 +958,8 @@ static void cliSerial(char *cmdline)
     }
 
 #ifdef USE_HEADTRACKER
-    if ((portConfig.functionMask & FUNCTION_HEADTRACKER_SBUS) && !djiSbusIsPortUsable(&portConfig)) {
-        cliPrintErrorLinef("DJI_SBUS needs its own hardware UART with 8E2");
+    if ((portConfig.functionMask & FUNCTION_HEADTRACKER_SBUS) && !headTrackerSbusIsPortUsable(&portConfig)) {
+        cliPrintErrorLinef("HEADTRACKER_SBUS needs its own hardware UART with an RX pin and 8E2");
         return;
     }
 #endif

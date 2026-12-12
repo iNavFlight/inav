@@ -2281,86 +2281,6 @@ This setting limits yaw rotation rate that HEADING_HOLD controller can request f
 
 ---
 
-### headtracker_dji_rc_pitch_channel
-
-RC channel for DJI headtracker pitch/tilt (1-based, 0 = off)
-
-| Default | Min | Max |
-| --- | --- | --- |
-| 14 | 0 | 32 |
-
----
-
-### headtracker_dji_rc_roll_channel
-
-RC channel for DJI headtracker roll (1-based, 0 = off)
-
-| Default | Min | Max |
-| --- | --- | --- |
-| 16 | 0 | 32 |
-
----
-
-### headtracker_dji_rc_yaw_channel
-
-RC channel for DJI headtracker yaw/pan (1-based, 0 = off)
-
-| Default | Min | Max |
-| --- | --- | --- |
-| 15 | 0 | 32 |
-
----
-
-### headtracker_dji_sbus_fast
-
-DJI headtracker SBUS baud. ON = 200000 (Goggles 3 SBUS baud fast), OFF = 100000
-
-| Default | Min | Max |
-| --- | --- | --- |
-| ON | OFF | ON |
-
----
-
-### headtracker_dji_sbus_inverted
-
-DJI headtracker SBUS invert. ON matches classic SBUS with serialrx_inverted = OFF. F4 and AT32 boards need a board inverter on that UART (F7/H7 invert internally); without one, use a non-inverted signal and OFF
-
-| Default | Min | Max |
-| --- | --- | --- |
-| ON | OFF | ON |
-
----
-
-### headtracker_dji_sbus_pitch_channel
-
-SBUS channel for DJI headtracker pitch/tilt (1-based, 0 = off)
-
-| Default | Min | Max |
-| --- | --- | --- |
-| 14 | 0 | 16 |
-
----
-
-### headtracker_dji_sbus_roll_channel
-
-SBUS channel for DJI headtracker roll (1-based, 0 = off)
-
-| Default | Min | Max |
-| --- | --- | --- |
-| 16 | 0 | 16 |
-
----
-
-### headtracker_dji_sbus_yaw_channel
-
-SBUS channel for DJI headtracker yaw/pan (1-based, 0 = off)
-
-| Default | Min | Max |
-| --- | --- | --- |
-| 15 | 0 | 16 |
-
----
-
 ### headtracker_pan_ratio
 
 Head pan movement vs camera movement ratio
@@ -2371,6 +2291,26 @@ Head pan movement vs camera movement ratio
 
 ---
 
+### headtracker_pitch_channel
+
+Headtracker pitch/tilt channel for headtracker_type DJI_RC and SBUS (1-based, 0 = off). A receiver channel with DJI_RC, a channel of the headtracker SBUS stream with SBUS (1-16; a higher value turns the axis off)
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 14 | 0 | 32 |
+
+---
+
+### headtracker_roll_channel
+
+Headtracker roll channel for headtracker_type DJI_RC and SBUS (1-based, 0 = off). A receiver channel with DJI_RC, a channel of the headtracker SBUS stream with SBUS (1-16; a higher value turns the axis off)
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 16 | 0 | 32 |
+
+---
+
 ### headtracker_roll_ratio
 
 Head roll movement vs camera movement ratio
@@ -2378,6 +2318,19 @@ Head roll movement vs camera movement ratio
 | Default | Min | Max |
 | --- | --- | --- |
 | 1 | 0 | 5 |
+
+---
+
+### headtracker_sbus_mode
+
+Speed and signal of the SBUS headtracker stream. STANDARD = 100000 baud, FAST = 200000 baud (on DJI Goggles 3 / N3: Settings > Control > Protocol), for a standard (inverted) SBUS signal. F4 and AT32 boards need a board inverter on that UART for it (F7, H7 and RP2350 UART1/UART2 invert internally). STANDARD_INVERTED and FAST_INVERTED reverse the inversion, like serialrx_inverted: for a signal that is already non-inverted, for example through an external inverter
+
+| Allowed Values |  |
+| --- | --- |
+| STANDARD |  |
+| FAST | Default |
+| STANDARD_INVERTED |  |
+| FAST_INVERTED |  |
 
 ---
 
@@ -2401,7 +2354,17 @@ Type of headtrackr dervice
 | SERIAL |  |
 | MSP |  |
 | DJI_RC |  |
-| DJI_SBUS |  |
+| SBUS |  |
+
+---
+
+### headtracker_yaw_channel
+
+Headtracker yaw/pan channel for headtracker_type DJI_RC and SBUS (1-based, 0 = off). A receiver channel with DJI_RC, a channel of the headtracker SBUS stream with SBUS (1-16; a higher value turns the axis off)
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 15 | 0 | 32 |
 
 ---
 
