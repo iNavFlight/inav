@@ -1996,7 +1996,7 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 **Reply Payload:**
 |Field|C Type|Size (Bytes)|Units|Description|
 |---|---|---|---|---|
-| `activeModes` | `boxBitmask_t` | - | Bitmask | Bitmask: all active modes (`packBoxModeFlags()`). Size depends on `boxBitmask_t` definition |
+| `activeModes` | `boxBitmask_t` | - | Bitmask | Bitmask: active modes (`packBoxModeFlags()`). Always the first 64 bits, 8 bytes (`MSP_BOX_MODE_FLAGS_WIRE_BITS`) |
 
 **Notes:** Use this instead of `MSP_STATUS` or `MSP_STATUS_EX` if more than 32 modes are possible.
 
@@ -3156,7 +3156,7 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 | `activeModes` | `boxBitmask_t` | - | Bitmask | Bitmask words for active flight modes (`packBoxModeFlags()`) |
 | `mixerProfile` | `uint8_t` | 1 | Index | Current mixer profile index (`getConfigMixerProfile()`) |
 
-**Notes:** `sensorStatus` bits follow `packSensorStatus()` (bit 15 indicates hardware failure). `profileAndBattProfile` packs the current config profile in the low nibble and the battery profile in the high nibble. `activeModes` is emitted as a little-endian array of 32-bit words sized to `CHECKBOX_ITEM_COUNT`.
+**Notes:** `sensorStatus` bits follow `packSensorStatus()` (bit 15 indicates hardware failure). `profileAndBattProfile` packs the current config profile in the low nibble and the battery profile in the high nibble. `activeModes` is always 8 bytes: two little-endian 32-bit words (`MSP_BOX_MODE_FLAGS_WIRE_BITS`).
 
 ## <a id="msp2_inav_optical_flow"></a>`MSP2_INAV_OPTICAL_FLOW (8193 / 0x2001)`
 **Description:** Provides data from the optical flow sensor.  

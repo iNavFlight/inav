@@ -659,7 +659,9 @@
             "BOXAUTOSPEED": "60",
             "BOXTERRAINAGLHOLD": "61",
             "BOXINFLIGHTMENU": "62",
-            "CHECKBOX_ITEM_COUNT": "63"
+            "BOXTHRUSTREVERSE": "63",
+            "BOXHEADTRACKERRECENTER": "65",
+            "CHECKBOX_ITEM_COUNT": "66"
         },
         "busIndex_e": {
             "_source": "inav/src/main/drivers/bus.h",
@@ -1756,6 +1758,8 @@
             "HEADTRACKER_NONE": "0",
             "HEADTRACKER_SERIAL": "1",
             "HEADTRACKER_MSP": "2",
+            "HEADTRACKER_DJI_RC": "3",
+            "HEADTRACKER_SBUS": "4",
             "HEADTRACKER_UNKNOWN": "255"
         },
         "hottEamAlarm1Flag_e": {
@@ -4271,7 +4275,9 @@
             "FUNCTION_CRSF_SENSOR": "(1 << 24)",
             "FUNCTION_MSP_OSD": "(1 << 25)",
             "FUNCTION_GIMBAL": "(1 << 26)",
-            "FUNCTION_GIMBAL_HEADTRACKER": "(1 << 27)"
+            "FUNCTION_GIMBAL_HEADTRACKER": "(1 << 27)",
+            "FUNCTION_ESC_SRXL2": "(1 << 29)",
+            "FUNCTION_HEADTRACKER_SBUS": "(1 << 30)"
         },
         "serialPortIdentifier_e": {
             "_source": "inav/src/main/io/serial.h",

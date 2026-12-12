@@ -53,6 +53,7 @@
 
 #include "io/beeper.h"
 #include "io/serial.h"
+#include "io/headtracker_channel.h"
 #include "io/ledstrip.h"
 #include "io/gps.h"
 #include "io/osd.h"
@@ -257,6 +258,9 @@ void validateAndFixConfig(void)
     }
 #endif
 
+#ifdef USE_HEADTRACKER
+    sbusHeadTrackerPrepareSerialConfig();
+#endif
     if (!isSerialConfigValid(serialConfigMutable())) {
         pgResetCopy(serialConfigMutable(), PG_SERIAL_CONFIG);
     }

@@ -93,6 +93,7 @@ bool cliMode = false;
 #include "io/flashfs.h"
 #include "io/gps.h"
 #include "io/gps_ublox.h"
+#include "io/headtracker_channel.h"
 #include "io/ledstrip.h"
 #include "io/osd.h"
 #include "io/osd/custom_elements.h"
@@ -885,7 +886,16 @@ static void cliSerial(char *cmdline)
 
     ptr = nextArg(ptr);
     if (ptr) {
-        switch (*ptr) {
+        // HEADTRACKER_SBUS names function bit 30, alone or after + or -. It is only ever
+        // added, never replaces, so a port that already has a function is refused below.
+        const char *name = ptr + (*ptr == '+' || *ptr == '-');
+        if (sl_strncasecmp(name, "HEADTRACKER_SBUS", 16) == 0 && (name[16] == '\0' || name[16] == ' ')) {
+            if (*ptr == '-') {
+                portConfig.functionMask &= ~FUNCTION_HEADTRACKER_SBUS;
+            } else {
+                portConfig.functionMask |= FUNCTION_HEADTRACKER_SBUS;
+            }
+        } else switch (*ptr) {
             case '+':
                 // Add function
                 ptr++;
@@ -946,6 +956,13 @@ static void cliSerial(char *cmdline)
         cliShowParseError();
         return;
     }
+
+#ifdef USE_HEADTRACKER
+    if ((portConfig.functionMask & FUNCTION_HEADTRACKER_SBUS) && !sbusHeadTrackerIsPortUsable(&portConfig)) {
+        cliPrintErrorLinef("HEADTRACKER_SBUS needs its own hardware UART with an RX pin and 8E2");
+        return;
+    }
+#endif
 
     const uint32_t duplicatedFunctions = serialGetDuplicatedSinglePortFunctions(&portConfig);
     if (duplicatedFunctions) {

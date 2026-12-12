@@ -2304,6 +2304,26 @@ Head pan movement vs camera movement ratio
 
 ---
 
+### headtracker_pitch_channel
+
+Channel for headtracker pitch/tilt (1-based, 0 = off). Shared by DJI_RC (receiver channel) and SBUS (goggles SBUS channel, 1-16; a higher value turns the axis off)
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 14 | 0 | 32 |
+
+---
+
+### headtracker_roll_channel
+
+Channel for headtracker roll (1-based, 0 = off). Shared by DJI_RC (receiver channel) and SBUS (goggles SBUS channel, 1-16; a higher value turns the axis off)
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 16 | 0 | 32 |
+
+---
+
 ### headtracker_roll_ratio
 
 Head roll movement vs camera movement ratio
@@ -2311,6 +2331,19 @@ Head roll movement vs camera movement ratio
 | Default | Min | Max |
 | --- | --- | --- |
 | 1 | 0 | 5 |
+
+---
+
+### headtracker_sbus_mode
+
+Headtracker SBUS speed and signal. STANDARD = 100000 baud, FAST = 200000 baud, as set in the goggles (Control > Protocol), for the standard (inverted) SBUS signal of the air unit. F4 and AT32 boards need a board inverter on that UART for it (F7, H7 and RP2350 UART1/UART2 invert internally). STANDARD_INVERTED and FAST_INVERTED reverse the inversion, like serialrx_inverted: for a signal that is already non-inverted, for example through an external inverter
+
+| Allowed Values |  |
+| --- | --- |
+| STANDARD |  |
+| FAST | Default |
+| STANDARD_INVERTED |  |
+| FAST_INVERTED |  |
 
 ---
 
@@ -2333,6 +2366,18 @@ Type of headtrackr dervice
 | NONE | Default |
 | SERIAL |  |
 | MSP |  |
+| DJI_RC |  |
+| SBUS |  |
+
+---
+
+### headtracker_yaw_channel
+
+Channel for headtracker yaw/pan (1-based, 0 = off). Shared by DJI_RC (receiver channel) and SBUS (goggles SBUS channel, 1-16; a higher value turns the axis off)
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 15 | 0 | 32 |
 
 ---
 
