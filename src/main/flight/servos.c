@@ -210,6 +210,12 @@ void servosInit(void)
     pt1FilterSetCutoff(&targetRateFilter, SERVO_AUTOTRIM_FILTER_CUTOFF);
 }
 
+// servo outputs from index 0 up to the highest one the mixer drives
+uint8_t getServoOutputCount(void)
+{
+    return mixerUsesServos ? maxServoIndex + 1 : 0;
+}
+
 int getServoCount(void)
 {
     if (mixerUsesServos) {
