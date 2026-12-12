@@ -60,6 +60,7 @@
 #endif
 #include "drivers/sdcard/sdcard.h"
 #include "drivers/serial.h"
+#include "drivers/serial_usb_vcp.h"
 #include "drivers/system.h"
 #include "drivers/time.h"
 #include "drivers/timer.h"
@@ -4576,6 +4577,10 @@ static void readMspSimulatorValues(sbuf_t *src, const int dataSize, const uint8_
         ENABLE_ARMING_FLAG(SIMULATOR_MODE_HITL);
         ENABLE_STATE(ACCELEROMETER_CALIBRATED);
         LOG_DEBUG(SYSTEM, "Simulator enabled");
+#ifdef USE_VCP
+        // The simulator waits on each reply: send it on the next USB frame, not after the usual 10-16 ms
+        usbVcpSetLowLatency(true);
+#endif
     }
 
     const int minSensorBytes = (simMspVersion == SIMULATOR_MSP_VERSION_3) ? 11 : 12;
@@ -4739,6 +4744,9 @@ static mspResult_e mspProcessSimulatorCommand(sbuf_t *dst, sbuf_t *src, const in
                 DISABLE_ARMING_FLAG(SIMULATOR_MODE_HITL);
                 simulatorData.flags = HITL_RESET_FLAGS;
                 disarm(DISARM_SWITCH);
+#ifdef USE_VCP
+                usbVcpSetLowLatency(false);
+#endif
             }
         } else {
             readMspSimulatorValues(src, remainingPayload, simMspVersion);

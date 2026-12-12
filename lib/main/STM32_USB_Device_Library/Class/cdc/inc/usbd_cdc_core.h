@@ -126,6 +126,7 @@ extern USBD_Class_cb_TypeDef  USBD_CDC_cb;
   * @{
   */
 void USBD_CDC_ReceivePacket(void *pdev);
+void USBD_CDC_SetInFrameInterval(uint32_t frames);
 /**
   * @}
   */ 

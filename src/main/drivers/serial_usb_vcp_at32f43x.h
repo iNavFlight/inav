@@ -50,6 +50,7 @@ static uint32_t APP_Rx_ptr_in = 0; //usb Read in, front pointer
 
 void usbVcpInitHardware(void);
 serialPort_t *usbVcpOpen(void);
+void usbVcpSetLowLatency(bool lowLatency);
 struct serialPort_s;
 uint32_t usbVcpGetBaudRate(struct serialPort_s *instance);
  
