@@ -41,8 +41,8 @@ typedef enum {
     HEADTRACKER_NONE   = 0,
     HEADTRACKER_SERIAL = 1,
     HEADTRACKER_MSP    = 2,
-    HEADTRACKER_DJI_RC     = 3,
-    HEADTRACKER_SBUS       = 4,   // separate SBUS stream on a spare UART, e.g. DJI O4 air unit
+    HEADTRACKER_DJI_RC = 3,
+    HEADTRACKER_SBUS   = 4,   // SBUS head tracker on a spare UART
     HEADTRACKER_UNKNOWN = 0xFF
 } headTrackerDevType_e;
 

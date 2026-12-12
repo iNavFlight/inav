@@ -4809,32 +4809,32 @@ groups:
       max: 5
   - name: PG_HEADTRACKER_CHANNEL_CONFIG
     type: headTrackerChannelConfig_t
-    headers: ["io/headtracker_dji.h"]
+    headers: ["io/headtracker_channel.h"]
     condition: USE_HEADTRACKER
     members:
     - name: headtracker_pitch_channel
-      description: "Headtracker pitch/tilt channel for headtracker_type DJI_RC and SBUS (1-based, 0 = off). A receiver channel with DJI_RC, a channel of the headtracker SBUS stream with SBUS (1-16; a higher value turns the axis off)"
+      description: "Channel for headtracker pitch/tilt (1-based, 0 = off). Shared by DJI_RC (receiver channel) and SBUS (goggles SBUS channel, 1-16; a higher value turns the axis off)"
       type: uint8_t
       default_value: 14
       field: pitch_channel
       min: 0
       max: 32
     - name: headtracker_yaw_channel
-      description: "Headtracker yaw/pan channel for headtracker_type DJI_RC and SBUS (1-based, 0 = off). A receiver channel with DJI_RC, a channel of the headtracker SBUS stream with SBUS (1-16; a higher value turns the axis off)"
+      description: "Channel for headtracker yaw/pan (1-based, 0 = off). Shared by DJI_RC (receiver channel) and SBUS (goggles SBUS channel, 1-16; a higher value turns the axis off)"
       type: uint8_t
       default_value: 15
       field: yaw_channel
       min: 0
       max: 32
     - name: headtracker_roll_channel
-      description: "Headtracker roll channel for headtracker_type DJI_RC and SBUS (1-based, 0 = off). A receiver channel with DJI_RC, a channel of the headtracker SBUS stream with SBUS (1-16; a higher value turns the axis off)"
+      description: "Channel for headtracker roll (1-based, 0 = off). Shared by DJI_RC (receiver channel) and SBUS (goggles SBUS channel, 1-16; a higher value turns the axis off)"
       type: uint8_t
       default_value: 16
       field: roll_channel
       min: 0
       max: 32
     - name: headtracker_sbus_mode
-      description: "Speed and signal of the SBUS headtracker stream. STANDARD = 100000 baud, FAST = 200000 baud (on DJI Goggles 3 / N3: Settings > Control > Protocol), for a standard (inverted) SBUS signal. F4 and AT32 boards need a board inverter on that UART for it (F7, H7 and RP2350 UART1/UART2 invert internally). STANDARD_INVERTED and FAST_INVERTED reverse the inversion, like serialrx_inverted: for a signal that is already non-inverted, for example through an external inverter"
+      description: "Headtracker SBUS speed and signal. STANDARD = 100000 baud, FAST = 200000 baud, as set in the goggles (Control > Protocol), for the standard (inverted) SBUS signal of the air unit. F4 and AT32 boards need a board inverter on that UART for it (F7, H7 and RP2350 UART1/UART2 invert internally). STANDARD_INVERTED and FAST_INVERTED reverse the inversion, like serialrx_inverted: for a signal that is already non-inverted, for example through an external inverter"
       default_value: "FAST"
       field: sbus_mode
       table: headtracker_sbus_mode

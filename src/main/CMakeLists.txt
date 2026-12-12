@@ -399,8 +399,8 @@ main_sources(COMMON_SRC
     io/gimbal_serial.h
     io/headtracker_msp.c
     io/headtracker_msp.h
-    io/headtracker_dji.c
-    io/headtracker_dji.h
+    io/headtracker_channel.c
+    io/headtracker_channel.h
     io/osd_dji_hd.c
     io/osd_dji_hd.h
     io/lights.c

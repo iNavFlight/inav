@@ -6,12 +6,11 @@
 #include "config/parameter_group.h"
 #include "io/serial.h"
 
-// Channel and SBUS settings of the DJI_RC and SBUS headtrackers. A parameter
-// group of its own, so that PG_HEADTRACKER_CONFIG keeps the layout and version
-// of earlier releases and existing SERIAL/MSP headtracker settings survive a
-// firmware upgrade.
-// Values of headtracker_sbus_mode. STANDARD and FAST are the SBUS speeds of the
-// DJI goggles menu (100000 and 200000 baud). _INVERTED works like serialrx_inverted:
+// Headtracker channel settings. A parameter group of its own, so that
+// PG_HEADTRACKER_CONFIG keeps the layout and version of earlier releases and
+// existing SERIAL/MSP headtracker settings survive a firmware upgrade.
+// Values of headtracker_sbus_mode. STANDARD and FAST are the speeds in the
+// goggles menu (100000 and 200000 baud). _INVERTED works like serialrx_inverted:
 // it is for a signal that is already non-inverted, for example after an external
 // inverter. Bit 0 is the speed and bit 1 the inversion, so an older test build's
 // speed byte (0 = STANDARD, 1 = FAST) reads as the same speed.
@@ -24,7 +23,7 @@ typedef enum {
 
 typedef struct headTrackerChannelConfig_s {
     // 1-based channel, 0 = axis off. Shared by DJI_RC (receiver channel) and
-    // SBUS (channel of the headtracker SBUS stream); only one is active at a time.
+    // SBUS (goggles SBUS channel); only one source is active at a time.
     // A channel the active source does not carry (above 16 on SBUS, above the
     // receiver's channel count on RC) turns the axis off.
     uint8_t pitch_channel;
@@ -36,10 +35,10 @@ typedef struct headTrackerChannelConfig_s {
 #ifdef USE_HEADTRACKER
 PG_DECLARE(headTrackerChannelConfig_t, headTrackerChannelConfig);
 
-void djiHeadTrackerInit(void);
-// The SBUS headtracker (serial function 30) needs a hardware UART of its own that can receive 8E2.
-bool headTrackerSbusIsPortUsable(const serialPortConfig_t *port);
+void channelHeadTrackerInit(void);
+// SBUS headtracker (serial function 30) needs a hardware UART of its own that can receive 8E2.
+bool sbusHeadTrackerIsPortUsable(const serialPortConfig_t *port);
 // Drops function 30 from a shared port, so validateAndFixConfig() does not reset
 // every port. Never assigns a UART by itself.
-void headTrackerSbusPrepareSerialConfig(void);
+void sbusHeadTrackerPrepareSerialConfig(void);
 #endif

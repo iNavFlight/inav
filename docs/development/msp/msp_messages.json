@@ -4045,7 +4045,7 @@
                     {
                         "name": "activeModes",
                         "ctype": "boxBitmask_t",
-                        "desc": "Bitmask: all active modes (`packBoxModeFlags()`). Size depends on `boxBitmask_t` definition",
+                        "desc": "Bitmask: active modes (`packBoxModeFlags()`). Always the first 64 bits, 8 bytes (`MSP_BOX_MODE_FLAGS_WIRE_BITS`)",
                         "units": "Bitmask",
                         "bitmask": true
                     }
@@ -6891,7 +6891,7 @@
                     }
                 ]
             },
-            "notes": "`sensorStatus` bits follow `packSensorStatus()` (bit 15 indicates hardware failure). `profileAndBattProfile` packs the current config profile in the low nibble and the battery profile in the high nibble. `activeModes` is emitted as a little-endian array of 32-bit words sized to `CHECKBOX_ITEM_COUNT`.",
+            "notes": "`sensorStatus` bits follow `packSensorStatus()` (bit 15 indicates hardware failure). `profileAndBattProfile` packs the current config profile in the low nibble and the battery profile in the high nibble. `activeModes` is always 8 bytes: two little-endian 32-bit words (`MSP_BOX_MODE_FLAGS_WIRE_BITS`).",
             "description": "Provides comprehensive flight controller status, extending `MSP_STATUS_EX` with full arming flags, battery profile, and mixer profile."
         },
         "MSP2_INAV_OPTICAL_FLOW": {
