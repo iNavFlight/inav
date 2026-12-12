@@ -63,7 +63,7 @@
 // The footprint takes TDK and Bosch parts, the BMI270 sits on it turned by
 // 90 deg against a TDK part.
 #define USE_IMU_BMI270
-#define IMU_BMI270_ALIGN        CW270_DEG
+#define IMU_BMI270_ALIGN        CW90_DEG
 #define BMI270_SPI_BUS          BUS_SPI1
 #define BMI270_CS_PIN           PA14    // GPIO14
 
