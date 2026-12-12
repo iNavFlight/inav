@@ -678,6 +678,12 @@ void FAST_CODE NOINLINE gyroUpdate(void)
     if (ARMING_FLAG(SIMULATOR_MODE_HITL)) {
         //output: gyro.gyroADCf[axis]
         //unused: dev->gyroADCRaw[], dev->gyroZero[];
+        // The simulator sends rates that need no zero offset. A calibration still running
+        // when HITL started would never finish here, and INAV would stay CALIBRATING.
+        if (!gyroCalibrationComplete[GYRO_PRIMARY]) {
+            gyroCalibration[GYRO_PRIMARY].params.state = ZERO_CALIBRATION_DONE;
+            gyroCalibrationComplete[GYRO_PRIMARY] = true;
+        }
         return;
     }
 #endif

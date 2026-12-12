@@ -365,6 +365,11 @@ void pitotUpdate(void)
 {
 #ifdef USE_SIMULATOR
     if (SIMULATOR_HAS_OPTION(HITL_AIRSPEED)) {
+        // The simulator sends the airspeed itself. A zero calibration still running when
+        // HITL started would never finish here, and INAV would stay CALIBRATING.
+        if (!pitotIsCalibrationComplete()) {
+            pitot.zeroCalibration.params.state = ZERO_CALIBRATION_DONE;
+        }
         if (!SIMULATOR_HAS_OPTION(HITL_PITOT_FAILURE)) {
             pitot.airSpeed = simulatorData.airSpeed;
             pitot.lastSeenHealthyMs = millis();
