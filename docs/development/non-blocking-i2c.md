@@ -3,8 +3,8 @@
 How a driver starts an I2C transfer without waiting for it, how the platform
 drivers carry it to the end, and what happens when it fails. This document
 covers the bus layer, the barometer and the compass, the first sensors
-converted to it. The other sensor layers (pitot, rangefinder) follow in
-later changes.
+converted to it, and the OLED dashboard. The other sensor layers (pitot,
+rangefinder) follow in later changes.
 
 ## Why
 
@@ -173,6 +173,65 @@ Converted so far: QMC5883L and QMC5883P, two transfers per sample. The status
 byte is read first; the six data bytes only when `DRDY` confirms a fresh
 sample, otherwise `read()` reports the miss as before. A sample costs three
 task runs about 1 ms apart, then the task sleeps for the rest of the period.
+
+## OLED dashboard (`drivers/display_ug2864hsweg01.c`)
+
+The dashboard redraws a whole page every 200 ms and clears the panel on a
+page change, about 1 KB of display data each time. Sent byte by byte with
+blocking writes this held the CPU for tens of milliseconds at 400 kHz, long
+enough to starve the motor output.
+
+The panel only ever shows text (21 x 8 characters of a 5 x 7 font) and one
+full-screen bitmap, so the driver keeps no copy of the panel's pixels. It
+holds the character codes of the 168 text cells and the changed pixel column
+range of every page; the drawing calls only write into that text buffer.
+`i2c_OLED_pump()` streams the changed columns, one non-blocking transfer per
+call: a 3 byte page/column address run, then data runs of up to 15 bytes.
+The pixels of a data run are rendered from the text buffer and the font into
+a 15 byte transmit buffer when the run is built. The dashboard task calls
+the pump and reschedules itself every millisecond while the pump reports
+work, otherwise at its regular 10 Hz. The CMS display port reports the
+pending work through `isTransferInProgress`.
+
+A character rewritten with the same code costs nothing, and a different one
+only sends the columns in which the two glyphs differ, so a page refresh
+only sends what changed. `i2c_OLED_clear_display_quick()` marks the whole
+frame dirty on purpose: the dashboard uses it to recover a panel that was
+power cycled. A chunk lost to a bus error is marked dirty again, the next
+chunk sets the address afresh and the pump backs off for 200 ms. A start
+refused because another device holds the bus is retried on the next call;
+a chunk refused for 20 ms is given up like a lost one, back-off included,
+so a held bus ends the initialisation after 20 ms.
+
+Text below the last page is dropped and a string is clipped at the end of
+its row. A character code the font has no glyph for (below 32 or above 166)
+is drawn as a blank.
+
+`i2c_OLED_show_bitmap(rle, startRow)` shows the RLE compressed armed logo.
+The driver keeps the pointer to the data, which stays in flash, and decodes
+it while it builds the data runs: one page of 128 columns after the other,
+each with its own address run, from page `startRow` to the last page and on
+from page 0. A bitmap that is not 128 columns wide or is higher than the
+panel is not drawn. The panel stays in page addressing mode, which the
+SH1106 needs. RLE data cannot be read from the middle, so the decoder state is
+saved before every data run and restored when the run is lost; the run is
+then decoded and sent again after the back-off.
+
+A bitmap and text get along as follows:
+
+* Starting a bitmap drops the text changes not yet sent on the pages it
+  covers; the bitmap is streamed ahead of any other text.
+* The cells under a bitmap are marked as unknown. A character written to
+  such a cell is always sent, all six columns of it; the unknown cells
+  around it are left alone, so the bitmap stays between characters.
+* Text written while the bitmap is streaming goes out after it and ends up
+  on top.
+* `i2c_OLED_clear_display_quick()` and a new bitmap abort a bitmap in
+  progress. A chunk that is already on the bus still goes out and is
+  overwritten by what follows.
+
+Only the initialisation is blocking: the command table, and the first
+clear that blanks the panel while it is switched off.
 
 ## Converting a driver
 

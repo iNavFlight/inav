@@ -30,6 +30,7 @@
 #include "display_ug2864hsweg01.h"
 
 #include "common/log.h"
+#include "common/utils.h"
 
 // OLED controller types (based on ss_oled detection)
 typedef enum {
@@ -41,11 +42,6 @@ typedef enum {
 } oledControllerType_e;
 
 static oledControllerType_e detectedController = OLED_CONTROLLER_UNKNOWN;
-
-#define INVERSE_CHAR_FORMAT 0x7f // 0b01111111
-#define NORMAL_CHAR_FORMAT  0x00 // 0b00000000
-
-unsigned char CHAR_FORMAT = NORMAL_CHAR_FORMAT;
 
 static const uint8_t multiWiiFont[][5] = { // Refer to "Times New Roman" Font Database... 5 x 7 font
         { 0x00, 0x00, 0x00, 0x00, 0x00 }, { 0x00, 0x00, 0x4F, 0x00, 0x00 }, //   (  1)  ! - 0x0021 Exclamation Mark
@@ -188,23 +184,61 @@ static const uint8_t multiWiiFont[][5] = { // Refer to "Times New Roman" Font Da
 
 static busDevice_t *busDev = NULL;
 
-static bool i2c_OLED_send_cmd(uint8_t command)
-{
-    if (!busDev) {
-        return false;
-    }
+/*
+ * The display shows text and, on request, one RLE compressed bitmap. The driver keeps the character codes of the
+ * 21 x 8 text cells and no copy of the panel's pixels. The drawing calls only write into the text buffer and never
+ * wait for the bus; i2c_OLED_pump() streams the pixel columns that changed, one non-blocking transfer at a time: a
+ * 3 byte page/column address run, then runs of up to OLED_TX_CHUNK_SIZE data bytes rendered from the text buffer
+ * and the font when the chunk is built. A bitmap is streamed ahead of the text, a page at a time, decoded from its
+ * RLE data chunk by chunk. The dashboard task calls the pump every millisecond while there is work. A character
+ * written while its columns are on the wire is marked dirty again and goes out on the next round, a character
+ * rewritten with the same code costs nothing.
+ */
+#define OLED_PAGE_COUNT         (SCREEN_HEIGHT / 8)
+#define OLED_TX_CHUNK_SIZE      15      // with the control byte this fits the smallest I2C controller FIFO (RP2350)
+#define OLED_CONTROL_COMMANDS   0x00    // Co = 0, D/C = 0: a run of command bytes follows
+#define OLED_CONTROL_DATA       0x40    // Co = 0, D/C = 1: a run of display data follows
+#define OLED_ERROR_BACKOFF_US   200000  // after a lost chunk leave the bus alone for a while, a dead display must not hog it
+#define OLED_START_TIMEOUT_US   20000   // starts refused for this long: the bus is held, the chunk counts as lost
+#define OLED_FONT_FIRST_CODE    32      // character code of multiWiiFont[0]
+#define OLED_CELL_UNKNOWN       0       // not a font code: the panel shows something else than a character in the cell
 
-    return busWrite(busDev, 0x80, command);
-}
+typedef struct {
+    const uint8_t *next;                // next byte of the RLE data to read
+    uint8_t value;
+    uint8_t count;                      // columns still to be filled with value
+} oledRleState_t;
 
-bool i2c_OLED_send_byte(uint8_t val)
-{
-    if (!busDev) {
-        return false;
-    }
+static uint8_t oledText[OLED_PAGE_COUNT][SCREEN_CHARACTER_COLUMN_COUNT];
+static uint8_t oledDirtyFirst[OLED_PAGE_COUNT];     // first changed column of the page, SCREEN_WIDTH when the page is clean
+static uint8_t oledDirtyLast[OLED_PAGE_COUNT];      // last changed column of the page
 
-    return busWrite(busDev, 0x40, val);
-}
+// Text cursor, advanced by i2c_OLED_send_char()
+static uint8_t oledCursorRow = 0;
+static uint8_t oledCursorCell = 0;
+
+// The bitmap being shown
+static uint8_t oledBitmapPagesLeft = 0;             // pages not yet taken as a run
+static uint8_t oledBitmapPage = 0;                  // the next of them
+static oledRleState_t oledRle;
+static oledRleState_t oledRleAtChunkStart;          // RLE data cannot be re-read from the middle: where a lost chunk resumes
+
+// The run of columns being streamed and the chunk of it on the wire
+static bool oledRunActive = false;
+static bool oledRunIsBitmap = false;
+static bool oledRunNeedsAddress = true;             // the next chunk has to set the page / column address
+static uint8_t oledRunPage = 0;
+static uint8_t oledRunCol = 0;                      // next column of the run to send
+static uint8_t oledRunEnd = 0;                      // one past the last column of the run
+static uint8_t oledTxBuf[OLED_TX_CHUNK_SIZE];       // the chunk, must outlive its transfer
+static uint8_t oledChunkLen = 0;                    // > 0: chunk built, waiting for the bus or in flight
+static bool oledChunkIsCmd = false;
+static uint8_t oledChunkCol = 0;                    // first column carried by a data chunk, redone after a bus error
+static bool oledTransferPending = false;
+static bool oledBackoffActive = false;              // a chunk was lost, oledRetryAtUs is valid
+static timeUs_t oledRetryAtUs = 0;                  // no transfer is started before this time
+static bool oledStartRefused = false;               // the bus refused the chunk, oledRefusedSinceUs is valid
+static timeUs_t oledRefusedSinceUs = 0;
 
 // SH1106 has 132-wide GDDRAM but only 128 columns are visible; the first
 // 2 columns are hidden, so writes must start 2 columns in. Other controllers
@@ -214,69 +248,360 @@ static uint8_t oledColumnOffset(void)
     return (detectedController == OLED_CONTROLLER_SH1106) ? 2 : 0;
 }
 
-void i2c_OLED_clear_display(void)
+static bool oledHasGlyph(uint8_t code)
 {
-    // SH1106 only supports page addressing mode; use page-by-page clear for all controllers
-    uint8_t startCol = oledColumnOffset();
+    return (uint8_t)(code - OLED_FONT_FIRST_CODE) < ARRAYLEN(multiWiiFont);
+}
 
-    i2c_OLED_send_cmd(0xa6);  // Set Normal Display
-    i2c_OLED_send_cmd(0xae);  // Display OFF
-    i2c_OLED_send_cmd(0x40);  // Display start line register to 0
+// A code without a glyph shows as a blank
+static const uint8_t *oledGlyph(uint8_t code)
+{
+    return multiWiiFont[oledHasGlyph(code) ? code - OLED_FONT_FIRST_CODE : 0];
+}
 
-    for (uint8_t page = 0; page < 8; page++) {
-        i2c_OLED_send_cmd(0xb0 + page);                      // set page address
-        i2c_OLED_send_cmd(0x00 + (startCol & 0x0f));         // set low col address
-        i2c_OLED_send_cmd(0x10 + ((startCol >> 4) & 0x0f)); // set high col address
-        for (uint8_t col = 0; col < 128; col++) {
-            i2c_OLED_send_byte(0x00);
+static void oledMarkDirty(uint8_t page, uint8_t first, uint8_t last)
+{
+    if (first < oledDirtyFirst[page]) {
+        oledDirtyFirst[page] = first;
+    }
+    if (last > oledDirtyLast[page]) {
+        oledDirtyLast[page] = last;
+    }
+}
+
+static void oledMarkClean(uint8_t page)
+{
+    oledDirtyFirst[page] = SCREEN_WIDTH;
+    oledDirtyLast[page] = 0;
+}
+
+static void oledResetState(void)
+{
+    oledTransferPending = false;
+    oledChunkLen = 0;
+    oledRunActive = false;
+    oledRunIsBitmap = false;
+    oledRunNeedsAddress = true;
+    oledBitmapPagesLeft = 0;
+    oledBackoffActive = false;
+    oledStartRefused = false;
+    oledCursorRow = 0;
+    oledCursorCell = 0;
+    for (uint8_t page = 0; page < OLED_PAGE_COUNT; page++) {
+        oledMarkClean(page);
+    }
+}
+
+static uint8_t oledRleNextByte(oledRleState_t *rle)
+{
+    if (rle->count == 0) {
+        rle->value = *rle->next++;
+        if (rle->value == *rle->next) {
+            // A value twice in a row is followed by its repeat count
+            rle->next++;
+            rle->count = *rle->next++;
+        } else {
+            rle->count = 1;
+        }
+    }
+    rle->count--;
+    return rle->value;
+}
+
+// The two columns right of the last cell and the gap after every character are blank
+static void oledRenderText(uint8_t page, uint8_t col, uint8_t len)
+{
+    for (uint8_t i = 0; i < len; i++, col++) {
+        const uint8_t cell = col / CHARACTER_WIDTH_TOTAL;
+        const uint8_t glyphCol = col % CHARACTER_WIDTH_TOTAL;
+        const bool blank = cell >= SCREEN_CHARACTER_COLUMN_COUNT || glyphCol >= FONT_WIDTH;
+        oledTxBuf[i] = blank ? 0 : oledGlyph(oledText[page][cell])[glyphCol];
+    }
+}
+
+static bool oledColumnIsUnknown(uint8_t page, uint8_t col)
+{
+    const uint8_t cell = col / CHARACTER_WIDTH_TOTAL;
+    return cell < SCREEN_CHARACTER_COLUMN_COUNT && oledText[page][cell] == OLED_CELL_UNKNOWN;
+}
+
+// Takes dirty columns of the page as the run to stream. The text buffer does not know what a cell under a bitmap
+// shows, so such a cell is never sent: the run starts after it and ends in front of the next one
+static bool oledTakeTextRun(uint8_t page)
+{
+    uint8_t first = oledDirtyFirst[page];
+    const uint8_t last = oledDirtyLast[page];
+    while (first <= last && oledColumnIsUnknown(page, first)) {
+        first++;
+    }
+    if (first > last) {
+        oledMarkClean(page);
+        return false;
+    }
+
+    uint8_t end = first + 1;
+    while (end <= last && !oledColumnIsUnknown(page, end)) {
+        end++;
+    }
+    if (end <= last) {
+        oledDirtyFirst[page] = end;     // the rest of the page is left for the next run
+    } else {
+        oledMarkClean(page);            // writes from now on mark the page dirty again
+    }
+    oledRunPage = page;
+    oledRunCol = first;
+    oledRunEnd = end;
+    return true;
+}
+
+// The next run: the bitmap's pages first, then the dirty columns of the first changed page
+static bool oledTakeRun(void)
+{
+    oledRunNeedsAddress = true;
+    if (oledBitmapPagesLeft > 0) {
+        oledBitmapPagesLeft--;
+        oledRunIsBitmap = true;
+        oledRunPage = oledBitmapPage;
+        oledBitmapPage = (oledBitmapPage + 1) % OLED_PAGE_COUNT;
+        oledRunCol = 0;
+        oledRunEnd = SCREEN_WIDTH;
+        return true;
+    }
+
+    oledRunIsBitmap = false;
+    for (uint8_t page = 0; page < OLED_PAGE_COUNT; page++) {
+        if (oledTakeTextRun(page)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Forgets the run in progress. A chunk already on the bus cannot be recalled; what is drawn next overwrites it
+static void oledDropRun(void)
+{
+    oledRunActive = false;
+    oledRunIsBitmap = false;
+    if (!oledTransferPending) {
+        oledChunkLen = 0;
+        oledStartRefused = false;
+    }
+}
+
+static void oledAbortBitmap(void)
+{
+    oledBitmapPagesLeft = 0;
+    if (oledRunIsBitmap) {
+        oledDropRun();
+    }
+}
+
+// The chunk did not reach the display and its column pointer is unknown: redo the columns, address again
+static void oledChunkLost(void)
+{
+    oledChunkLen = 0;
+    if (!oledChunkIsCmd) {
+        if (oledRunIsBitmap) {
+            oledRle = oledRleAtChunkStart;
+            oledRunCol = oledChunkCol;
+            oledRunActive = true;
+        } else {
+            oledMarkDirty(oledRunPage, oledChunkCol, oledRunCol - 1);
+        }
+    }
+    oledRunNeedsAddress = true;
+    oledRetryAtUs = micros() + OLED_ERROR_BACKOFF_US;
+    oledBackoffActive = true;
+}
+
+static void oledBuildAddressChunk(void)
+{
+    const uint8_t pixelCol = oledRunCol + oledColumnOffset();
+    oledTxBuf[0] = 0xB0 + oledRunPage;                  // set page address
+    oledTxBuf[1] = 0x00 + (pixelCol & 0x0F);            // set low column address
+    oledTxBuf[2] = 0x10 + ((pixelCol >> 4) & 0x0F);     // set high column address
+    oledChunkLen = 3;
+    oledChunkIsCmd = true;
+    oledRunNeedsAddress = false;
+}
+
+static void oledBuildDataChunk(void)
+{
+    const uint8_t remaining = oledRunEnd - oledRunCol;
+    oledChunkLen = (remaining > OLED_TX_CHUNK_SIZE) ? OLED_TX_CHUNK_SIZE : remaining;
+    oledChunkIsCmd = false;
+    oledChunkCol = oledRunCol;
+    if (oledRunIsBitmap) {
+        oledRleAtChunkStart = oledRle;
+        for (uint8_t i = 0; i < oledChunkLen; i++) {
+            oledTxBuf[i] = oledRleNextByte(&oledRle);
+        }
+    } else {
+        oledRenderText(oledRunPage, oledRunCol, oledChunkLen);
+    }
+    oledRunCol += oledChunkLen;
+    if (oledRunCol >= oledRunEnd) {
+        oledRunActive = false;                          // the run is complete once this chunk is out
+    }
+}
+
+bool i2c_OLED_pump(void)
+{
+    if (!busDev) {
+        return false;
+    }
+
+    if (oledTransferPending) {
+        bool busError = false;
+        if (busIsBusy(busDev, &busError)) {
+            return true;                            // chunk still on the bus
+        }
+        oledTransferPending = false;
+        oledChunkLen = 0;
+        if (busError) {
+            oledChunkLost();
         }
     }
 
-    i2c_OLED_send_cmd(0x81);  // Setup CONTRAST CONTROL
-    i2c_OLED_send_cmd(200);   // Contrast value (1=dull, 255=very bright)
-    i2c_OLED_send_cmd(0xaf);  // display on
+    if (oledChunkLen == 0) {
+        // cmpTimeUs() is only good for about 35 minutes around the deadline, so a stale one must not be compared
+        if (oledBackoffActive) {
+            if (cmpTimeUs(micros(), oledRetryAtUs) < 0) {
+                return false;                       // backing off after a lost chunk, the rest waits
+            }
+            oledBackoffActive = false;
+        }
+
+        if (!oledRunActive) {
+            if (!oledTakeRun()) {
+                return false;
+            }
+            oledRunActive = true;
+        }
+
+        if (oledRunNeedsAddress) {
+            oledBuildAddressChunk();
+        } else {
+            oledBuildDataChunk();
+        }
+    }
+
+    // The chunk stays in the buffer until the bus takes it
+    oledTransferPending = busWriteBufStart(busDev, oledChunkIsCmd ? OLED_CONTROL_COMMANDS : OLED_CONTROL_DATA, oledTxBuf, oledChunkLen);
+    if (oledTransferPending) {
+        oledStartRefused = false;
+    } else if (!oledStartRefused) {
+        oledStartRefused = true;
+        oledRefusedSinceUs = micros();
+    } else if (cmpTimeUs(micros(), oledRefusedSinceUs) >= OLED_START_TIMEOUT_US) {
+        // A bus that stays held must not keep the pump, and the initialisation waiting on it, going for ever
+        oledStartRefused = false;
+        oledChunkLost();
+    }
+    return true;
+}
+
+bool i2c_OLED_isBusy(void)
+{
+    if (oledTransferPending || oledChunkLen > 0 || oledRunActive || oledBitmapPagesLeft > 0) {
+        return true;
+    }
+    for (uint8_t page = 0; page < OLED_PAGE_COUNT; page++) {
+        if (oledDirtyFirst[page] < SCREEN_WIDTH) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void i2c_OLED_show_bitmap(const uint8_t *rle, uint8_t startRow)
+{
+    if (startRow >= OLED_PAGE_COUNT) {
+        return;                                     // below the last page, nothing to draw on
+    }
+    if (rle[0] != SCREEN_WIDTH || rle[1] > SCREEN_HEIGHT) {
+        return;                                     // the pages are streamed as 128 columns each: any other size would not fit its data
+    }
+
+    oledAbortBitmap();
+    const uint8_t pages = rle[1] / 8;
+    for (uint8_t i = 0; i < pages; i++) {
+        // The bitmap replaces the page: text still to be sent there is dropped and its cells no longer show a known character
+        const uint8_t page = (startRow + i) % OLED_PAGE_COUNT;
+        memset(oledText[page], OLED_CELL_UNKNOWN, sizeof(oledText[page]));
+        oledMarkClean(page);
+        if (oledRunActive && oledRunPage == page) {
+            oledDropRun();
+        }
+    }
+    oledRle.next = rle + 2;
+    oledRle.count = 0;
+    oledBitmapPage = startRow;
+    oledBitmapPagesLeft = pages;
 }
 
 void i2c_OLED_clear_display_quick(void)
 {
-    uint8_t startCol = oledColumnOffset();
-
-    for (uint8_t page = 0; page < 8; page++) {
-        i2c_OLED_send_cmd(0xb0 + page);                      // set page address
-        i2c_OLED_send_cmd(0x00 + (startCol & 0x0f));         // set low col address
-        i2c_OLED_send_cmd(0x10 + ((startCol >> 4) & 0x0f)); // set high col address
-        for (uint8_t col = 0; col < 128; col++) {
-            i2c_OLED_send_byte(0x00);
-        }
+    oledAbortBitmap();
+    memset(oledText, ' ', sizeof(oledText));
+    for (uint8_t page = 0; page < OLED_PAGE_COUNT; page++) {
+        oledMarkDirty(page, 0, SCREEN_WIDTH - 1);   // the panel may hold anything, send the whole frame
     }
+}
+
+// Initialisation only, blocking: blanks the panel while it is switched off. False when the panel could not be blanked
+bool i2c_OLED_clear_display(void)
+{
+    static const uint8_t displayOff[] = { 0xA6, 0xAE, 0x40 };   // normal display, display off, start line 0
+    static const uint8_t displayOn[] = { 0x81, 200, 0xAF };     // contrast (1 = dull, 255 = very bright), display on
+
+    busWriteBuf(busDev, OLED_CONTROL_COMMANDS, displayOff, sizeof(displayOff));
+    i2c_OLED_clear_display_quick();
+    while (i2c_OLED_pump()) {
+    }
+    // The pump also stops when it backs off after a lost chunk or a held bus. Waiting that out would block the caller for too
+    // long, so the panel stays switched off rather than showing whatever it holds
+    if (i2c_OLED_isBusy()) {
+        return false;
+    }
+    return busWriteBuf(busDev, OLED_CONTROL_COMMANDS, displayOn, sizeof(displayOn));
 }
 
 void i2c_OLED_set_xy(uint8_t col, uint8_t row)
 {
-    uint8_t pixelCol = CHARACTER_WIDTH_TOTAL * col + oledColumnOffset();
-    i2c_OLED_send_cmd(0xb0 + row);                           // set page address
-    i2c_OLED_send_cmd(0x00 + (pixelCol & 0x0f));             // set low col address
-    i2c_OLED_send_cmd(0x10 + ((pixelCol >> 4) & 0x0f));     // set high col address
+    oledCursorRow = row;
+    oledCursorCell = col;
 }
 
 void i2c_OLED_set_line(uint8_t row)
 {
-    uint8_t startCol = oledColumnOffset();
-    i2c_OLED_send_cmd(0xb0 + row);                           // set page address
-    i2c_OLED_send_cmd(0x00 + (startCol & 0x0f));             // set low col address
-    i2c_OLED_send_cmd(0x10 + ((startCol >> 4) & 0x0f));     // set high col address
+    oledCursorRow = row;
+    oledCursorCell = 0;
 }
 
 void i2c_OLED_send_char(unsigned char ascii)
 {
-    unsigned char i;
-    uint8_t buffer;
-    for (i = 0; i < 5; i++) {
-        buffer = multiWiiFont[ascii - 32][i];
-        buffer ^= CHAR_FORMAT;  // apply
-        i2c_OLED_send_byte(buffer);
+    if (oledCursorRow >= OLED_PAGE_COUNT || oledCursorCell >= SCREEN_CHARACTER_COLUMN_COUNT) {
+        return;                                     // below the last page or right of the last cell: clipped
     }
-    i2c_OLED_send_byte(CHAR_FORMAT);    // the gap
+
+    const uint8_t code = oledHasGlyph(ascii) ? ascii : ' ';
+    uint8_t *cell = &oledText[oledCursorRow][oledCursorCell];
+    const uint8_t firstCol = oledCursorCell * CHARACTER_WIDTH_TOTAL;
+    if (*cell == OLED_CELL_UNKNOWN) {
+        oledMarkDirty(oledCursorRow, firstCol, firstCol + CHARACTER_WIDTH_TOTAL - 1);
+    } else if (*cell != code) {
+        // Only the columns in which the two glyphs differ have to be sent
+        const uint8_t *was = oledGlyph(*cell);
+        const uint8_t *now = oledGlyph(code);
+        for (uint8_t i = 0; i < FONT_WIDTH; i++) {
+            if (was[i] != now[i]) {
+                oledMarkDirty(oledCursorRow, firstCol + i, firstCol + i);
+            }
+        }
+    }
+    *cell = code;
+    oledCursorCell++;
 }
 
 void i2c_OLED_send_string(const char *string)
@@ -358,6 +683,24 @@ static oledControllerType_e detectOledController(void)
 */
 bool ug2864hsweg01InitI2C(void)
 {
+    // Sent as one blocking write: the display has to be ready before anything is drawn on it
+    static const uint8_t initCommands[] = {
+        0xD4, 0x80,     // Set Display Clock Divide Ratio / OSC Frequency
+        0xA8, 0x3F,     // Set Multiplex Ratio for 128x64 (64-1)
+        0xD3, 0x00,     // Set Display Offset
+        0x40,           // Set Display Start Line
+        0x8D, 0x14,     // Set Charge Pump (0x10 External, 0x14 Internal DC/DC)
+        0xA1,           // Set Segment Re-Map
+        0xC8,           // Set Com Output Scan Direction
+        0xDA, 0x12,     // Set COM Hardware Configuration
+        0x81, 0xCF,     // Set Contrast
+        0xD9, 0xF1,     // Set Pre-Charge Period (0x22 External, 0xF1 Internal)
+        0xDB, 0x40,     // Set VCOMH Deselect Level
+        0xA4,           // Set all pixels OFF
+        0xA6,           // Set display not inverted
+        0xAF,           // Set display On
+    };
+
     busDev = busDeviceInit(BUSTYPE_I2C, DEVHW_UG2864, 0, OWNER_OLED_DISPLAY);
 
     if (!busDev) {
@@ -365,40 +708,28 @@ bool ug2864hsweg01InitI2C(void)
         return false;
     }
 
+    oledResetState();
+
     // Detect the OLED controller type before initialization
     detectedController = detectOledController();
 
-    // Set display OFF
-    if (!i2c_OLED_send_cmd(0xAE)) {
+    // Display OFF, sent on its own: its acknowledge tells whether a display is present at all
+    if (!busWrite(busDev, 0x80, 0xAE)) {
         LOG_ERROR(SYSTEM, "OLED: Failed to send display OFF command");
         return false;
     }
 
-    i2c_OLED_send_cmd(0xD4); // Set Display Clock Divide Ratio / OSC Frequency
-    i2c_OLED_send_cmd(0x80); // Display Clock Divide Ratio / OSC Frequency
-    i2c_OLED_send_cmd(0xA8); // Set Multiplex Ratio
-    i2c_OLED_send_cmd(0x3F); // Multiplex Ratio for 128x64 (64-1)
-    i2c_OLED_send_cmd(0xD3); // Set Display Offset
-    i2c_OLED_send_cmd(0x00); // Display Offset
-    i2c_OLED_send_cmd(0x40); // Set Display Start Line
-    i2c_OLED_send_cmd(0x8D); // Set Charge Pump
-    i2c_OLED_send_cmd(0x14); // Charge Pump (0x10 External, 0x14 Internal DC/DC)
+    if (!busWriteBuf(busDev, OLED_CONTROL_COMMANDS, initCommands, sizeof(initCommands))) {
+        LOG_ERROR(SYSTEM, "OLED: Failed to send the init sequence");
+        return false;
+    }
 
-    i2c_OLED_send_cmd(0xA1); // Set Segment Re-Map
-    i2c_OLED_send_cmd(0xC8); // Set Com Output Scan Direction
-    i2c_OLED_send_cmd(0xDA); // Set COM Hardware Configuration
-    i2c_OLED_send_cmd(0x12); // COM Hardware Configuration
-    i2c_OLED_send_cmd(0x81); // Set Contrast
-    i2c_OLED_send_cmd(0xCF); // Contrast
-    i2c_OLED_send_cmd(0xD9); // Set Pre-Charge Period
-    i2c_OLED_send_cmd(0xF1); // Set Pre-Charge Period (0x22 External, 0xF1 Internal)
-    i2c_OLED_send_cmd(0xDB); // Set VCOMH Deselect Level
-    i2c_OLED_send_cmd(0x40); // VCOMH Deselect Level
-    i2c_OLED_send_cmd(0xA4); // Set all pixels OFF
-    i2c_OLED_send_cmd(0xA6); // Set display not inverted
-    i2c_OLED_send_cmd(0xAF); // Set display On
-
-    i2c_OLED_clear_display();
+    // The panel is blank and switched on when this succeeds
+    if (!i2c_OLED_clear_display()) {
+        LOG_ERROR(SYSTEM, "OLED: Failed to clear the display");
+        oledResetState();       // nothing is left for the pump to send to a display reported as absent
+        return false;
+    }
 
     return true;
 }
