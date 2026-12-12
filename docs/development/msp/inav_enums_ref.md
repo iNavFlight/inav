@@ -157,6 +157,8 @@
 - [HardwareMotorTypes_e](#enum-hardwaremotortypes_e)
 - [hardwareSensorStatus_e](#enum-hardwaresensorstatus_e)
 - [headTrackerDevType_e](#enum-headtrackerdevtype_e)
+- [headTrackerSbusAxis_e](#enum-headtrackersbusaxis_e)
+- [headTrackerSbusConfigError_e](#enum-headtrackersbusconfigerror_e)
 - [hottEamAlarm1Flag_e](#enum-hotteamalarm1flag_e)
 - [hottEamAlarm2Flag_e](#enum-hotteamalarm2flag_e)
 - [hottState_e](#enum-hottstate_e)
@@ -2883,6 +2885,28 @@
 | `HEADTRACKER_SBUS` | 3 |  |
 | `HEADTRACKER_RX_CHANNELS` | 4 |  |
 | `HEADTRACKER_UNKNOWN` | 255 |  |
+
+---
+## <a id="enum-headtrackersbusaxis_e"></a>`headTrackerSbusAxis_e`
+
+> Source: src/main/io/headtracker_sbus.h
+
+| Enumerator | Value | Condition |
+|---|---:|---|
+| `HEADTRACKER_SBUS_AXIS_PAN` | 0 |  |
+| `HEADTRACKER_SBUS_AXIS_TILT` | 1 |  |
+| `HEADTRACKER_SBUS_AXIS_ROLL` | 2 |  |
+| `HEADTRACKER_SBUS_AXIS_COUNT` | 3 |  |
+
+---
+## <a id="enum-headtrackersbusconfigerror_e"></a>`headTrackerSbusConfigError_e`
+
+> Source: src/main/io/headtracker_sbus.h
+
+| Enumerator | Value | Condition |
+|---|---:|---|
+| `HEADTRACKER_SBUS_ERROR_NONE` | 0 |  |
+| `HEADTRACKER_SBUS_ERROR_CHANNEL_ABOVE_16` | 1 |  |
 
 ---
 ## <a id="enum-hotteamalarm1flag_e"></a>`hottEamAlarm1Flag_e`

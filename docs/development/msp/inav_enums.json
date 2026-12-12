@@ -1762,6 +1762,18 @@
             "HEADTRACKER_RX_CHANNELS": "4",
             "HEADTRACKER_UNKNOWN": "255"
         },
+        "headTrackerSbusAxis_e": {
+            "_source": "inav/src/main/io/headtracker_sbus.h",
+            "HEADTRACKER_SBUS_AXIS_PAN": "0",
+            "HEADTRACKER_SBUS_AXIS_TILT": "1",
+            "HEADTRACKER_SBUS_AXIS_ROLL": "2",
+            "HEADTRACKER_SBUS_AXIS_COUNT": "3"
+        },
+        "headTrackerSbusConfigError_e": {
+            "_source": "inav/src/main/io/headtracker_sbus.h",
+            "HEADTRACKER_SBUS_ERROR_NONE": "0",
+            "HEADTRACKER_SBUS_ERROR_CHANNEL_ABOVE_16": "1"
+        },
         "hottEamAlarm1Flag_e": {
             "_source": "inav/src/main/telemetry/hott.h",
             "HOTT_EAM_ALARM1_FLAG_NONE": "0",
