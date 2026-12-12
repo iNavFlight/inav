@@ -57,9 +57,7 @@
 
 #include "msp/msp_serial.h"
 
-#ifdef USE_TELEMETRY
 #include "telemetry/telemetry.h"
-#endif
 
 static serialPortUsage_t serialPortUsageList[SERIAL_PORT_COUNT];
 
@@ -296,10 +294,8 @@ bool isSerialConfigValid(const serialConfig_t *serialConfigToCheck)
 
             if ((portConfig->functionMask & FUNCTION_MSP) && (portConfig->functionMask & ALL_FUNCTIONS_SHARABLE_WITH_MSP)) {
                 // MSP & telemetry
-#ifdef USE_TELEMETRY
             } else if (telemetryCheckRxPortShared(portConfig)) {
                 // serial RX & telemetry
-#endif
             } else {
                 // some other combination
                 return false;

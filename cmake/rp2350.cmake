@@ -225,6 +225,7 @@ set(PICO_SDK_INCLUDE_DIRS
 
 set(RP2350_DEFINITIONS
     RP2350
+    SERVO_TESTER_UNSUPPORTED
     PICO_RP2350=1
     PICO_RP2350A=1
     PICO_32BIT=1
@@ -282,6 +283,17 @@ function(target_rp2350 name)
         return()
     endif()
 
+    # pwm_output_rp2350.c has no tester path
+    if(NOT SERVO_TESTER STREQUAL "OFF")
+        set(refusal "${name}: no servo tester for the RP2350, not built with SERVO_TESTER=${SERVO_TESTER}")
+        message("-- ${refusal}")
+        add_custom_target(${name}
+            COMMAND ${CMAKE_COMMAND} -E echo "${refusal}"
+            COMMAND ${CMAKE_COMMAND} -E false
+            VERBATIM)
+        return()
+    endif()
+
     exclude(COMMON_SRC "${RP2350_COMMON_SRC_EXCLUDES}")
 
     set(target_sources)
@@ -310,7 +322,7 @@ function(target_rp2350 name)
     endif()
 
     string(TOLOWER ${PROJECT_NAME} lowercase_project_name)
-    set(binary_name ${lowercase_project_name}_${FIRMWARE_VERSION}_${name})
+    set(binary_name ${lowercase_project_name}${FIRMWARE_VARIANT}_${FIRMWARE_VERSION}_${name})
     if(DEFINED BUILD_SUFFIX AND NOT "" STREQUAL "${BUILD_SUFFIX}")
         set(binary_name "${binary_name}_${BUILD_SUFFIX}")
     endif()

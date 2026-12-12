@@ -298,6 +298,11 @@ function(target_stm32)
     )
     set(name ${args_NAME})
 
+    if(SERVO_TESTER STREQUAL "ONLY")
+        # Its update path needs the storage this variant leaves out
+        set(args_BOOTLOADER FALSE)
+    endif()
+
     if (args_HSE_MHZ)
         set(hse_mhz ${args_HSE_MHZ})
     else()
@@ -354,7 +359,7 @@ function(target_stm32)
     endif()
 
     string(TOLOWER ${PROJECT_NAME} lowercase_project_name)
-    set(binary_name ${lowercase_project_name}_${FIRMWARE_VERSION}_${name})
+    set(binary_name ${lowercase_project_name}${FIRMWARE_VARIANT}_${FIRMWARE_VERSION}_${name})
     if(DEFINED BUILD_SUFFIX AND NOT "" STREQUAL "${BUILD_SUFFIX}")
         set(binary_name "${binary_name}_${BUILD_SUFFIX}")
     endif()

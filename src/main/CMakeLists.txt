@@ -370,6 +370,8 @@ main_sources(COMMON_SRC
     flight/rth_estimator.h
     flight/servos.c
     flight/servos.h
+    flight/servo_tester.c
+    flight/servo_tester.h
     flight/mixer_profile.c
     flight/mixer_profile.h
     flight/wind_estimator.c
@@ -718,5 +720,9 @@ main_sources(COMMON_SRC
 )
 
 list(APPEND COMMON_SRC ${DSDLC_GENERATED_SRC})
+
+if(SERVO_TESTER STREQUAL "ONLY")
+    list(TRANSFORM COMMON_SRC REPLACE "/fc/cli\\.c$" "/fc/cli_servo_tester.c")
+endif()
 
 add_subdirectory(target)

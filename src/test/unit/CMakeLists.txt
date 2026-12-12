@@ -230,6 +230,13 @@ set_property(SOURCE pitotmeter_failed_hw_validity_unittest.cc PROPERTY definitio
 set_property(SOURCE servos_swap_roll_yaw_unittest.cc PROPERTY depends
     "flight/servos.c" "common/maths.c" "common/filter.c" "common/lulu.c" "programming/logic_condition.c")
 
+set_property(SOURCE servo_tester_unittest.cc PROPERTY depends "flight/servo_tester.c")
+set_property(SOURCE servo_tester_unittest.cc PROPERTY definitions USE_SERVO_TESTER)
+
+set_property(SOURCE servo_tester_only_unittest.cc PROPERTY depends
+    "flight/servo_tester.c" "config/config_eeprom.c" "common/crc.c" "common/streambuf.c")
+set_property(SOURCE servo_tester_only_unittest.cc PROPERTY definitions USE_SERVO_TESTER SERVO_TESTER_ONLY)
+
 function(unit_test src)
     get_filename_component(basename ${src} NAME)
     string(REPLACE ".cc" "" name ${basename} )

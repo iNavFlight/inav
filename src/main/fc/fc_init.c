@@ -98,6 +98,7 @@
 #include "flight/power_limits.h"
 #include "flight/rpm_filter.h"
 #include "flight/servos.h"
+#include "flight/servo_tester.h"
 #include "flight/ez_tune.h"
 
 #include "io/asyncfatfs/asyncfatfs.h"
@@ -360,6 +361,11 @@ void init(void)
     gvInit();
 #endif
 
+#ifdef USE_SERVO_TESTER
+    // Before the outputs are set up, which depend on it
+    servoTesterCheckBootRequest();
+#endif
+
     // Initialize servo and motor mixers
     // This needs to be called early to set up platform type correctly and count required motors & servos
     mixerConfigInit();
@@ -409,6 +415,9 @@ void init(void)
         srxl2MotorSetTelemetryRate(motorConfig()->srxl2TelemetryRate);
     }
 #endif
+#endif
+#ifdef USE_SERVO_TESTER
+    servoTesterInit();
 #endif
     systemState |= SYSTEM_STATE_MOTORS_READY;
 

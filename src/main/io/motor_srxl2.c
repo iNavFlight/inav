@@ -757,7 +757,8 @@ void srxl2MotorSetTelemetryRate(srxl2TelemetryRate_e rate)
  * phases commands full throttle with the aircraft disarmed. */
 static srxl2CalResult_e srxl2CalCommonChecks(void)
 {
-    if (ARMING_FLAG(ARMED)) {
+    // The servo tester promises that no motor moves
+    if (ARMING_FLAG(ARMED | ARMING_DISABLED_SERVO_TESTER)) {
         return SRXL2_CAL_REJECT_ARMED;
     }
     if (escCount == 0) {

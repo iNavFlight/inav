@@ -934,6 +934,8 @@ static const char * osdArmingDisabledReasonMessage(void)
             return OSD_MESSAGE_STR(OSD_MSG_NO_PREARM);
         case ARMING_DISABLED_DSHOT_BEEPER:
             return OSD_MESSAGE_STR(OSD_MSG_DSHOT_BEEPER);
+        case ARMING_DISABLED_SERVO_TESTER:
+            return OSD_MESSAGE_STR(OSD_MSG_SERVO_TESTER);
 
         case ARMING_DISABLED_GEOZONE:
 #ifdef USE_GEOZONE
@@ -6597,8 +6599,8 @@ void osdEraseCustomItem(uint8_t item){
 
 }
 
-#endif // OSD
-
 unsigned getCurrentLayout(void){
     return(currentLayout);
 }
+
+#endif // OSD
