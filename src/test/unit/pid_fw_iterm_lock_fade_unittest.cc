@@ -60,6 +60,9 @@ extern "C" {
 // Test-controlled inputs
 static float g_airspeedCmS = 0.0f;
 static bool g_pitotValid = true;
+static bool g_angleOverride = false;
+static bool g_rateOverride = false;
+static float g_overrideRate = 0.0f;
 
 extern "C" {
     // Globals normally provided by other translation units
@@ -94,8 +97,8 @@ extern "C" {
     rollPitchStatus_e calculateRollPitchCenterStatus(void) { return CENTERED; }
     float getEstimatedActualVelocity(int) { return 0.0f; }
     float getFlightAxisAngleOverride(uint8_t, float angle) { return angle; }
-    float getFlightAxisRateOverride(uint8_t, float rate) { return rate; }
-    bool isFlightAxisAngleOverrideActive(uint8_t) { return false; }
+    float getFlightAxisRateOverride(uint8_t, float rate) { return g_rateOverride ? g_overrideRate : rate; }
+    bool isFlightAxisAngleOverrideActive(uint8_t) { return g_angleOverride; }
     int16_t getRcCommandOverride(int16_t command[], uint8_t axis) { return command[axis]; }
     uint32_t getLooptime(void) { return 1000; }
     uint16_t getMaxThrottle(void) { return 2000; }
@@ -152,6 +155,9 @@ protected:
         pidProfile_Storage[0] = pgResetTemplate_pidProfile;
         pidProfile_ProfileCurrent = &pidProfile_Storage[0];
         flightModeFlags = 0;
+        rcCommand[FD_PITCH] = 0;
+        g_angleOverride = false;
+        g_rateOverride = false;
     }
 
     void run(float seconds, int axis = FD_PITCH)
@@ -223,6 +229,51 @@ TEST_F(PidFwItermLockFadeTest, YawTrimIsKeptInATurn)
     testPidFwSetAxis(FD_YAW, KP, KI, KFF, 40.0f, -25.0f, -25.0f);
     run(2.0f, FD_YAW);
     EXPECT_FLOAT_EQ(40.0f, testPidFwGetIterm(FD_YAW));
+}
+
+// In ANGLE the level loop asks a big rate for an attitude error: with the stick centred that is no input to hold the
+// I-term for, or a trim the aircraft cannot fly without never builds (stuck 16 degrees nose up in SITL)
+TEST_F(PidFwItermLockFadeTest, AngleCorrectionLetsTheItermBuild)
+{
+    flightModeFlags = ANGLE_MODE;
+    testPidFwSetAxis(FD_PITCH, KP, KI, KFF, 0.0f, 0.0f, -40.0f);
+    run(1.0f);
+    EXPECT_GT(testPidFwGetAttenuationI(FD_PITCH), 0.1f);
+    EXPECT_LT(testPidFwGetIterm(FD_PITCH), -12.0f);
+}
+
+// The stick still counts in ANGLE: a full pull holds the I-term as in the rate modes
+TEST_F(PidFwItermLockFadeTest, AngleStickStillHoldsTheIterm)
+{
+    flightModeFlags = ANGLE_MODE;
+    rcCommand[FD_PITCH] = -500;
+    testPidFwSetAxis(FD_PITCH, KP, KI, KFF, 0.0f, 0.0f, -40.0f);
+    run(1.0f);
+    EXPECT_NEAR(0.0f, testPidFwGetAttenuationI(FD_PITCH), 1e-3f);
+    EXPECT_FLOAT_EQ(0.0f, testPidFwGetIterm(FD_PITCH));
+}
+
+// An angle override takes its target from the logic conditions, not from the stick: the rate target still counts
+TEST_F(PidFwItermLockFadeTest, AngleOverrideKeepsTheRateTarget)
+{
+    flightModeFlags = ANGLE_MODE;
+    g_angleOverride = true;
+    testPidFwSetAxis(FD_PITCH, KP, KI, KFF, 0.0f, 0.0f, -40.0f);
+    run(1.0f);
+    EXPECT_NEAR(0.0f, testPidFwGetAttenuationI(FD_PITCH), 1e-3f);
+    EXPECT_FLOAT_EQ(0.0f, testPidFwGetIterm(FD_PITCH));
+}
+
+// So does a rate override, which replaces the level loop's target with its own
+TEST_F(PidFwItermLockFadeTest, RateOverrideKeepsTheRateTarget)
+{
+    flightModeFlags = ANGLE_MODE;
+    g_rateOverride = true;
+    g_overrideRate = -40.0f;
+    testPidFwSetAxis(FD_PITCH, KP, KI, KFF, 0.0f, 0.0f, 0.0f);
+    run(1.0f);
+    EXPECT_NEAR(0.0f, testPidFwGetAttenuationI(FD_PITCH), 1e-3f);
+    EXPECT_FLOAT_EQ(0.0f, testPidFwGetIterm(FD_PITCH));
 }
 
 }  // namespace
