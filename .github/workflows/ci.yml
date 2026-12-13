@@ -104,6 +104,13 @@ jobs:
             exit 0
           fi
 
+          # The SITL is not an ARM target: this job's toolchain can't build it, its own jobs do
+          if grep -q 'target_sitl' "$CMAKE"; then
+            echo "SITL is not a hardware target: full build"
+            echo "single_target=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+
           TARGET_NAMES=$(grep -oP '(?<=\()[^)]+' "$CMAKE" | tr '\n' ' ' | xargs)
           if [ -z "$TARGET_NAMES" ]; then
             echo "No target names in CMakeLists.txt — full build required"
