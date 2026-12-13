@@ -105,7 +105,7 @@ jobs:
           fi
 
           # The SITL is not an ARM target: this job's toolchain can't build it, its own jobs do
-          if grep -q 'target_sitl' "$CMAKE"; then
+          if [ "$TARGET_DIR" = SITL ]; then
             echo "SITL is not a hardware target: full build"
             echo "single_target=false" >> $GITHUB_OUTPUT
             exit 0
