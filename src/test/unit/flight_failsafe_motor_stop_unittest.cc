@@ -152,6 +152,21 @@ TEST(FailsafeMotorStopTest, WaitingForLaunchStillDisarms)
     EXPECT_FALSE(ARMING_FLAG(ARMED));
 }
 
+// Navigation also sets NAV_MOTOR_STOP_OR_IDLE outside launch and soaring, for
+// example on the final stage of a fixed-wing landing. Those keep the shortcut.
+TEST(FailsafeMotorStopTest, OtherMotorStopStillDisarms)
+{
+    resetAll();
+    ENABLE_FLIGHT_MODE(NAV_RTH_MODE);
+    ENABLE_STATE(NAV_MOTOR_STOP_OR_IDLE); // e.g. fixed-wing landing below nav_land_slowdown_minalt
+
+    loseRxLink();
+
+    EXPECT_EQ(1, disarmCalls);
+    EXPECT_EQ(0, forcedRthCalls);
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+}
+
 TEST(FailsafeMotorStopTest, NoMotorStopRunsConfiguredProcedure)
 {
     resetAll();
