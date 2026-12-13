@@ -24,7 +24,9 @@
  * measurement right after it read the result of the previous one, wait for
  * the measurement at the regular task period and start over after a bus
  * error. The start sequence clears the interrupt, so a result left latched by
- * a failed cycle is never taken for the result of the next shot.
+ * a failed cycle is never taken for the result of the next shot. A refused
+ * start is retried, but the driver asks the bus about it: a bus that stays
+ * refused ends as a hardware failure once the bus driver records one.
  */
 
 #include <cstdint>
@@ -69,6 +71,7 @@ static bool fakeBusTaken;                   // another device holds the bus: sta
 static int fakeBusyPolls;                   // busIsBusy() reports the transfer on the bus this many more times
 static bool fakeTransferPending;
 static bool fakeTransferFails;              // the pending transfer ends with a bus error
+static bool fakeRecordedFailure;            // outcome the bus driver holds for this device: its last transfer, or a held bus
 static uint8_t *fakeReadBuffer;
 static uint8_t fakeReadReg;
 static uint8_t fakeReadLength;
@@ -159,13 +162,18 @@ extern "C" {
     bool busIsBusy(const busDevice_t *dev, bool *error)
     {
         EXPECT_EQ(&fakeBusDevice, dev);
-        EXPECT_TRUE(fakeTransferPending);       // the driver only asks about a transfer it started
         *error = false;
+        if (!fakeTransferPending) {
+            // Nothing of this device on the bus: the recorded outcome, as the I2C drivers report it
+            *error = fakeRecordedFailure;
+            return false;
+        }
         if (fakeBusyPolls > 0) {
             fakeBusyPolls--;
             return true;
         }
         fakeTransferPending = false;
+        fakeRecordedFailure = fakeTransferFails;
         if (fakeTransferFails) {
             fakeTransferFails = false;
             *error = true;
@@ -214,6 +222,7 @@ protected:
         fakeBusyPolls = 0;
         fakeTransferPending = false;
         fakeTransferFails = false;
+        fakeRecordedFailure = false;
         fakeMillis = 1000;
         fakePage = 0;
         statusAfterStart = 0x00;
@@ -311,10 +320,12 @@ TEST_F(Vl53l0xAsync, RefusedStartIsRetriedWithTheSameStep)
     ASSERT_EQ(3u, started.size());
 
     fakeBusTaken = true;
-    dev.update(&dev);
-    dev.update(&dev);
-    EXPECT_EQ(3u, started.size());
-    EXPECT_TRUE(dev.updatePending);
+    for (int i = 0; i < 50; i++) {              // contention alone never turns into a failure
+        dev.update(&dev);
+        EXPECT_EQ(3u, started.size());
+        EXPECT_TRUE(dev.updatePending);
+        EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, dev.read(&dev));
+    }
 
     fakeBusTaken = false;
     dev.update(&dev);
@@ -471,6 +482,48 @@ TEST_F(Vl53l0xAsync, FailedStatusReadDoesNotDeliverTheOldRange)
     finishMeasurement();                        // the abandoned shot
     runUntilIdle();
     EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, dev.read(&dev));
+
+    setRangeMm(2000);
+    finishMeasurement();
+    runUntilIdle();
+    EXPECT_EQ(200, dev.read(&dev));
+}
+
+// A held bus refuses every start with nothing of ours on it. The bus driver gives up on it after its own timeout and
+// records the failure for the device; the driver has to pick that up, or it would report "no new data" for ever.
+TEST_F(Vl53l0xAsync, HeldBusIsReportedAsHardwareFailure)
+{
+    runUntilIdle();
+    finishMeasurement();
+    runUntilIdle();
+    EXPECT_EQ(123, dev.read(&dev));
+    const size_t before = started.size();
+
+    fakeMillis += 33;
+    fakeBusTaken = true;
+    for (int i = 0; i < 5; i++) {               // still looks like contention
+        dev.update(&dev);
+        EXPECT_TRUE(dev.updatePending);
+        EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, dev.read(&dev));
+    }
+
+    fakeRecordedFailure = true;                 // the bus driver reinitialised the peripheral and gave up
+    dev.update(&dev);
+    EXPECT_FALSE(dev.updatePending);            // the next try waits for the regular period
+    EXPECT_EQ(RANGEFINDER_HARDWARE_FAILURE, dev.read(&dev));
+
+    for (int i = 0; i < 5; i++) {               // and it stays that way while the bus is held
+        fakeMillis += 33;
+        runUntilIdle();
+        EXPECT_EQ(RANGEFINDER_HARDWARE_FAILURE, dev.read(&dev));
+    }
+    EXPECT_EQ(before, started.size());
+
+    fakeBusTaken = false;                       // the bus is back: a whole new cycle
+    fakeMillis += 33;
+    runUntilIdle();
+    ASSERT_EQ(before + START_BURST, started.size());
+    EXPECT_TRUE(startSequence[0] == started[before]);
 
     setRangeMm(2000);
     finishMeasurement();

@@ -277,6 +277,7 @@ static const struct {
 // State of the non-blocking measurement cycle
 static bool transferPending = false;    // a transfer of the current step is on the bus
 static bool stepIssued = false;         // the current step started its transfer, the next update evaluates it
+static bool startRefused = false;       // the bus refused the start of the current step, the next update asks the bus why
 static uint8_t startIndex = 0;          // next entry of startSequence to write
 
 // Targets of the non-blocking reads, filled by the bus driver in the background
@@ -837,6 +838,7 @@ static void vl53l0x_Init(rangefinderDev_t * rangefinder)
     measSteps = MEASUREMENT_START;
     transferPending = false;
     stepIssued = false;
+    startRefused = false;
     startIndex = 0;
 
     // During init set timeout to a higher value
@@ -1061,7 +1063,9 @@ static bool measurementStep(busDevice_t * busDev)
         return false;
     }
 
-    if (transferPending) {
+    // A refused start is asked about as well: the bus driver that gave up on a held bus records the failure for this
+    // device, and busIsBusy() is the only place it shows. Plain contention reports no error and the start is retried.
+    if (transferPending || startRefused) {
         bool busError = false;
 
         if (busIsBusy(busDev, &busError)) {
@@ -1069,6 +1073,7 @@ static bool measurementStep(busDevice_t * busDev)
         }
 
         transferPending = false;
+        startRefused = false;
         isResponding = !busError;
 
         if (busError) {
@@ -1090,6 +1095,8 @@ static bool measurementStep(busDevice_t * busDev)
                 if (busWriteStart(busDev, startSequence[startIndex].reg, value)) {
                     startIndex++;
                     transferPending = true;
+                } else {
+                    startRefused = true;
                 }
                 return true;
             }
@@ -1104,6 +1111,7 @@ static bool measurementStep(busDevice_t * busDev)
             if (!stepIssued) {
                 transferPending = busReadBufStart(busDev, VL53L0X_REG_SYSRANGE_START, &regByte, 1);
                 stepIssued = transferPending;
+                startRefused = !transferPending;
                 return true;
             }
             stepIssued = false;
@@ -1125,6 +1133,7 @@ static bool measurementStep(busDevice_t * busDev)
             if (!stepIssued) {
                 transferPending = busReadBufStart(busDev, VL53L0X_REG_RESULT_INTERRUPT_STATUS, &regByte, 1);
                 stepIssued = transferPending;
+                startRefused = !transferPending;
                 return true;
             }
             stepIssued = false;
@@ -1144,6 +1153,7 @@ static bool measurementStep(busDevice_t * busDev)
             if (!stepIssued) {
                 transferPending = busReadBufStart(busDev, VL53L0X_REG_RESULT_RANGE_STATUS + 10, rangeResult, sizeof(rangeResult));
                 stepIssued = transferPending;
+                startRefused = !transferPending;
                 return true;
             }
             stepIssued = false;

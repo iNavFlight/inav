@@ -199,7 +199,9 @@ Converted so far:
   the same burst of calls, so the regular period that follows is the time the
   sensor needs to measure and not an idle wait. A start refused because
   another device holds the bus is retried on the next call with the same
-  step. A failed transfer (NACK, bus error) reports
+  step; the driver asks `busIsBusy()` first, so a bus that the I2C driver
+  gave up on (see the held bus above) ends as a failed transfer instead of
+  being retried for ever. A failed transfer (NACK, bus error) reports
   `RANGEFINDER_HARDWARE_FAILURE` and starts the cycle over on the next
   period. A measurement that is not ready within 100 ms is started again.
   Detection and the initialisation with its reference calibrations stay
@@ -215,6 +217,11 @@ Converted so far:
 1. Replace the bus access in the periodic measurement path with a static
    buffer and a `busReadBufStart()` / `busWriteStart()` call. Return "busy"
    to the caller when the start call refuses, and try again on the next run.
+   A refused start says only "not now": before the retry ask
+   `busIsBusy(dev, &error)` as well. It reports no error while another
+   device merely has the bus, and the failure the I2C driver recorded for
+   this device once it gave up on a held bus. A driver that skips the
+   question retries for ever and never reports the sensor as failed.
 2. Pick up the result on a later run: `busIsBusy(dev, &error)` is `false`
    once the transfer is over, `error` says whether the buffer is valid.
 3. Keep the parse step free of bus access.
