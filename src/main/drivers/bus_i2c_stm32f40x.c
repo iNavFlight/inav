@@ -346,29 +346,6 @@ static bool i2cTransferStuck(i2cBusState_t *state)
     return state->stuckUs >= I2C_TIMEOUT;
 }
 
-// Reset the peripheral after a transfer that did not complete and record the failure for the transfer's owner
-static void i2cRecoverStuckTransfer(I2CDevice device)
-{
-    const uint8_t stuckAddr = busState[device].addr >> 1;      // i2cInit() clears the state
-
-    i2cHandleHardwareFailure(device);
-    busState[device].error = true;
-    i2cAddrResultSet(&busAddrResults[device], stuckAddr, true);
-}
-
-// Bring the bus up to date before it is used or looked at: a reset left behind by a handler, then a transfer that made
-// no progress for I2C_TIMEOUT. A refused start counts as a look too, so the clients waiting for the bus time a stuck
-// transfer out even when its owner looks at it seldom
-static void i2cServiceBus(I2CDevice device)
-{
-    i2cServiceReset(device);
-
-    if (busState[device].busy && i2cTransferStuck(&busState[device])) {
-        // No progress within the timeout, the transfer is stuck - reset the peripheral
-        i2cRecoverStuckTransfer(device);
-    }
-}
-
 // Set up and start a transfer. Returns false if the bus is busy or the peripheral failed to start.
 static bool i2cStartTransfer(I2CDevice device, uint8_t addr, uint8_t reg, bool allowRawAccess, bool reading, uint8_t len, uint8_t *readBuf, const uint8_t *writeBuf)
 {
@@ -379,7 +356,7 @@ static bool i2cStartTransfer(I2CDevice device, uint8_t addr, uint8_t reg, bool a
     i2cBusState_t *state = &busState[device];
     I2C_TypeDef *I2Cx = i2cHardwareMap[device].dev;
 
-    i2cServiceBus(device);
+    i2cServiceReset(device);
 
     if (!state->initialized || state->busy) {
         return false;
@@ -425,6 +402,16 @@ static bool i2cStartTransfer(I2CDevice device, uint8_t addr, uint8_t reg, bool a
     return true;
 }
 
+// Reset the peripheral after a transfer that did not complete and record the failure for the transfer's owner
+static void i2cRecoverStuckTransfer(I2CDevice device)
+{
+    const uint8_t stuckAddr = busState[device].addr >> 1;      // i2cInit() clears the state
+
+    i2cHandleHardwareFailure(device);
+    busState[device].error = true;
+    i2cAddrResultSet(&busAddrResults[device], stuckAddr, true);
+}
+
 // Block until the bus is idle. Returns false if the transfer in progress had to be aborted.
 static bool i2cWaitForIdle(I2CDevice device)
 {
@@ -451,7 +438,12 @@ bool i2cBusy(I2CDevice device, uint8_t addr_, bool *error)
 
     i2cBusState_t *state = &busState[device];
 
-    i2cServiceBus(device);
+    i2cServiceReset(device);
+
+    if (state->busy && i2cTransferStuck(state)) {
+        // No progress within the timeout, the transfer is stuck - reset the peripheral
+        i2cRecoverStuckTransfer(device);
+    }
 
     // Only the owner of the transfer on the bus is pending, everybody else gets the outcome of their own last transfer
     const bool pending = state->busy && (state->addr >> 1) == addr_;
@@ -477,14 +469,7 @@ bool i2cWriteBufferStart(I2CDevice device, uint8_t addr_, uint8_t reg_, uint8_t 
 
 bool i2cWriteStart(I2CDevice device, uint8_t addr_, uint8_t reg_, uint8_t data, bool allowRawAccess)
 {
-    if (!i2cIsValidDevice(device)) {
-        return false;
-    }
-
-    // A reset clears the whole state: it has to run before txByte is stored, not in i2cStartTransfer() after it
-    i2cServiceBus(device);
-
-    if (busState[device].busy) {
+    if (!i2cIsValidDevice(device) || busState[device].busy) {
         return false;   // don't touch txByte while it may still be going out
     }
 

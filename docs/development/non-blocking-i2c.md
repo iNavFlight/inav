@@ -75,10 +75,6 @@ phase on the F4 and F7), not the time since the start:
   the meantime and the next look sees the progress.
 * A transfer that really is stuck still times out when looked at seldom:
   about ten looks at 1 ms intervals, or 10 ms of a blocking wait.
-* A look is any `busIsBusy()` or start call on that bus, from any device. A
-  start refused because the bus is busy counts too, so the devices waiting
-  for the bus time a stuck transfer out even when its owner looks at it
-  seldom (the I/O expander at 10 Hz).
 
 A NACK or a bus error ends a non-blocking transfer at once: the error is
 recorded for its owner and the counter shown by `status` goes up. The
