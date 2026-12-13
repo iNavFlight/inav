@@ -193,16 +193,20 @@ Converted so far:
   is still measuring the driver clears `updatePending` and asks again at the
   regular 33 ms period, as before; once the status reports a result it reads
   the two range bytes and clears the interrupt, again one transfer per call.
-  The next measurement starts on the following regular period. A start
-  refused because another device holds the bus is retried on the next call
-  with the same step. A failed transfer (NACK, bus error) reports
+  The next measurement is started right after the interrupt clear, in the
+  same burst of calls, so the regular period that follows is the time the
+  sensor needs to measure and not an idle wait. A start refused because
+  another device holds the bus is retried on the next call with the same
+  step. A failed transfer (NACK, bus error) reports
   `RANGEFINDER_HARDWARE_FAILURE` and starts the cycle over on the next
-  period. Detection and the initialisation with its reference calibrations
-  stay blocking.
+  period. A measurement that is not ready within 100 ms is started again.
+  Detection and the initialisation with its reference calibrations stay
+  blocking.
 
   Note the cadence: the blocking cycle spent at least three task periods on
-  a sample (start, wait, read), about 100 ms. The start sequence now takes
-  about 10 ms, so a sample is ready after one or two periods.
+  a sample (start, wait, read), about 100 ms. Now a cycle is one burst of
+  about 12 ms (read the result, clear, start the next measurement) and one
+  regular period, about 45 ms in total: 22 samples per second on the bench.
 
 ## Converting a driver
 
