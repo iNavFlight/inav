@@ -24,9 +24,16 @@ set_property(SOURCE battery_ina226_unittest.cc PROPERTY definitions USE_INA226 U
 
 set_property(SOURCE bitarray_unittest.cc PROPERTY depends "common/bitarray.c")
 
+# Compiles the real drivers/bus_i2c_stm32f7xx.c by #including it, as C++ (needs -fpermissive for one enum conversion)
+set_source_files_properties(bus_i2c_stm32f7xx_stuck_unittest.cc PROPERTIES COMPILE_OPTIONS -fpermissive)
+
 set_property(SOURCE compass_orientation_unittest.cc PROPERTY depends
     "common/maths.c" "sensors/compass_orientation.c")
 set_property(SOURCE compass_orientation_unittest.cc PROPERTY definitions USE_MAG USE_MAG_CALIBRATION_ORIENTATION)
+
+set_property(SOURCE compass_refused_start_unittest.cc PROPERTY depends
+    "sensors/compass.c" "common/maths.c" "common/calibration.c" "sensors/compass_orientation.c")
+set_property(SOURCE compass_refused_start_unittest.cc PROPERTY definitions USE_MAG_CALIBRATION_ORIENTATION)
 
 set_property(SOURCE flight_imu_unittest.cc PROPERTY depends     "build/debug.c"
     "common/maths.c" "common/calibration.c" "common/filter.c"
