@@ -220,11 +220,10 @@ typedef enum {
 } vcselPeriodType_e;
 
 typedef enum {
-    MEASUREMENT_START,          // write the start sequence, one register per call
+    MEASUREMENT_START,          // write the start sequence, one register per call; it clears the interrupt of the previous shot
     MEASUREMENT_WAIT,           // wait for SYSRANGE_START to clear
     MEASUREMENT_READ_STATUS,    // wait for the interrupt status to report a result
     MEASUREMENT_READ_RESULT,    // fetch the range
-    MEASUREMENT_CLEAR,          // clear the interrupt
 } measurementSteps_e;
 
 typedef struct {
@@ -268,6 +267,9 @@ static const struct {
     { 0x00, 0x01 },
     { 0xFF, 0x00 },
     { 0x80, 0x00 },
+    // Every start clears the interrupt itself: a result left latched by a cycle that ended in a bus error
+    // or a timeout would otherwise pass for the result of the new shot. The page is 0 again at this point.
+    { VL53L0X_REG_SYSTEM_INTERRUPT_CLEAR, 0x01 },
     { VL53L0X_REG_SYSRANGE_START, 0x01 },
 };
 #define START_SEQUENCE_STOP_VARIABLE_INDEX  3
@@ -1149,16 +1151,6 @@ static bool measurementStep(busDevice_t * busDev)
             // assumptions: Linearity Corrective Gain is 1000 (default);
             lastMeasurementCm = (((uint16_t)rangeResult[0] << 8) | rangeResult[1]) / 10;
             lastMeasurementIsNew = true;
-            measSteps = MEASUREMENT_CLEAR;
-            FALLTHROUGH;
-
-        case MEASUREMENT_CLEAR:
-            if (!stepIssued) {
-                transferPending = busWriteStart(busDev, VL53L0X_REG_SYSTEM_INTERRUPT_CLEAR, 0x01);
-                stepIssued = transferPending;
-                return true;
-            }
-            stepIssued = false;
             measSteps = MEASUREMENT_START;
             return true;    // start the next measurement right away, the regular period then covers its duration
     }

@@ -187,14 +187,16 @@ exactly as before.
 
 Converted so far:
 
-* **VL53L0X**: single-shot mode, one transfer per `update()` call. The eight
+* **VL53L0X**: single-shot mode, one transfer per `update()` call. The nine
   register writes that start a measurement go out one per call, followed by
-  a read of `SYSRANGE_START` and of the interrupt status. While the sensor
+  a read of `SYSRANGE_START` and of the interrupt status. The write before
+  the last one clears the interrupt: a result left latched by a cycle that
+  ended in a bus error or a timeout is never taken for the result of the
+  new shot. While the sensor
   is still measuring the driver clears `updatePending` and asks again at the
   regular 33 ms period, as before; once the status reports a result it reads
-  the two range bytes and clears the interrupt, again one transfer per call.
-  The next measurement is started right after the interrupt clear, in the
-  same burst of calls, so the regular period that follows is the time the
+  the two range bytes. The next measurement is started right after that, in
+  the same burst of calls, so the regular period that follows is the time the
   sensor needs to measure and not an idle wait. A start refused because
   another device holds the bus is retried on the next call with the same
   step. A failed transfer (NACK, bus error) reports
@@ -205,7 +207,7 @@ Converted so far:
 
   Note the cadence: the blocking cycle spent at least three task periods on
   a sample (start, wait, read), about 100 ms. Now a cycle is one burst of
-  about 12 ms (read the result, clear, start the next measurement) and one
+  about 12 ms (read the result, start the next measurement) and one
   regular period, about 45 ms in total: 22 samples per second on the bench.
 
 ## Converting a driver

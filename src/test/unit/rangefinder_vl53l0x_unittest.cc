@@ -21,9 +21,10 @@
  * The real driver is linked against a fake bus. Detection and initialisation
  * may block; update() must issue one non-blocking transfer per call, publish
  * updatePending while it is in the middle of the cycle, start the next
- * measurement right after it cleared the interrupt of the previous one, wait
- * for the measurement at the regular task period and start over after a bus
- * error.
+ * measurement right after it read the result of the previous one, wait for
+ * the measurement at the regular task period and start over after a bus
+ * error. The start sequence clears the interrupt, so a result left latched by
+ * a failed cycle is never taken for the result of the next shot.
  */
 
 #include <cstdint>
@@ -72,6 +73,8 @@ static uint8_t *fakeReadBuffer;
 static uint8_t fakeReadReg;
 static uint8_t fakeReadLength;
 static uint32_t fakeMillis;
+static uint8_t fakePage;                    // register page selected through 0xFF
+static uint8_t statusAfterStart;            // interrupt status a started shot latches at once; 0 = the shot takes its time
 
 extern "C" {
     uint32_t millis(void) { return fakeMillis; }
@@ -124,8 +127,14 @@ extern "C" {
             return false;
         }
         started.push_back({true, reg, data});
-        if (reg == REG_INTERRUPT_CLEAR) {
-            chipReg[REG_INTERRUPT_STATUS] = 0x00;   // as the chip does: no result until the next measurement is over
+        if (reg == 0xFF) {
+            fakePage = data;
+        } else if (reg == REG_INTERRUPT_CLEAR) {
+            EXPECT_EQ(0, fakePage);                 // on page 1 the write would land in another register
+            chipReg[REG_INTERRUPT_STATUS] = 0x00;
+        } else if (reg == REG_SYSRANGE_START && fakePage == 0 && data == 0x01) {
+            // As the chip does: a start leaves a latched interrupt alone
+            chipReg[REG_INTERRUPT_STATUS] |= statusAfterStart;
         }
         fakeTransferPending = true;
         fakeReadBuffer = NULL;
@@ -177,8 +186,14 @@ static const std::vector<transfer_t> startSequence = {
     {true, 0x00, 0x01},
     {true, 0xFF, 0x00},
     {true, 0x80, 0x00},
+    {true, REG_INTERRUPT_CLEAR, 0x01},
     {true, REG_SYSRANGE_START, 0x01},
 };
+
+// Transfers from the first start register to the status read that finds the shot still running
+#define START_BURST     (startSequence.size() + 2)
+// Transfers from the status read that finds the result to the status read of the next shot
+#define RESULT_BURST    (2 + START_BURST)
 
 class Vl53l0xAsync : public ::testing::Test {
 protected:
@@ -200,6 +215,8 @@ protected:
         fakeTransferPending = false;
         fakeTransferFails = false;
         fakeMillis = 1000;
+        fakePage = 0;
+        statusAfterStart = 0x00;
 
         memset(&dev, 0, sizeof(dev));
         ASSERT_TRUE(vl53l0xDetect(&dev));
@@ -213,6 +230,12 @@ protected:
     void setRangeMm(uint16_t mm) {
         chipReg[REG_RANGE_RESULT] = mm >> 8;
         chipReg[REG_RANGE_RESULT + 1] = mm & 0xFF;
+    }
+
+    // The running shot is over: the chip latches its interrupt
+    void finishMeasurement() {
+        chipReg[REG_INTERRUPT_STATUS] = 0x07;
+        fakeMillis += 33;
     }
 
     // Runs update() until the driver no longer asks for a quick call
@@ -229,26 +252,27 @@ protected:
 
 TEST_F(Vl53l0xAsync, FullCycleOneTransferPerUpdate)
 {
+    statusAfterStart = 0x07;                    // the first shot is over by the time the driver asks
+
     std::vector<transfer_t> expected = startSequence;
     expected.push_back({false, REG_SYSRANGE_START, 1});
     expected.push_back({false, REG_INTERRUPT_STATUS, 1});
     expected.push_back({false, REG_RANGE_RESULT, 2});
-    expected.push_back({true, REG_INTERRUPT_CLEAR, 0x01});
 
     for (size_t i = 0; i < expected.size(); i++) {
         dev.update(&dev);
         ASSERT_EQ(i + 1, started.size());
         EXPECT_TRUE(expected[i] == started[i]) << "transfer " << i;
         EXPECT_TRUE(dev.updatePending);
+        EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, dev.read(&dev));
     }
 
-    // The range was parsed on the run that started the interrupt clear
-    EXPECT_EQ(123, dev.read(&dev));
-    EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, dev.read(&dev));
-
-    dev.update(&dev);                           // the clear is over, the next measurement follows without a pause
+    statusAfterStart = 0x00;
+    dev.update(&dev);                           // the range is in, the next measurement follows without a pause
     EXPECT_TRUE(dev.updatePending);
     EXPECT_EQ(expected.size(), started.size());
+    EXPECT_EQ(123, dev.read(&dev));
+    EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, dev.read(&dev));
 
     dev.update(&dev);
     ASSERT_EQ(expected.size() + 1, started.size());
@@ -257,7 +281,7 @@ TEST_F(Vl53l0xAsync, FullCycleOneTransferPerUpdate)
 
     // The driver sleeps for the regular period only once that measurement runs
     runUntilIdle();
-    ASSERT_EQ(expected.size() + 10, started.size());
+    ASSERT_EQ(expected.size() + START_BURST, started.size());
     EXPECT_TRUE((transfer_t{false, REG_INTERRUPT_STATUS, 1}) == started.back());
     EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, dev.read(&dev));
     EXPECT_EQ(initBlockingCalls, blockingCalls);
@@ -298,84 +322,88 @@ TEST_F(Vl53l0xAsync, RefusedStartIsRetriedWithTheSameStep)
     EXPECT_TRUE(startSequence[3] == started[3]);
 
     // The same goes for the reads
-    for (int i = 4; i < 8; i++) {
+    for (size_t i = 4; i < startSequence.size(); i++) {
         dev.update(&dev);
     }
-    ASSERT_EQ(8u, started.size());
+    ASSERT_EQ(startSequence.size(), started.size());
     fakeBusTaken = true;
     dev.update(&dev);
-    EXPECT_EQ(8u, started.size());
+    EXPECT_EQ(startSequence.size(), started.size());
     EXPECT_TRUE(dev.updatePending);
     fakeBusTaken = false;
 
     runUntilIdle();
-    EXPECT_EQ(12u + 10u, started.size());       // the result is in and the next measurement is running
+    EXPECT_EQ(START_BURST, started.size());
+
+    finishMeasurement();
+    runUntilIdle();
+    EXPECT_EQ(START_BURST + RESULT_BURST, started.size());  // the result is in and the next measurement is running
     EXPECT_EQ(123, dev.read(&dev));
 }
 
 TEST_F(Vl53l0xAsync, SlowMeasurementIsPolledAtTheRegularPeriod)
 {
-    chipReg[REG_INTERRUPT_STATUS] = 0x00;       // no result yet
-
     runUntilIdle();
-    ASSERT_EQ(10u, started.size());
+    ASSERT_EQ(START_BURST, started.size());
     EXPECT_TRUE((transfer_t{false, REG_INTERRUPT_STATUS, 1}) == started.back());
     EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, dev.read(&dev));
 
     fakeMillis += 33;
     runUntilIdle();                             // asks for the status again, nothing else
-    ASSERT_EQ(11u, started.size());
+    ASSERT_EQ(START_BURST + 1, started.size());
     EXPECT_TRUE((transfer_t{false, REG_INTERRUPT_STATUS, 1}) == started.back());
 
+    const size_t poll = started.size();
     chipReg[REG_INTERRUPT_STATUS] = 0x04;
     fakeMillis += 33;
     runUntilIdle();
-    ASSERT_EQ(14u + 10u, started.size());
-    EXPECT_TRUE((transfer_t{false, REG_INTERRUPT_STATUS, 1}) == started[11]);
-    EXPECT_TRUE((transfer_t{false, REG_RANGE_RESULT, 2}) == started[12]);
-    EXPECT_TRUE((transfer_t{true, REG_INTERRUPT_CLEAR, 0x01}) == started[13]);
-    EXPECT_TRUE(startSequence[0] == started[14]);   // the next measurement, started in the same burst
+    ASSERT_EQ(poll + RESULT_BURST, started.size());
+    EXPECT_TRUE((transfer_t{false, REG_INTERRUPT_STATUS, 1}) == started[poll]);
+    EXPECT_TRUE((transfer_t{false, REG_RANGE_RESULT, 2}) == started[poll + 1]);
+    EXPECT_TRUE(startSequence[0] == started[poll + 2]);     // the next measurement, started in the same burst
     EXPECT_EQ(123, dev.read(&dev));
 }
 
 // The timeout used to compare a 16-bit truncated clock: past 65.5 s of uptime every unfinished measurement timed out at once
 TEST_F(Vl53l0xAsync, MeasurementTimeoutWorksPastThe16BitClock)
 {
-    chipReg[REG_INTERRUPT_STATUS] = 0x00;
     fakeMillis = 0x10000 + 500;
 
     runUntilIdle();
-    ASSERT_EQ(10u, started.size());
+    ASSERT_EQ(START_BURST, started.size());
 
-    for (size_t polls = 11; polls <= 13; polls++) {
+    for (size_t polls = 1; polls <= 3; polls++) {
         fakeMillis += 33;                       // 99 ms in total, still inside the 100 ms timeout
         runUntilIdle();
-        ASSERT_EQ(polls, started.size());
+        ASSERT_EQ(START_BURST + polls, started.size());
         EXPECT_TRUE((transfer_t{false, REG_INTERRUPT_STATUS, 1}) == started.back());
     }
 
     fakeMillis += 33;                           // now it is over
     runUntilIdle();
-    ASSERT_EQ(14u, started.size());
+    const size_t restart = started.size();
+    ASSERT_EQ(START_BURST + 4, restart);
     runUntilIdle();
-    EXPECT_TRUE(startSequence[0] == started[14]);
+    ASSERT_GT(started.size(), restart);
+    EXPECT_TRUE(startSequence[0] == started[restart]);
 }
 
 TEST_F(Vl53l0xAsync, MeasurementThatNeverFinishesIsStartedAgain)
 {
-    chipReg[REG_INTERRUPT_STATUS] = 0x00;
-
     runUntilIdle();
-    ASSERT_EQ(10u, started.size());
+    ASSERT_EQ(START_BURST, started.size());
 
     fakeMillis += 150;                          // past the 100 ms measurement timeout
     runUntilIdle();
-    EXPECT_EQ(11u, started.size());             // the status read that found the timeout
+    const size_t restart = started.size();
+    EXPECT_EQ(START_BURST + 1, restart);        // the status read that found the timeout
 
-    chipReg[REG_INTERRUPT_STATUS] = 0x07;
     runUntilIdle();
-    ASSERT_EQ(11u + 12u + 10u, started.size()); // the restarted measurement and the start of the one after it
-    EXPECT_TRUE(startSequence[0] == started[11]);
+    ASSERT_EQ(restart + START_BURST, started.size());
+    EXPECT_TRUE(startSequence[0] == started[restart]);
+
+    finishMeasurement();
+    runUntilIdle();
     EXPECT_EQ(123, dev.read(&dev));
 }
 
@@ -385,6 +413,7 @@ TEST_F(Vl53l0xAsync, BusErrorRestartsTheCycle)
         dev.update(&dev);
     }
     ASSERT_EQ(5u, started.size());
+    EXPECT_EQ(1, fakePage);                     // the failure hits in the middle of the page 1 part
 
     fakeTransferFails = true;
     dev.update(&dev);
@@ -392,16 +421,69 @@ TEST_F(Vl53l0xAsync, BusErrorRestartsTheCycle)
     EXPECT_FALSE(dev.updatePending);            // the next try waits for the regular period
     EXPECT_EQ(RANGEFINDER_HARDWARE_FAILURE, dev.read(&dev));
 
-    runUntilIdle();                             // the whole cycle from the first register, then the next start
-    ASSERT_EQ(5u + 12u + 10u, started.size());
+    runUntilIdle();                             // the whole cycle from the first register
+    ASSERT_EQ(5u + START_BURST, started.size());
     EXPECT_TRUE(startSequence[0] == started[5]);
+
+    finishMeasurement();
+    runUntilIdle();
     EXPECT_EQ(123, dev.read(&dev));
+}
+
+// A result read that fails leaves the interrupt latched in the chip. The restarted cycle must not take it for the
+// result of its own shot and hand the old range out as a new sample.
+TEST_F(Vl53l0xAsync, FailedResultReadDoesNotDeliverTheOldRange)
+{
+    runUntilIdle();
+    finishMeasurement();
+    dev.update(&dev);                           // status read
+    dev.update(&dev);                           // result read
+    ASSERT_TRUE((transfer_t{false, REG_RANGE_RESULT, 2}) == started.back());
+
+    fakeTransferFails = true;
+    dev.update(&dev);
+    EXPECT_FALSE(dev.updatePending);
+    EXPECT_EQ(RANGEFINDER_HARDWARE_FAILURE, dev.read(&dev));
+    EXPECT_EQ(0x07, chipReg[REG_INTERRUPT_STATUS]);     // still latched, the old range still in the result register
+
+    fakeMillis += 33;
+    runUntilIdle();                             // the new shot is running, its result is not there yet
+    EXPECT_TRUE((transfer_t{false, REG_INTERRUPT_STATUS, 1}) == started.back());
+    EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, dev.read(&dev));
+
+    setRangeMm(2000);
+    finishMeasurement();
+    runUntilIdle();
+    EXPECT_EQ(200, dev.read(&dev));
+    EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, dev.read(&dev));
+}
+
+// The same after a failed status read: the shot it asked about finishes and latches while the driver waits to start over
+TEST_F(Vl53l0xAsync, FailedStatusReadDoesNotDeliverTheOldRange)
+{
+    runUntilIdle();
+    fakeMillis += 33;
+    dev.update(&dev);                           // status read
+    fakeTransferFails = true;
+    dev.update(&dev);
+    EXPECT_FALSE(dev.updatePending);
+
+    finishMeasurement();                        // the abandoned shot
+    runUntilIdle();
+    EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, dev.read(&dev));
+
+    setRangeMm(2000);
+    finishMeasurement();
+    runUntilIdle();
+    EXPECT_EQ(200, dev.read(&dev));
 }
 
 TEST_F(Vl53l0xAsync, RangeBeyondTheSensorLimitIsOutOfRange)
 {
     setRangeMm(8190);
 
+    runUntilIdle();
+    finishMeasurement();
     runUntilIdle();
     EXPECT_EQ(RANGEFINDER_OUT_OF_RANGE, dev.read(&dev));
     EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, dev.read(&dev));
