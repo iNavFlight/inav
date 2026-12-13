@@ -464,6 +464,13 @@ bool gyroIsCalibrationComplete(void)
     }
 #endif
 
+#ifdef USE_SIMULATOR
+    // Simulated rates need no zero; the real gyro calibrates again at the clean HITL stop
+    if (ARMING_FLAG(SIMULATOR_MODE_HITL)) {
+        return true;
+    }
+#endif
+
     return zeroCalibrationIsCompleteV(&gyroCalibration[0]) && zeroCalibrationIsSuccessfulV(&gyroCalibration[0]);
 }
 
@@ -678,12 +685,6 @@ void FAST_CODE NOINLINE gyroUpdate(void)
     if (ARMING_FLAG(SIMULATOR_MODE_HITL)) {
         //output: gyro.gyroADCf[axis]
         //unused: dev->gyroADCRaw[], dev->gyroZero[];
-        // The simulator sends rates that need no zero offset. A calibration still running
-        // when HITL started would never finish here, and INAV would stay CALIBRATING.
-        if (!gyroCalibrationComplete[GYRO_PRIMARY]) {
-            gyroCalibration[GYRO_PRIMARY].params.state = ZERO_CALIBRATION_DONE;
-            gyroCalibrationComplete[GYRO_PRIMARY] = true;
-        }
         return;
     }
 #endif

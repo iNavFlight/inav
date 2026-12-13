@@ -215,6 +215,10 @@ bool pitotIsCalibrationComplete(void)
 #if defined(USE_WIND_ESTIMATOR) && defined(USE_PITOT_VIRTUAL)
     if (detectedSensors[SENSOR_INDEX_PITOT] == PITOT_VIRTUAL) return true;
 #endif
+#ifdef USE_SIMULATOR
+    // The simulator's airspeed needs no zero; a simulated failure shows through the health timeout
+    if (SIMULATOR_HAS_OPTION(HITL_AIRSPEED)) return true;
+#endif
     return zeroCalibrationIsCompleteS(&pitot.zeroCalibration) && zeroCalibrationIsSuccessfulS(&pitot.zeroCalibration);
 }
 
@@ -365,10 +369,11 @@ void pitotUpdate(void)
 {
 #ifdef USE_SIMULATOR
     if (SIMULATOR_HAS_OPTION(HITL_AIRSPEED)) {
-        // The simulator sends the airspeed itself. A zero calibration still running when
-        // HITL started would never finish here, and INAV would stay CALIBRATING.
-        if (!pitotIsCalibrationComplete()) {
-            pitot.zeroCalibration.params.state = ZERO_CALIBRATION_DONE;
+        if (!zeroCalibrationIsCompleteS(&pitot.zeroCalibration)) {
+            // Held at its start, the zero calibration takes a full window when the simulator lets go;
+            // the sensor's reads during it can't vouch for an airspeed the simulator never sent
+            pitotStartCalibration();
+            pitot.lastSeenHealthyMs = 0;
         }
         if (!SIMULATOR_HAS_OPTION(HITL_PITOT_FAILURE)) {
             pitot.airSpeed = simulatorData.airSpeed;
