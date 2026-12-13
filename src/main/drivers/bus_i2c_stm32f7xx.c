@@ -231,7 +231,7 @@ static void i2cServiceReset(I2CDevice device)
 void i2cSetSpeed(uint8_t speed)
 {
     for (unsigned int i = 0; i < ARRAYLEN(i2cHardwareMap); i++) {
-        i2cHardwareMap[i].speed = speed;
+        i2cHardwareMap[i].speed = (I2CSpeed)speed;
     }
 }
 
@@ -512,8 +512,10 @@ bool i2cWriteStart(I2CDevice device, uint8_t addr_, uint8_t reg_, uint8_t data, 
     // A reset clears the whole state: it has to run before txByte is stored, not in i2cStartTransfer() after it
     i2cServiceBus(device);
 
-    if (busState[device].busy) {
-        return false;   // don't touch txByte while it may still be going out
+    if (busState[device].busy || busState[device].needsReset) {
+        // Don't touch txByte while it may still be going out. A reset a handler asked for since the service above
+        // would clear txByte from i2cStartTransfer(): the handler sets needsReset before it drops busy
+        return false;
     }
 
     busState[device].txByte = data;

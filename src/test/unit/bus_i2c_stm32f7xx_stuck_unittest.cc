@@ -110,8 +110,7 @@ uint32_t HAL_RCC_GetPCLK1Freq(void);
 #include "drivers/io.h"
 
 /* ---- the driver under test ---- */
-// It is C and is compiled here as C++ (with -fpermissive from CMakeLists.txt): the only thing C++ rejects is an
-// uint8_t assigned to the I2CSpeed enum in i2cSetSpeed()
+// It is C and is compiled here as C++
 #include "drivers/bus_i2c_stm32f7xx.c"
 /* ------------------------------- */
 

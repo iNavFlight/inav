@@ -104,6 +104,10 @@ static bool fakeRead(magDev_t *dev)
 }
 
 
+// At namespace scope: gtest takes them by reference, a static constexpr class member would need a definition in C++11
+static const uint32_t RETRY_US = 1000;      // COMPASS_READ_RETRY_US
+static const uint32_t PERIOD_US = 100000;   // COMPASS_UPDATE_PERIOD_US
+
 class CompassRefusedStart : public ::testing::Test {
 protected:
     uint32_t update() { nowUs += 1000; return compassUpdate(nowUs); }
@@ -117,9 +121,6 @@ protected:
         ASSERT_EQ(RETRY_US, update());      // start accepted, transfer pending
         ASSERT_EQ(PERIOD_US, update());     // transfer complete, sample parsed
     }
-
-    static constexpr uint32_t RETRY_US = 1000;      // COMPASS_READ_RETRY_US
-    static constexpr uint32_t PERIOD_US = 100000;   // COMPASS_UPDATE_PERIOD_US
 
     void SetUp() override
     {
