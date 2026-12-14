@@ -787,10 +787,7 @@ void imuUpdateTailSitter(void)
 static RP2350_FAST_CODE void imuCalculateEstimatedAttitude(float dT)
 {
 #if defined(USE_MAG)
-    // Raw mag samples are not offset/gain corrected while a calibration spin is in
-    // progress (see compass.c) - fusing them would let mag hard-iron bias leak into
-    // the yaw estimate, which is also the attitude reference the calibration spin's
-    // own orientation-detection step depends on being bias-free.
+    // Not while calibrating: samples uncorrected in the 30 s spin, turns measured on the gyro alone in the guided one
     const bool canUseMAG = sensors(SENSOR_MAG) && compassIsHealthy() && !compassIsCalibrating();
 #else
     const bool canUseMAG = false;

@@ -643,8 +643,36 @@ groups:
         field: magGain[Z]
         min: INT16_MIN
         max: INT16_MAX
+      - name: maggain_xy
+        description: "Cross term XY of the magnetometer gain matrix, in the raw units of maggain_x. Set by the guided calibration, 0 without soft iron correction"
+        condition: USE_MAG_GUIDED_CAL
+        default_value: 0
+        field: magGainCross[0]
+        min: INT16_MIN
+        max: INT16_MAX
+      - name: maggain_xz
+        description: "Cross term XZ of the magnetometer gain matrix, in the raw units of maggain_x. Set by the guided calibration, 0 without soft iron correction"
+        condition: USE_MAG_GUIDED_CAL
+        default_value: 0
+        field: magGainCross[1]
+        min: INT16_MIN
+        max: INT16_MAX
+      - name: maggain_yz
+        description: "Cross term YZ of the magnetometer gain matrix, in the raw units of maggain_x. Set by the guided calibration, 0 without soft iron correction"
+        condition: USE_MAG_GUIDED_CAL
+        default_value: 0
+        field: magGainCross[2]
+        min: INT16_MIN
+        max: INT16_MAX
+      - name: mag_calibration_sides
+        description: "Sides of the guided compass calibration, one bit each by the body axis pointing up: 1 = +Z (level), 2 = -Z (upside down), 4 = +X, 8 = -X, 16 = +Y, 32 = -Y. 0 asks for all six. At least two; with three or more the calibration also corrects soft iron. Fewer sides suit aircraft too large to turn on all of them"
+        condition: USE_MAG_GUIDED_CAL
+        default_value: 0
+        field: magCalibrationSides
+        min: 0
+        max: 63
       - name: mag_calibration_time
-        description: "Adjust how long time the Calibration of mag will last."
+        description: "Adjust how long time the Calibration of mag will last. Not used by the guided calibration (targets with more than 512 KB of flash)"
         default_value: 30
         field: magCalibrationTimeLimit
         min: 20
@@ -673,6 +701,12 @@ groups:
         field: yawDeciDegrees
         min: -1800
         max: 3600
+      - name: mag_learn
+        description: "Refits the compass offsets (magzero; maggain is kept) from the readings of each flight and saves them after disarm, when the field took at least 9 of 12 heading sectors (some 270 degrees of turn) and the fit agrees with the stored calibration. Needs a calibrated compass; airplanes and multirotors only. The blackbox logs the estimate as magBias. Not on targets with 512 KB of flash or less."
+        condition: USE_MAG_LEARN
+        default_value: OFF
+        field: magLearn
+        type: bool
 
   - name: PG_BAROMETER_CONFIG
     type: barometerConfig_t
