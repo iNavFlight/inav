@@ -1281,6 +1281,9 @@ static void applyMulticopterHeadingController(void)
 void applyMulticopterNavigationController(navigationFSMStateFlags_t navStateFlags, timeUs_t currentTimeUs)
 {
     if (navStateFlags & NAV_CTL_EMERG) {
+#ifdef USE_AUTO_TRANSITION
+        navigationUpdateVtolWeathervane();
+#endif
         applyMulticopterEmergencyLandingController(currentTimeUs);
     }
     else {
@@ -1290,10 +1293,17 @@ void applyMulticopterNavigationController(navigationFSMStateFlags_t navStateFlag
         if (navStateFlags & NAV_CTL_POS)
             applyMulticopterPositionController(currentTimeUs);
 
-        if (navStateFlags & NAV_CTL_YAW) {
 #ifdef USE_MARKER_GUIDANCE
+        if (navStateFlags & NAV_CTL_YAW) {
             markerGuidanceApplyHeadingOverride(&posControl.desiredState.yaw);
+        }
 #endif
+#ifdef USE_AUTO_TRANSITION
+        // Arbitrate after this cycle's PL heading application, not its previous
+        // ownership flag. Marker/recovery holds must never become wind turns.
+        navigationUpdateVtolWeathervane();
+#endif
+        if (navStateFlags & NAV_CTL_YAW) {
             applyMulticopterHeadingController();
         }
     }

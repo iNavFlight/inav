@@ -13,6 +13,8 @@ extern "C" {
 #include "navigation/navigation_vtol_mc_protection.h"
 #include "navigation/navigation_vtol_heading_logic.h"
 #include "navigation/navigation_vtol_weathervane_logic.h"
+#include "navigation/navigation_vtol_weathervane_control.h"
+#include "navigation/navigation_vtol_weathervane_context.h"
 
 navConfig_t navConfig_System;
 navigationPosControl_t posControl;
@@ -27,6 +29,7 @@ static navigationFSMStateFlags_t currentFlags;
 static bool recoveryActive;
 static bool captureActive;
 static bool transitionActive;
+static bool outputsSettling;
 static bool transitionCaptureActive;
 static navVtolHeadingState_t retainedHeading;
 
@@ -39,6 +42,7 @@ bool navigationVtolMcProtectionGuidanceRecoveryActive(void) { return recoveryAct
 bool navigationVtolMcProtectionPositionCaptureActive(void) { return captureActive; }
 bool navigationVtolMcProtectionPositionCapturePending(uint32_t) { return captureActive; }
 bool mixerATIsActive(void) { return transitionActive; }
+bool mixerATOutputsAreSettling(void) { return outputsSettling; }
 bool navigationVtolTransitionCaptureActive(void) { return transitionCaptureActive; }
 void navigationAcceptMarkerHeading(int32_t headingCd)
 {
@@ -77,6 +81,7 @@ protected:
     uint64_t captureTimeUs;
     vtolWeathervaneState_t weathervane = {};
     uint32_t weathervaneFlags = 0;
+    vtolWvControlState_t activeWind = {};
     void SetUp() override
     {
         markerGuidanceReset();
@@ -104,12 +109,14 @@ protected:
         recoveryActive = false;
         captureActive = false;
         transitionActive = false;
+        outputsSettling = false;
         transitionCaptureActive = false;
         retainedHeading = {};
         isMixerTransitionMixing = false;
         debugMode = DEBUG_NONE;
         weathervane = {};
         weathervaneFlags = 0;
+        activeWind = {};
     }
 
     void tick(unsigned elapsed = 20)
@@ -166,7 +173,52 @@ protected:
     {
         flightModeFlags = mission ? NAV_WP_MODE : NAV_RTH_MODE;
         currentFlags = static_cast<navigationFSMStateFlags_t>(NAV_CTL_POS | NAV_CTL_ALT | NAV_CTL_YAW | NAV_CTL_LAND);
-        posControl.navState = NAV_STATE_RTH_LANDING;
+        posControl.navState = mission ? NAV_STATE_WAYPOINT_RTH_LAND : NAV_STATE_RTH_LANDING;
+    }
+
+    vtolWvControlOutput_t controlHeading(bool windEnabled = true)
+    {
+        // Same order as applyMulticopterNavigationController: apply the live PL
+        // target before active weathervaning observes ownership and recovery.
+        if (currentFlags & NAV_CTL_YAW) {
+            markerGuidanceApplyHeadingOverride(&posControl.desiredState.yaw);
+        }
+        vtolWvControlInput_t input = {};
+        input.enabled = windEnabled;
+        input.armed = ARMING_FLAG(ARMED);
+        input.vtolMc = STATE(MULTIROTOR);
+        input.owner = navVtolWeathervaneOwnerForState(posControl.navState, false);
+        input.transition = transitionActive || outputsSettling || isMixerTransitionMixing;
+        input.captureStop = transitionCaptureActive;
+        input.recovery = recoveryActive || captureActive;
+        input.explicitHeading = markerGuidanceOwnsHeading();
+        input.pilotYaw = !FLIGHT_MODE(FAILSAFE_MODE) && posControl.flags.isAdjustingHeading;
+        input.pilotXy = !FLIGHT_MODE(FAILSAFE_MODE) && posControl.flags.isAdjustingPosition;
+        input.touchdown = STATE(LANDING_DETECTED) || (currentFlags & NAV_CTL_EMERG);
+        input.yawCd = posControl.actualState.yaw;
+        input.inheritedHeadingCd = posControl.desiredState.yaw;
+        input.controlValid = (currentFlags & (NAV_CTL_POS | NAV_CTL_ALT | NAV_CTL_YAW)) ==
+            (NAV_CTL_POS | NAV_CTL_ALT | NAV_CTL_YAW);
+        input.estimatesValid = posControl.flags.estPosStatus == EST_TRUSTED &&
+            posControl.flags.estVelStatus == EST_TRUSTED && posControl.flags.estAltStatus == EST_TRUSTED;
+        input.desiredTiltDeg[0] = 6;
+        input.rateLimit = 5;
+        input.deadbandDeg = 1;
+        const auto output = vtolWvControlUpdate(&activeWind, &input, nowMs);
+        if (output.ownsHeading) {
+            posControl.desiredState.yaw = output.commandCd;
+        }
+        return output;
+    }
+
+    void startActiveWind()
+    {
+        for (unsigned i = 0; i < 50; i++) {
+            tick();
+            controlHeading();
+        }
+        ASSERT_GT(activeWind.commandCd, 0);
+        ASSERT_TRUE(activeWind.wasOwner);
     }
 
     navSystemStatus_State_e guidanceState()
@@ -206,6 +258,270 @@ protected:
         return output;
     }
 };
+
+TEST_F(MarkerGuidanceRuntimeTest, ActiveWindYieldsOnFirstAppliedMarkerAndStaysCancelledThroughLoss)
+{
+    for (unsigned context = 0; context < 3; context++) {
+        SetUp();
+        if (context) {
+            selectLanding(context == 2);
+        }
+        startActiveWind();
+        posControl.actualState.yaw = 9000;
+        acquire();
+        EXPECT_FALSE(markerGuidanceOwnsHeading()); // Refreshed at application, not the previous tick.
+        for (unsigned lossMs : {0U, 600U, 2000U}) {
+            tick(lossMs);
+            const auto output = controlHeading();
+            EXPECT_EQ(output.status, VTOL_WV_CONTROL_CANCELLED);
+            EXPECT_FALSE(output.ownsHeading);
+            EXPECT_TRUE(markerGuidanceOwnsHeading());
+            EXPECT_EQ(posControl.desiredState.yaw, 9000);
+            EXPECT_EQ(activeWind.filteredTiltDeg[0], 0);
+        }
+        sample(100, 100, 100, 400);
+        EXPECT_FALSE(controlHeading().ownsHeading);
+        EXPECT_EQ(posControl.desiredState.yaw, 13000);
+    }
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, ActiveWindDoesNotResumeWhenPlReleasesHeadingOrEstimatesFail)
+{
+    for (unsigned reason = 0; reason < 3; reason++) {
+        SetUp();
+        selectLanding();
+        startActiveWind();
+        acquire();
+        ASSERT_FALSE(controlHeading().ownsHeading);
+        switch (reason) {
+        case 0: navConfig_System.general.marker_guidance_mode = NAV_MARKER_GUIDANCE_MODE_OFF; break;
+        case 1: flightModeFlags |= FAILSAFE_MODE; break;
+        case 2: posControl.flags.estPosStatus = EST_NONE; break;
+        }
+        tick();
+        posControl.desiredState.yaw = 17000; // Whatever the remaining navigation owner chose.
+        EXPECT_EQ(controlHeading().status, VTOL_WV_CONTROL_CANCELLED);
+        EXPECT_FALSE(markerGuidanceOwnsHeading());
+        EXPECT_EQ(posControl.desiredState.yaw, 17000);
+        posControl.flags.estPosStatus = EST_TRUSTED;
+        tick();
+        EXPECT_FALSE(controlHeading().ownsHeading);
+    }
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, ActiveWindRespectsPlRecoveryHeadingAndFreshSampleAfterRecovery)
+{
+    selectLanding();
+    startActiveWind();
+    posControl.actualState.yaw = 9000;
+    acquire();
+    controlHeading();
+    recoveryActive = true;
+    posControl.actualState.yaw = 13000;
+    tick();
+    EXPECT_FALSE(controlHeading().ownsHeading);
+    EXPECT_EQ(posControl.desiredState.yaw, 13000);
+    sample(100, 100, 100, 400);
+    recoveryActive = false;
+    tick();
+    EXPECT_FALSE(controlHeading().ownsHeading);
+    EXPECT_EQ(posControl.desiredState.yaw, 13000);
+    sample(100, 100, 100, 400);
+    EXPECT_FALSE(controlHeading().ownsHeading);
+    EXPECT_EQ(posControl.desiredState.yaw, 17000);
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, ActiveWindPausesForGuidanceRecoveryBeforeFirstMarker)
+{
+    startActiveWind();
+    recoveryActive = true;
+    posControl.actualState.yaw = 13000;
+    tick();
+    EXPECT_EQ(controlHeading().status, VTOL_WV_CONTROL_RECOVERY);
+    EXPECT_EQ(posControl.desiredState.yaw, 13000);
+    EXPECT_EQ(activeWind.filteredTiltDeg[0], 0);
+    sample();
+    sample();
+    sample();
+    EXPECT_FALSE(markerGuidanceOwnsHeading());
+    recoveryActive = false;
+    tick();
+    EXPECT_TRUE(controlHeading().ownsHeading);
+    EXPECT_EQ(posControl.desiredState.yaw, 13000);
+    sample(); // Only a new post-recovery pose may take over.
+    EXPECT_EQ(controlHeading().status, VTOL_WV_CONTROL_CANCELLED);
+    EXPECT_TRUE(markerGuidanceOwnsHeading());
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, ActiveWindCannotFightYawOverrideOrNewMarkerAfterPilotRelease)
+{
+    for (bool duringRecovery : {false, true}) {
+        SetUp();
+        selectLanding();
+        startActiveWind();
+        acquire();
+        controlHeading();
+        recoveryActive = duringRecovery;
+        posControl.flags.isAdjustingHeading = true;
+        tick();
+        posControl.actualState.yaw = posControl.desiredState.yaw = 17000;
+        EXPECT_FALSE(controlHeading().ownsHeading);
+        EXPECT_FALSE(markerGuidanceOwnsHeading());
+        EXPECT_EQ(posControl.desiredState.yaw, 17000);
+        recoveryActive = false;
+        tick();
+        posControl.flags.isAdjustingHeading = false;
+        tick();
+        EXPECT_FALSE(controlHeading().ownsHeading);
+        EXPECT_FALSE(markerGuidanceOwnsHeading());
+        sample(100, 100, 100, -400);
+        EXPECT_FALSE(controlHeading().ownsHeading);
+        EXPECT_TRUE(markerGuidanceOwnsHeading());
+        EXPECT_EQ(posControl.desiredState.yaw, 13000);
+    }
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, ActiveWindPositionAndAltitudeSticksLeaveMarkerYawPriority)
+{
+    for (bool altitude : {false, true}) {
+        SetUp();
+        startActiveWind();
+        posControl.actualState.yaw = 9000;
+        acquire();
+        controlHeading();
+        posControl.flags.isAdjustingAltitude = altitude;
+        posControl.flags.isAdjustingPosition = !altitude;
+        tick();
+        EXPECT_FALSE(controlHeading().ownsHeading);
+        EXPECT_TRUE(markerGuidanceOwnsHeading());
+        EXPECT_EQ(posControl.desiredState.yaw, 9000);
+        EXPECT_EQ(markerGuidanceOwnsPositionTarget(), altitude);
+    }
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, DisabledActiveWindLeavesNormalPlHeadingAndPositionUnchanged)
+{
+    selectLanding();
+    posControl.actualState.yaw = 9000;
+    acquire();
+    const auto position = posControl.desiredState.pos;
+    for (unsigned lossMs : {0U, 600U, 2000U}) {
+        tick(lossMs);
+        EXPECT_FALSE(controlHeading(false).ownsHeading);
+        EXPECT_FALSE(activeWind.initialized);
+        EXPECT_TRUE(markerGuidanceOwnsHeading());
+        EXPECT_EQ(posControl.desiredState.yaw, 9000);
+        EXPECT_EQ(posControl.desiredState.pos.x, position.x);
+        EXPECT_EQ(posControl.desiredState.pos.y, position.y);
+    }
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, ActiveWindCaptureCannotReplayPreTransitionMarker)
+{
+    selectLanding(true);
+    startActiveWind();
+    acquire();
+    controlHeading();
+    transitionActive = true;
+    tick();
+    EXPECT_FALSE(controlHeading().ownsHeading);
+    EXPECT_FALSE(markerGuidanceOwnsHeading());
+    transitionActive = false;
+    transitionCaptureActive = true;
+    sample();
+    EXPECT_FALSE(controlHeading().ownsHeading);
+    EXPECT_FALSE(markerGuidanceOwnsHeading());
+    transitionCaptureActive = false;
+    posControl.actualState.yaw = posControl.desiredState.yaw = 20000;
+    tick();
+    EXPECT_FALSE(controlHeading().ownsHeading);
+    EXPECT_FALSE(markerGuidanceOwnsHeading());
+    EXPECT_EQ(posControl.desiredState.yaw, 20000);
+    sample(100, 100, 100, -100);
+    EXPECT_FALSE(controlHeading().ownsHeading);
+    EXPECT_TRUE(markerGuidanceOwnsHeading());
+    EXPECT_EQ(posControl.desiredState.yaw, 19000);
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, ManualTransitionAndOutputRecoveryBlockPlUntilNewPose)
+{
+    for (bool landing : {false, true}) {
+        for (unsigned phase = 0; phase < 4; phase++) {
+            SetUp();
+            if (landing) {
+                selectLanding();
+            }
+            posControl.actualState.yaw = 9000;
+            acquire();
+            controlHeading();
+            const auto savedFlags = currentFlags;
+            switch (phase) {
+            case 0: isMixerTransitionMixing = true; break;
+            case 1: transitionActive = true; break;
+            case 2: outputsSettling = true; break;
+            case 3: currentFlags = static_cast<navigationFSMStateFlags_t>(currentFlags | NAV_MIXERAT); break;
+            }
+            int32_t heading = 17000;
+            EXPECT_FALSE(markerGuidanceApplyHeadingOverride(&heading)); // Also before the PL update.
+            EXPECT_EQ(heading, 17000);
+            tick();
+            EXPECT_FALSE(markerGuidanceOwnsPositionTarget());
+            sample(100, 100, 100, 400);
+            EXPECT_FALSE(controlHeading().ownsHeading);
+            EXPECT_FALSE(markerGuidanceOwnsHeading());
+            EXPECT_FALSE(markerGuidanceOwnsPositionTarget());
+            isMixerTransitionMixing = transitionActive = outputsSettling = false;
+            currentFlags = savedFlags;
+            tick();
+            EXPECT_FALSE(controlHeading().ownsHeading);
+            EXPECT_FALSE(markerGuidanceOwnsHeading());
+            EXPECT_FALSE(markerGuidanceOwnsPositionTarget());
+            sample(100, 100, 100, 400);
+            EXPECT_FALSE(controlHeading().ownsHeading);
+            EXPECT_TRUE(markerGuidanceOwnsHeading());
+            EXPECT_EQ(posControl.desiredState.yaw, 13000);
+        }
+    }
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, ActiveWindModeExitClearsBothOwnersAndStartsAtCurrentHeading)
+{
+    selectLanding();
+    startActiveWind();
+    acquire();
+    controlHeading();
+    flightModeFlags = NAV_ALTHOLD_MODE;
+    currentFlags = NAV_CTL_ALT;
+    posControl.navState = NAV_STATE_ALTHOLD_IN_PROGRESS;
+    tick();
+    EXPECT_FALSE(controlHeading().ownsHeading);
+    EXPECT_FALSE(activeWind.initialized);
+    EXPECT_FALSE(markerGuidanceOwnsHeading());
+    selectLanding();
+    posControl.actualState.yaw = 27000;
+    tick();
+    EXPECT_TRUE(controlHeading().ownsHeading);
+    EXPECT_EQ(posControl.desiredState.yaw, 27000);
+    EXPECT_FALSE(markerGuidanceOwnsHeading());
+    sample(100, 100, 100, -100);
+    EXPECT_FALSE(controlHeading().ownsHeading);
+    EXPECT_EQ(posControl.desiredState.yaw, 26000);
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, ActiveWindDoesNotTreatUnconfirmedOrContainmentPoseAsHeadingOwner)
+{
+    startActiveWind();
+    sample();
+    EXPECT_TRUE(controlHeading().ownsHeading);
+    EXPECT_FALSE(markerGuidanceOwnsHeading());
+    navConfig_System.general.marker_guidance_mode = NAV_MARKER_GUIDANCE_MODE_CONTAINMENT;
+    tick();
+    sample();
+    sample();
+    EXPECT_TRUE(controlHeading().ownsHeading);
+    EXPECT_FALSE(markerGuidanceOwnsHeading());
+    EXPECT_FALSE(activeWind.cancelled);
+}
 
 TEST_F(MarkerGuidanceRuntimeTest, WeathervaneRespectsMarkerHeadingThroughLossFallbackAndReacquisition)
 {

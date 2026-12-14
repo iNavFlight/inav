@@ -214,7 +214,13 @@ static bool markerGuidanceAnyTakeoverActive(void)
 
 static bool markerGuidanceNavigationCaptureActive(navigationFSMStateFlags_t navStateFlags)
 {
-    return STATE(NAV_CRUISE_BRAKING) || navigationVtolTransitionCaptureActive() ||
+    // A manual mixer transition need not enter a NAV_MIXERAT state. Its output
+    // recovery must finish before a fresh pose can reacquire XY or heading.
+    return (navStateFlags & NAV_MIXERAT) || isMixerTransitionMixing ||
+#ifdef USE_AUTO_TRANSITION
+        mixerATIsActive() || mixerATOutputsAreSettling() ||
+#endif
+        STATE(NAV_CRUISE_BRAKING) || navigationVtolTransitionCaptureActive() ||
         navigationVtolMcProtectionPositionCaptureActive() ||
         (!markerGuidance.targetAcquiredInContext && navigationVtolMcProtectionPositionCapturePending(navStateFlags));
 }

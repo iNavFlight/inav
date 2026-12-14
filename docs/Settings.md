@@ -7711,6 +7711,36 @@ When slowing down from FW to MC, the transition is considered complete once airs
 
 ---
 
+### vtol_weathervane
+
+Experimental VTOL MC navigation heading assistance from filtered navigation tilt, not a wind measurement. OFF preserves existing behavior. ON enables weathervaning in POSH, RTH and waypoint missions, including MC-only flights. Ordinary copters are excluded. Tailsitters aim to put airflow in the wing plane. Explicit mission heading and accepted pilot yaw cancel it for the current navigation procedure. See VTOL.md for limitations and bench tests.
+
+| Default | Min | Max |
+| --- | --- | --- |
+| OFF | OFF | ON |
+
+---
+
+### vtol_weathervane_deadband
+
+Minimum navigation-requested compensating tilt in degrees for experimental VTOL weathervaning. Uses roll for 4+1 and pitch with roll-based side selection for tailsitters. Not a yaw error threshold or an acceleration threshold. Each filtered degree beyond this deadband requests one degree/s of heading target movement, up to vtol_weathervane_rate.
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 1 | 1 | 10 |
+
+---
+
+### vtol_weathervane_rate
+
+Maximum heading target slew in degrees/s for experimental VTOL weathervaning, also bounded by heading_hold_rate_limit. This is not a PID gain or additional yaw authority. Further target advance is blocked when it would increase heading lead beyond 15 degrees.
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 5 | 1 | 30 |
+
+---
+
 ### vtx_band
 
 Configure the VTX band. Bands: 1: A, 2: B, 3: E, 4: F, 5: Race.
