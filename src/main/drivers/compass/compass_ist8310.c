@@ -28,6 +28,7 @@
 
 #include "common/axis.h"
 #include "common/maths.h"
+#include "common/utils.h"
 
 #include "drivers/time.h"
 #include "drivers/nvic.h"
@@ -91,6 +92,7 @@
 // I2C Contorl Register
 #define IST8310_REG_CNTRL1 0x0A
 #define IST8310_REG_CNTRL2 0x0B
+#define IST8310_REG_CNTRL3 0x0D
 #define IST8310_REG_AVERAGE 0x41
 #define IST8310_REG_PDCNTL 0x42
 
@@ -108,17 +110,27 @@
 #define IST8310_CNTRL2_DRPOL 0x04
 #define IST8310_CNTRL2_DRENA 0x08
 
+#define IST8310_CNTRL3_16BIT 0x70   // X, Y and Z at 1320 LSB/G instead of 330
+
+// Averaging, pulse duration and 16 bit: what a reset takes away
+static const uint8_t ist8310SetupRegs[] = { IST8310_REG_AVERAGE, IST8310_REG_PDCNTL, IST8310_REG_CNTRL3 };
+
+static uint8_t ist8310SetupValue(uint8_t step, uint8_t cntrl3)
+{
+    return step == 0 ? IST8310_AVG_16 : step == 1 ? IST8310_PULSE_DURATION_NORMAL : cntrl3 | IST8310_CNTRL3_16BIT;
+}
+
 static bool ist8310Init(magDev_t * mag)
 {
     // A reboot without a power cycle leaves the chip as it was, and it may never measure again
     busWrite(mag->busDev, IST8310_REG_CNTRL2, IST8310_CNTRL2_RESET);
     delay(50);  // power-on reset routine: 50 ms max
 
-    busWrite(mag->busDev, IST8310_REG_AVERAGE, IST8310_AVG_16);
-    delay(5);
-
-    busWrite(mag->busDev, IST8310_REG_PDCNTL, IST8310_PULSE_DURATION_NORMAL);
-    delay(5);
+    uint8_t cntrl3 = 0;
+    busRead(mag->busDev, IST8310_REG_CNTRL3, &cntrl3);
+    for (uint8_t step = 0; step < ARRAYLEN(ist8310SetupRegs); step++) {
+        busWrite(mag->busDev, ist8310SetupRegs[step], ist8310SetupValue(step, cntrl3));
+    }
 
     // Single measurement is the only mode the datasheet defines besides stand-by
     busWrite(mag->busDev, IST8310_REG_CNTRL1, IST8310_ODR_SINGLE);
@@ -129,17 +141,41 @@ static bool ist8310Init(magDev_t * mag)
 // Samples in a row without DRDY before the read is reported as failed: half a second at the 10 Hz task rate
 #define IST8310_DRDY_MAX_MISSES 5
 
-// STAT1 and the data, filled by the bus driver in the background
-static uint8_t ist8310Buf[7];
+static int ist8310ToMilliGauss(const uint8_t *data, bool is16Bit)
+{
+    const int counts = (int16_t)(data[1] << 8 | data[0]);
 
-// Two transfers per sample: STAT1 with the data, then the trigger of the next measurement
+    // A 16-bit count is a quarter of a 14-bit one (3 mG): rounded mG keep the stored calibrations valid
+    return is16Bit ? (counts * 3 + (counts < 0 ? -2 : 2)) / 4 : counts * 3;
+}
+
+// STAT1 to CNTRL3 in one read: the data only change after a trigger, and CNTRL3 tells how they were measured
+static uint8_t ist8310Buf[IST8310_REG_CNTRL3 - IST8310_REG_STAT1 + 1];
+static uint8_t ist8310SetupWait;
+static uint8_t ist8310SetupWrites;
+
+// A chip back at its defaults after a supply dip, or one without 16 bit, gets the setup's three writes first
 static busReadStepResult_e ist8310ReadStart(magDev_t * mag, bool firstStep)
 {
     if (firstStep) {
-        // STAT1 and the data in one read: in single measurement mode the data only changes after a trigger
         if (!busReadBufStart(mag->busDev, IST8310_REG_STAT1, ist8310Buf, sizeof(ist8310Buf))) {
             return BUS_READ_STEP_BUSY;
         }
+        // Also after a setup the bus failed: a chip that refuses a setup write still measures at 14 bit
+        if (ist8310SetupWrites > 0) {
+            ist8310SetupWait = 9;
+        }
+        ist8310SetupWrites = 0;
+        return BUS_READ_STEP_NEXT;
+    }
+
+    const uint8_t cntrl3 = ist8310Buf[IST8310_REG_CNTRL3 - IST8310_REG_STAT1];
+    if ((cntrl3 & IST8310_CNTRL3_16BIT) != IST8310_CNTRL3_16BIT && ist8310SetupWait == 0 &&
+        ist8310SetupWrites < ARRAYLEN(ist8310SetupRegs)) {
+        if (!busWriteStart(mag->busDev, ist8310SetupRegs[ist8310SetupWrites], ist8310SetupValue(ist8310SetupWrites, cntrl3))) {
+            return BUS_READ_STEP_BUSY;
+        }
+        ist8310SetupWrites++;
         return BUS_READ_STEP_NEXT;
     }
 
@@ -155,6 +191,16 @@ static bool ist8310Read(magDev_t * mag)
 {
     static uint8_t drdyMisses = 0;
 
+    const uint8_t cntrl3 = ist8310Buf[IST8310_REG_CNTRL3 - IST8310_REG_STAT1];
+    const bool is16Bit = (cntrl3 & IST8310_CNTRL3_16BIT) == IST8310_CNTRL3_16BIT;
+
+    // A chip that takes no 16 bit is set up again every 10 samples, not on each
+    if (is16Bit) {
+        ist8310SetupWait = 0;
+    } else if (ist8310SetupWait > 0) {
+        ist8310SetupWait--;
+    }
+
     // A chip that stopped measuring would otherwise look healthy with frozen values forever
     if (!(ist8310Buf[0] & IST8310_DRDY_MASK)) {
         if (drdyMisses < IST8310_DRDY_MAX_MISSES) {
@@ -164,10 +210,9 @@ static bool ist8310Read(magDev_t * mag)
     }
     drdyMisses = 0;
 
-    const uint8_t LSB2FSV = 3; // 3mG - 14 bit
-    const int x = (int16_t)(ist8310Buf[2] << 8 | ist8310Buf[1]) * LSB2FSV;
-    const int y = (int16_t)(ist8310Buf[4] << 8 | ist8310Buf[3]) * LSB2FSV;
-    const int z = (int16_t)(ist8310Buf[6] << 8 | ist8310Buf[5]) * LSB2FSV;
+    const int x = ist8310ToMilliGauss(&ist8310Buf[1], is16Bit);
+    const int y = ist8310ToMilliGauss(&ist8310Buf[3], is16Bit);
+    const int z = ist8310ToMilliGauss(&ist8310Buf[5], is16Bit);
 
     // Past the measuring range a sample can only be corrupt, and one spoils a compass calibration
     const bool inRange = ABS(x) <= IST8310_RANGE_XY && ABS(y) <= IST8310_RANGE_XY && ABS(z) <= IST8310_RANGE_Z;
