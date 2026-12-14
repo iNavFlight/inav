@@ -62,6 +62,8 @@
 #include "navigation/navigation_vtol_mission_logic.h"
 #include "navigation/navigation_vtol_heading_logic.h"
 #include "navigation/navigation_vtol_weathervane_logic.h"
+#include "navigation/navigation_vtol_weathervane_control.h"
+#include "navigation/navigation_vtol_weathervane_context.h"
 #include "navigation/rth_trackback.h"
 
 #ifdef USE_TERRAIN
@@ -381,6 +383,8 @@ static navMixerATMissionTransition_t navMixerATMissionTransition;
 static navMixerATMissionCapture_t navMixerATMissionCapture;
 static navMixerATRthCapture_t navMixerATRthCapture;
 static navVtolHeadingState_t navPostSwitchHeading;
+static vtolWvControlState_t navWeathervane;
+static bool navWeathervaneOwnsHeading;
 static struct {
     bool valid;
     int32_t heading;
@@ -2666,6 +2670,16 @@ static bool postSwitchHeadingIsActive(void)
         navPostSwitchHeading.owner == NAV_VTOL_MIXERAT_MODE_WAYPOINT && wpHeadingControl.mode != NAV_WP_HEAD_MODE_NONE);
 }
 
+static navVtolMixerATMode_e weathervaneOwner(navigationFSMState_t state)
+{
+    return navVtolWeathervaneOwnerForState(state, posControl.flags.forcedLandingActivated);
+}
+
+static bool weathervaneEnabled(void)
+{
+    return vtolWeathervaneConfig()->enabled;
+}
+
 static bool postSwitchPilotYawActive(void)
 {
 #ifdef USE_GEOZONE
@@ -2699,6 +2713,10 @@ static void startPostSwitchCapture(navVtolMixerATMode_e owner)
     navPostSwitchHeading.windAlignment = navTransitionWind.valid;
     if (navTransitionWind.valid) {
         navPostSwitchHeading.target = navTransitionWind.heading;
+        if (weathervaneEnabled() && STATE(TAILSITTER)) {
+            navPostSwitchHeading.target = lrintf(vtolWvHeadingForWind(navTransitionWind.heading,
+                navPostSwitchHeading.command, true));
+        }
     }
     navTransitionWind.valid = false;
     navPostSwitchHeading.followTarget = false;
@@ -2878,7 +2896,9 @@ static bool updateVTOLTransitionCapture(void)
     const timeMs_t now = millis();
     navPostSwitchHeading.command = navVtolHeadingStep(navPostSwitchHeading.command,
         navPostSwitchHeading.target, posControl.actualState.yaw,
-        now - navPostSwitchHeading.lastUpdateMs, pidProfile()->heading_hold_rate_limit);
+        now - navPostSwitchHeading.lastUpdateMs,
+        weathervaneEnabled() && navPostSwitchHeading.windAlignment ?
+            MIN(vtolWeathervaneConfig()->rate, pidProfile()->heading_hold_rate_limit) : pidProfile()->heading_hold_rate_limit);
     navPostSwitchHeading.lastUpdateMs = now;
     setDesiredPosition(&navMixerATRthCapture.holdPos,
         navPostSwitchHeading.command,
@@ -4546,6 +4566,12 @@ static navigationFSMState_t navSetNewFSMState(navigationFSMState_t newState)
     previousState = posControl.navState;
     if (posControl.navState != newState) {
 #ifdef USE_AUTO_TRANSITION
+        navWeathervaneOwnsHeading = false;
+        // A mode can exit and re-enter within one FSM pass. Do not retain a wind
+        // command across that boundary just because the controller saw only the end.
+        if (navVtolWeathervaneOwnerBoundary(navWeathervane.owner, newState, posControl.flags.forcedLandingActivated)) {
+            navWeathervane = (vtolWvControlState_t){0};
+        }
         const bool returningToLanding = newState == NAV_STATE_WAYPOINT_RTH_LAND &&
             previousState == NAV_STATE_MIXERAT_IN_PROGRESS && navMixerATPendingState == NAV_STATE_WAYPOINT_RTH_LAND;
         const bool captureHandoff = previousState == NAV_STATE_MIXERAT_IN_PROGRESS &&
@@ -6476,10 +6502,84 @@ static void processNavigationRCAdjustments(void)
 }
 
 #ifdef USE_AUTO_TRANSITION
+void navigationUpdateVtolWeathervane(void)
+{
+    if (!weathervaneEnabled()) {
+        if (navWeathervane.initialized) {
+            navWeathervane = (vtolWvControlState_t){0};
+        }
+        navWeathervaneOwnsHeading = false;
+        return;
+    }
+    const navigationFSMStateFlags_t flags = navGetStateFlags(posControl.navState);
+    vtolWvControlInput_t in = {0};
+    in.enabled = vtolWeathervaneConfig()->enabled;
+    in.armed = ARMING_FLAG(ARMED);
+    in.vtolMc = navigationVtolMcProtectionIsVtolMcMode();
+    in.tailsitter = STATE(TAILSITTER);
+    in.owner = weathervaneOwner(posControl.navState);
+    if (flags & NAV_MIXERAT) {
+        in.owner = navMixerATOwnerMode();
+        // Preserve accepted cancellation through an internal transition/abort.
+        if (!in.owner) {
+            in.owner = navWeathervane.owner;
+        }
+    }
+    in.transition = (flags & NAV_MIXERAT) || mixerATIsActive() || mixerATOutputsAreSettling();
+    in.captureStop = navMixerATRthCapture.stage == NAV_MIXERAT_RTH_CAPTURE_STOP;
+    in.captureAlign = navMixerATRthCapture.stage == NAV_MIXERAT_RTH_CAPTURE_ALIGN;
+    in.recovery = navigationVtolMcProtectionIsRecoveringAttitude() ||
+        navigationVtolMcProtectionIsCapturingPosition() || navPostSwitchHeading.recovering;
+    // Route-facing recovery is a deliberate safety handoff, not a second yaw loop.
+    in.explicitHeading = (in.owner == NAV_VTOL_MIXERAT_MODE_WAYPOINT && wpHeadingControl.mode != NAV_WP_HEAD_MODE_NONE) ||
+        (postSwitchHeadingIsActive() && navPostSwitchHeading.followTarget);
+    in.pilotYaw = !FLIGHT_MODE(FAILSAFE_MODE) && (posControl.flags.isAdjustingHeading ||
+        (postSwitchHeadingIsActive() && postSwitchPilotYawActive()));
+    in.pilotXy = !FLIGHT_MODE(FAILSAFE_MODE) && posControl.flags.isAdjustingPosition;
+    in.touchdown = STATE(LANDING_DETECTED) || posControl.flags.forcedLandingActivated || (flags & NAV_CTL_EMERG);
+    in.yawCd = posControl.actualState.yaw;
+    in.inheritedHeadingCd = posControl.desiredState.yaw;
+    in.rateLimit = MIN(vtolWeathervaneConfig()->rate, pidProfile()->heading_hold_rate_limit);
+    in.deadbandDeg = vtolWeathervaneConfig()->deadband;
+    in.controlValid = (flags & (NAV_CTL_POS | NAV_CTL_ALT | NAV_CTL_YAW)) == (NAV_CTL_POS | NAV_CTL_ALT | NAV_CTL_YAW) &&
+        posControl.flags.estHeadingStatus == EST_TRUSTED;
+    in.estimatesValid =
+        posControl.flags.estPosStatus == EST_TRUSTED && posControl.flags.estVelStatus == EST_TRUSTED &&
+        posControl.flags.estAltStatus == EST_TRUSTED && posControl.flags.estHeadingStatus == EST_TRUSTED;
+
+    // Use the limited navigation command in the MC frame, not raw PID output
+    // or a second tailsitter rotation. No velocity/acceleration calmness gate.
+    for (unsigned axis = 0; axis < 2; axis++) {
+        in.desiredTiltDeg[axis] = posControl.rcAdjustment[axis] * 0.1f;
+    }
+    const vtolWvControlOutput_t out = vtolWvControlUpdate(&navWeathervane, &in, millis());
+    navWeathervaneOwnsHeading = out.ownsHeading;
+    if (out.ownsHeading) {
+        if (postSwitchHeadingIsActive()) {
+            // Keep the existing capture/recovery owner in sync; never change XY,
+            // waypoint acceptance, altitude control or any PID integrator here.
+            navPostSwitchHeading.command = out.commandCd;
+        }
+        setDesiredPosition(NULL, out.commandCd, NAV_POS_UPDATE_HEADING);
+    }
+    if (in.enabled) {
+        DEBUG_SET(DEBUG_VTOL_WEATHERVANE, 0, out.status | (in.tailsitter ? 0x10 : 0) |
+            (out.ownsHeading ? 0x20 : 0) | (in.transition ? 0x40 : 0) |
+            (in.captureStop || in.captureAlign ? 0x80 : 0) | (mixerIsOutputSaturated() ? 0x100 : 0));
+        DEBUG_SET(DEBUG_VTOL_WEATHERVANE, 1, posControl.rcAdjustment[ROLL]);
+        DEBUG_SET(DEBUG_VTOL_WEATHERVANE, 2, posControl.rcAdjustment[PITCH]);
+        DEBUG_SET(DEBUG_VTOL_WEATHERVANE, 3, lrintf(navWeathervane.commandCd / 10));
+        DEBUG_SET(DEBUG_VTOL_WEATHERVANE, 4, lrintf(out.rateDps * 100));
+        DEBUG_SET(DEBUG_VTOL_WEATHERVANE, 5, lrintf(navWeathervane.filteredTiltDeg[0] * 10));
+        DEBUG_SET(DEBUG_VTOL_WEATHERVANE, 6, lrintf(navWeathervane.filteredTiltDeg[1] * 10));
+        DEBUG_SET(DEBUG_VTOL_WEATHERVANE, 7, navWeathervane.tailsitterSide);
+    }
+}
+
 static void updateVtolWeathervaneDiagnostic(void)
 {
     static vtolWeathervaneState_t diagnostic;
-    if (debugMode != DEBUG_VTOL_WEATHERVANE) {
+    if (debugMode != DEBUG_VTOL_WEATHERVANE || weathervaneEnabled()) {
         if (diagnostic.initialized) {
             diagnostic = (vtolWeathervaneState_t){0};
         }
@@ -6610,6 +6710,7 @@ void applyWaypointNavigationAndAltitudeHold(void)
         resetRthTrackBack();
 
 #ifdef USE_AUTO_TRANSITION
+        navigationUpdateVtolWeathervane();
         updateVtolWeathervaneDiagnostic();
 #endif
 
@@ -6633,8 +6734,14 @@ void applyWaypointNavigationAndAltitudeHold(void)
     /* Process controllers */
     navigationFSMStateFlags_t navStateFlags = navGetStateFlags(posControl.navState);
     if (STATE(ROVER) || STATE(BOAT)) {
+#ifdef USE_AUTO_TRANSITION
+        navigationUpdateVtolWeathervane();
+#endif
         applyRoverBoatNavigationController(navStateFlags, currentTimeUs);
     } else if (STATE(FIXED_WING_LEGACY)) {
+#ifdef USE_AUTO_TRANSITION
+        navigationUpdateVtolWeathervane();
+#endif
         applyFixedWingNavigationController(navStateFlags, currentTimeUs);
     }
     else {
@@ -7009,6 +7116,16 @@ int8_t navigationGetHeadingControlState(void)
     if (STATE(FIXED_WING_LEGACY)) {
         return NAV_HEADING_CONTROL_MANUAL;
     }
+
+#ifdef USE_AUTO_TRANSITION
+    // POSH normally permits yaw-rate control. Only the active opt-in owner may
+    // request heading hold, and accepted pilot yaw still takes precedence.
+    if (navWeathervaneOwnsHeading && !posControl.flags.isAdjustingHeading &&
+        ARMING_FLAG(ARMED) && navigationVtolMcProtectionIsVtolMcMode() &&
+        !(navGetStateFlags(posControl.navState) & NAV_MIXERAT) && !mixerATIsActive()) {
+        return NAV_HEADING_CONTROL_AUTO;
+    }
+#endif
 
     // For multirotors it depends on navigation system mode
     // Course hold requires Auto Control to update heading hold target whilst RC adjustment active
