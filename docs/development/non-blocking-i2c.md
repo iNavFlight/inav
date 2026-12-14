@@ -181,10 +181,21 @@ When the bus is only taken by another device, `busIsBusy()` reports the
 compass's previous transfer and the vector stays as it is; the start is
 retried after 1 ms in both cases.
 
-Converted so far: QMC5883L and QMC5883P, two transfers per sample. The status
-byte is read first; the six data bytes only when `DRDY` confirms a fresh
-sample, otherwise `read()` reports the miss as before. A sample costs three
-task runs about 1 ms apart, then the task sleeps for the rest of the period.
+Converted so far: QMC5883L, QMC5883P and IST8310, two transfers per sample.
+
+The QMC drivers read the status byte first; the six data bytes only when
+`DRDY` confirms a fresh sample, otherwise `read()` reports the miss as before.
+
+The IST8310 runs in single measurement mode, where the data only changes
+after a trigger. It reads `STAT1` and the six data bytes in one transfer, then
+writes the trigger of the next measurement; `read()` keeps the previous values
+when `DRDY` is clear or the sample is outside the measuring range. After five
+samples in a row without `DRDY` it returns a failed read until `DRDY` comes
+back, so a chip that stopped measuring does not look healthy with frozen
+values.
+
+Either way a sample costs three task runs about 1 ms apart, then the task
+sleeps for the rest of the period.
 
 ## Converting a driver
 
