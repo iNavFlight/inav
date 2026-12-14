@@ -99,6 +99,7 @@ extern "C" {
     float getFlightAxisAngleOverride(uint8_t, float angle) { return angle; }
     float getFlightAxisRateOverride(uint8_t, float rate) { return g_rateOverride ? g_overrideRate : rate; }
     bool isFlightAxisAngleOverrideActive(uint8_t) { return g_angleOverride; }
+    bool isFlightAxisRateOverrideActive(uint8_t) { return g_rateOverride; }
     int16_t getRcCommandOverride(int16_t command[], uint8_t axis) { return command[axis]; }
     uint32_t getLooptime(void) { return 1000; }
     uint16_t getMaxThrottle(void) { return 2000; }
@@ -331,6 +332,18 @@ TEST_F(PidFwItermLockFadeTest, RateOverrideKeepsTheRateTarget)
     g_rateOverride = true;
     g_overrideRate = -40.0f;
     testPidFwSetAxis(FD_PITCH, KP, KI, KFF, 0.0f, 0.0f, 0.0f);
+    run(1.0f);
+    EXPECT_NEAR(0.0f, testPidFwGetAttenuationI(FD_PITCH), 1e-3f);
+    EXPECT_FLOAT_EQ(0.0f, testPidFwGetIterm(FD_PITCH));
+}
+
+// Even when it asks exactly what the level loop asks, as at the loop's limit with its filter off
+TEST_F(PidFwItermLockFadeTest, RateOverrideEqualToTheLevelLoopKeepsTheRateTarget)
+{
+    flightModeFlags = ANGLE_MODE;
+    g_rateOverride = true;
+    g_overrideRate = -40.0f;
+    testPidFwSetAxis(FD_PITCH, KP, KI, KFF, 0.0f, 0.0f, -40.0f);
     run(1.0f);
     EXPECT_NEAR(0.0f, testPidFwGetAttenuationI(FD_PITCH), 1e-3f);
     EXPECT_FLOAT_EQ(0.0f, testPidFwGetIterm(FD_PITCH));
