@@ -156,6 +156,7 @@ protected:
         pidProfile_ProfileCurrent = &pidProfile_Storage[0];
         flightModeFlags = 0;
         rcCommand[FD_PITCH] = 0;
+        rcCommand[FD_YAW] = 0;
         g_angleOverride = false;
         g_rateOverride = false;
     }
@@ -262,6 +263,65 @@ TEST_F(PidFwItermLockFadeTest, AngleOverrideKeepsTheRateTarget)
     run(1.0f);
     EXPECT_NEAR(0.0f, testPidFwGetAttenuationI(FD_PITCH), 1e-3f);
     EXPECT_FLOAT_EQ(0.0f, testPidFwGetIterm(FD_PITCH));
+}
+
+// HORIZON and ANGLE HOLD run the same level loop
+TEST_F(PidFwItermLockFadeTest, HorizonCorrectionLetsTheItermBuild)
+{
+    flightModeFlags = HORIZON_MODE;
+    testPidFwSetAxis(FD_PITCH, KP, KI, KFF, 0.0f, 0.0f, -40.0f);
+    run(1.0f);
+    EXPECT_GT(testPidFwGetAttenuationI(FD_PITCH), 0.1f);
+    EXPECT_LT(testPidFwGetIterm(FD_PITCH), -12.0f);
+}
+
+TEST_F(PidFwItermLockFadeTest, AngleHoldCorrectionLetsTheItermBuild)
+{
+    flightModeFlags = ANGLEHOLD_MODE;
+    testPidFwSetAxis(FD_PITCH, KP, KI, KFF, 0.0f, 0.0f, -40.0f);
+    run(1.0f);
+    EXPECT_GT(testPidFwGetAttenuationI(FD_PITCH), 0.1f);
+    EXPECT_LT(testPidFwGetIterm(FD_PITCH), -12.0f);
+}
+
+// The stick counts beyond the same 20 % as the rate target: 100 of 500 is not an input yet, 101 is
+TEST_F(PidFwItermLockFadeTest, AngleStickThresholdIsTwentyPercent)
+{
+    flightModeFlags = ANGLE_MODE;
+    rcCommand[FD_PITCH] = -100;
+    testPidFwSetAxis(FD_PITCH, KP, KI, KFF, 0.0f, 0.0f, -40.0f);
+    run(1.0f);
+    EXPECT_GT(testPidFwGetAttenuationI(FD_PITCH), 0.1f);
+
+    rcCommand[FD_PITCH] = -101;
+    testPidFwSetAxis(FD_PITCH, KP, KI, KFF, 0.0f, 0.0f, -40.0f);
+    run(1.0f);
+    EXPECT_NEAR(0.0f, testPidFwGetAttenuationI(FD_PITCH), 1e-3f);
+}
+
+// Yaw has no level loop: in ANGLE its rate target is still the input, as in a turn
+TEST_F(PidFwItermLockFadeTest, AngleYawKeepsTheRateTarget)
+{
+    flightModeFlags = ANGLE_MODE;
+    controlCfg.stabilized.rates[FD_YAW] = 3;
+    testPidFwSetAxis(FD_YAW, KP, KI, KFF, 0.0f, 0.0f, -7.0f);        // over 20 % of 30 deg/s, little attenuation
+    run(1.0f, FD_YAW);
+    EXPECT_NEAR(0.0f, testPidFwGetAttenuationI(FD_YAW), 1e-3f);
+    EXPECT_FLOAT_EQ(0.0f, testPidFwGetIterm(FD_YAW));
+}
+
+// The crash case in ANGLE: a full pull still holds the I-term, and an opposing one still fades
+TEST_F(PidFwItermLockFadeTest, AngleOpposingItermFadesWhileTheStickIsOut)
+{
+    flightModeFlags = ANGLE_MODE;
+    rcCommand[FD_PITCH] = -500;
+    testPidFwSetAxis(FD_PITCH, KP, KI, KFF, 87.0f, -20.0f, FULL_PULL);
+    testPidFwStep(FD_PITCH, DT);
+    ASSERT_NEAR(0.0f, testPidFwGetAttenuationI(FD_PITCH), 1e-3f);
+    run(0.5f);
+    EXPECT_NEAR(87.0f * expf(-1.0f), testPidFwGetIterm(FD_PITCH), 3.0f);
+    run(0.5f);
+    EXPECT_NEAR(87.0f * expf(-2.0f), testPidFwGetIterm(FD_PITCH), 3.0f);
 }
 
 // So does a rate override, which replaces the level loop's target with its own
