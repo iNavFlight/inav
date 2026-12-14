@@ -1372,12 +1372,12 @@ Useful debug modes:
 
 - `set debug_mode = VTOL_TRANSITION`: transition phase, transition direction, progress, motor scaling, servo transition progress, and profile-switch smoothing state.
 - `set debug_mode = VTOL_MC_PROTECT`: VTOL MC protection flags, safe throttle min/max, protected throttle, speed, attitude, and command-shaping/settle progress.
-- `set debug_mode = VTOL_WEATHERVANE`: diagnostic-only tilt-based weathervaning candidates; does **not** command yaw or change any flight control.
+- `set debug_mode = VTOL_WEATHERVANE`: passive candidates with `vtol_weathervane = OFF`, or active controller status with it ON. Selecting a debug mode never enables control.
 - `set debug_mode = LANDING`: normal landing detector path and landing candidate state.
 
 ### Weathervaning diagnostics (no automatic yaw control)
 
-Select `debug_mode = VTOL_WEATHERVANE` and record Blackbox. No other setting is
+Keep `vtol_weathervane = OFF`, select `debug_mode = VTOL_WEATHERVANE` and record Blackbox. No other setting is
 needed. After upgrading from a build predating the `next-10.1` merge, select this
 mode again by name and save: upstream `I2C` occupies its former numeric slot.
 `VTOL_TRANSITION` and `VTOL_MC_PROTECT` keep their existing IDs.
@@ -1387,7 +1387,133 @@ load and unchanged outputs on the bench with diagnostics off/on. Hardware timing
 has not been validated by the host tests. This mode does not modify heading targets, motor/servo commands, PID
 integrators, throttle, the wind estimator or virtual airspeed. It does not enable
 weathervaning on ordinary copters. The existing transition, capture and retained
-heading behaviour remains unchanged.
+heading behaviour remains unchanged when `vtol_weathervane = OFF`.
+
+### Experimental active VTOL weathervaning
+
+This is opt-in flight control, **not flight-validated by the unit tests**. Start
+with propellers removed and verify heading ownership, signs and cancellation.
+Only then consider controlled flight testing with a familiar manual bailout.
+Do not enable it for a first tailsitter transition test. The first implementation
+targets a conventional 4+1 (vertical MC thrust) and a tailsitter using INAV's
+standard `tailsitter_orientation_offset`. Unusual wing geometry, hover trim or
+asymmetric propwash can cause persistent tilt unrelated to ambient wind.
+
+```text
+set vtol_weathervane = ON
+set vtol_weathervane_rate = 5
+set vtol_weathervane_deadband = 1
+set debug_mode = VTOL_WEATHERVANE
+save
+```
+
+These are experimental starting defaults, not proven safe values for all
+airframes. `vtol_weathervane` defaults to OFF. The independent parameter group
+does not reset existing mixer, system, PID or navigation settings on upgrade.
+The earlier experimental `vtol_weathervane_gain` setting has been removed. This
+parameter group's version is bumped: upgrading from that experimental layout
+resets only the weathervane settings to their defaults, including OFF.
+
+There are just two tuning settings:
+
+- `vtol_weathervane_rate`: maximum heading-target movement in degrees/s, also
+  bounded by `heading_hold_rate_limit`. It does not increase yaw torque or PID gains.
+- `vtol_weathervane_deadband`: minimum **navigation-requested tilt in degrees**,
+  not measured yaw error, actual bank angle or equivalent acceleration. One filtered
+  degree beyond this threshold requests one degree/s of heading-target movement.
+  For example, 3 degrees of filtered roll with a 1-degree deadband requests 2 deg/s
+  on a 4+1, capped by the rate setting. The same tilt threshold avoids ambiguous
+  tailsitter side changes caused by small lateral corrections.
+
+Use `vtol_weathervane = OFF` to disable the active policy and restore passive
+diagnostics. No `vtol_weathervane_min_accel_cm_s2` setting is used.
+
+The controller works in POSH, RTH (Home or SafeHome), and waypoint missions,
+including MC-only missions without a previous FW flight or a wind estimate.
+It requires the same MC/FW profile pairing used to recognize VTOL MC protection;
+it is independent of whether that protection is enabled. Ordinary single-profile
+copters, FW flight, ANGLE/ACRO, altitude-only and cruise/course hold are excluded.
+
+For 4+1, yaw follows the sign of the navigation roll compensation, aiming to reduce
+sideways lean. Pitch alone does not request yaw, so perfectly tail-on flow cannot
+be resolved from this signal. For a tailsitter, physical nose is MC Z and wing
+plane is MC Y-Z. Pitch compensation drives yaw to reduce wing-normal lean; the
+sign of significant roll selects the nearer side. Around zero roll the previous
+side is retained; with no prior side, right-side flow is the deterministic tie
+choice. This aims to let airflow pass approximately **in the wing plane**. It is
+not a compass bearing measurement, and does not rotate the aligned MC frame again.
+
+When available, the existing FW wind snapshot seeds the post-transition direction.
+STOP keeps its original heading and ALIGN remains owned by the existing capture
+controller. With active weathervaning enabled, that wind alignment also uses the
+configured slew cap and the tailsitter wing-plane geometry. On handoff its last
+heading command is preserved, but braking/capture tilt is cleared. Transition and
+output recovery also clear the tilt filter. Weathervaning neither switches profiles
+nor completes/skips a WP.
+
+Without capture, the controller starts at actual heading. Limited navigation
+roll/pitch demands pass through a causal 500 ms PT1 filter. Entering the deadband
+stops that axis immediately; reversal clears its old filter sign and builds the
+new response smoothly. There is no separate activation/confirmation timer.
+
+The active policy no longer estimates residual force, acceleration dominance or
+a local wind bearing. It has no speed, acceleration, tracking-error or mixer
+saturation gate. It may therefore respond to **navigation maneuvers as well as
+wind**. This is a deliberate heading-assistance policy, not perfect disturbance
+separation. Position/altitude targets and PID integrators are not changed, but
+turning the airframe can still change its aerodynamic response and trajectory.
+The older force diagnostics remain read-only when the active policy is OFF.
+
+Further target advance cannot increase heading lead beyond 15 degrees. If an
+external yaw deflection creates a larger existing error, movement that reduces
+it remains allowed; the target is not snapped back. **Total rotation is not limited
+to 15 degrees** and there are no turn sectors or load-relief confirmation tests.
+An update gap over 250 ms clears the filter, preventing integration of stale tilt.
+
+Ownership and interruptions:
+
+- WP arrival, HOLD_TIME, NEXT, JUMP and final mission hold retain the same owner.
+  Position targets, acceptance radius, altitude and waypoint progression are unchanged.
+- Accepted yaw input cancels weathervaning for the whole current navigation
+  procedure. Releasing the stick does not revive it. Only an actual exit/change
+  of procedure resets cancellation; an ignored mode-switch request does not.
+- Accepted XY input suspends control and reacquires from actual yaw with a cleared
+  tilt filter on release, once navigation estimates are valid again. Neither
+  partial sensor recovery nor attitude recovery restores the pre-intervention
+  heading after ownership was released. Altitude-only input does not cancel XY/yaw ownership.
+- Mission SET_HEAD/SET_POI and route-facing safety recovery take priority and cancel
+  weathervaning for the remaining procedure, even if SET_HEAD is later cleared.
+- Attitude recovery does not accumulate a wind turn. If weathervaning already
+  owned heading, it follows actual yaw (zero lead); an existing capture controller
+  retains priority. Temporary navigation-estimate loss holds the last heading rather
+  than exposing a different mission bearing. Invalid heading defers to normal NAV.
+- Transition/output recovery suspends the controller and clears filtered tilt.
+  Accepted yaw cancellation survives internal abort/retry or profile changes while
+  the navigation procedure remains the same. Actual manual abort/exiting NAV clears
+  the whole session. Re-entering RTH in MC starts from current yaw, not an old target.
+- Emergency/forced landing, disarm and detected touchdown clear ownership. Failsafe
+  RTH uses the ordinary RTH policy; stale RX values are not accepted pilot input.
+
+This VTOL branch does **not** contain precision landing. Before merging into the
+PL branch, wire marker heading ownership into the explicit-heading priority and
+test target loss/reacquisition. Do not assume a merge alone prevents PL conflicts.
+
+With `vtol_weathervane = ON`, `VTOL_WEATHERVANE` debug fields are:
+
+| Field | Meaning |
+| --- | --- |
+| `debug[0]` | Status in bits 0..3: 0 inactive, 1 observing, 2 hold, 3 turning, 4 cancelled, 5 recovery. Bit 4 tailsitter, bit 5 heading owned, bit 6 transition/output recovery, bit 7 capture, bit 8 mixer saturation. |
+| `debug[1..2]` | Navigation roll/pitch demands, decidegrees. |
+| `debug[3]` | Slewed heading command, decidegrees. |
+| `debug[4]` | Applied heading-target rate, degrees/s times 100. Zero when capture, pilot, recovery or the lead limit prevents movement. |
+| `debug[5..6]` | Filtered navigation roll/pitch demands, decidegrees. |
+| `debug[7]` | Tailsitter side: 0 unselected, +1 right, -1 left. |
+
+Mixer saturation in bit 8 is diagnostic only, not an active-control veto. These
+active fields differ from the earlier experimental residual-controller layout.
+With the feature OFF, the original passive debug layout below is unchanged.
+
+### Passive observer details
 
 The calculation observes the MC navigation roll/pitch demands, rather than
 assuming every measured lean is wind. Like the feedback principle described in
