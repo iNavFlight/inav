@@ -52,6 +52,7 @@
 #define IMU_MPU6000_ALIGN       CW0_DEG
 #define MPU6000_SPI_BUS         BUS_SPI1
 #define MPU6000_CS_PIN          SPI1_NSS_PIN
+#define MPU6000_EXTI_PIN       PC4
 
 #define USE_IMU_ICM42605
 #define IMU_ICM42605_ALIGN      CW0_DEG
@@ -63,6 +64,7 @@
 #define IMU_BMI270_ALIGN        CW0_DEG
 #define BMI270_SPI_BUS          BUS_SPI1
 #define BMI270_CS_PIN           SPI1_NSS_PIN
+#define BMI270_EXTI_PIN         PC4
 
 // *************** SPI2 OSD ***************//
 #define USE_MAX7456
