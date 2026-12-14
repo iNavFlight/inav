@@ -1382,6 +1382,7 @@ bool markerGuidanceOwnsPositionTarget(void)
 bool markerGuidanceUsesLocalVelocity(void)
 {
     const navigationFSMStateFlags_t flags = navGetCurrentStateFlags();
+    // The estimator can run before the PL update releases ownership for capture.
     return markerGuidanceFeatureEnabled() && markerGuidanceIsPlMode() &&
         markerGuidance.positionTargetOwned && markerGuidance.targetAcquiredInContext &&
         markerGuidance.activeContext != MARKER_GUIDANCE_CONTEXT_NONE &&
@@ -1390,11 +1391,7 @@ bool markerGuidanceUsesLocalVelocity(void)
         ARMING_FLAG(ARMED) && isMcHoverCapableProfileActive() &&
         !FLIGHT_MODE(FAILSAFE_MODE) && !STATE(LANDING_DETECTED) &&
         !areSensorsCalibrating() && !markerGuidancePositionTakeoverActiveNow() &&
-        !STATE(NAV_CRUISE_BRAKING) && !isMixerTransitionMixing &&
-#ifdef USE_AUTO_TRANSITION
-        !mixerATIsActive() &&
-#endif
-        !navigationVtolMcProtectionPositionCaptureActive() &&
+        !markerGuidanceNavigationCaptureActive(flags) &&
         !navigationVtolMcProtectionGuidanceRecoveryActive() && !markerGuidance.vtolRecoveryPaused;
 }
 

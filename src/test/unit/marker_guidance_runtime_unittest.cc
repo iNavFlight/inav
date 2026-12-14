@@ -1044,6 +1044,87 @@ TEST_F(MarkerGuidanceRuntimeTest, LocalVelocityRequiresActivePlOwnership)
     }
 }
 
+TEST_F(MarkerGuidanceRuntimeTest, LocalVelocityBlocksCaptureBeforeNextPlUpdate)
+{
+    for (unsigned context = 0; context < 3; context++) {
+        for (unsigned phase = 0; phase < 3; phase++) {
+            SCOPED_TRACE(::testing::Message() << "context=" << context << " phase=" << phase);
+            SetUp();
+            if (context) {
+                selectLanding(context == 2);
+            }
+            acquire();
+            sample();
+            controlHeading();
+            markerGuidanceVelocityObservation_t before = {};
+            ASSERT_TRUE(markerGuidanceGetVelocityObservation(&before));
+            const auto desiredBefore = posControl.desiredState;
+            const auto savedFlags = currentFlags;
+            switch (phase) {
+            case 0: outputsSettling = true; break;
+            case 1: transitionCaptureActive = true; break;
+            case 2: currentFlags = static_cast<navigationFSMStateFlags_t>(currentFlags | NAV_MIXERAT); break;
+            }
+            // The estimator runs before markerGuidanceUpdate clears PL ownership.
+            EXPECT_TRUE(markerGuidanceOwnsPositionTarget());
+            EXPECT_FALSE(markerGuidanceUsesLocalVelocity());
+            markerGuidanceVelocityObservation_t observation = {};
+            EXPECT_FALSE(markerGuidanceGetVelocityObservation(&observation));
+            EXPECT_TRUE(markerGuidanceOwnsHeading()); // Queries must not change heading arbitration.
+            EXPECT_EQ(desiredBefore.yaw, posControl.desiredState.yaw);
+            EXPECT_FLOAT_EQ(desiredBefore.pos.x, posControl.desiredState.pos.x);
+            EXPECT_FLOAT_EQ(desiredBefore.pos.y, posControl.desiredState.pos.y);
+
+            outputsSettling = transitionCaptureActive = false;
+            currentFlags = savedFlags;
+            EXPECT_TRUE(markerGuidanceUsesLocalVelocity());
+            ASSERT_TRUE(markerGuidanceGetVelocityObservation(&observation));
+            EXPECT_EQ(before.sequence, observation.sequence);
+            EXPECT_EQ(before.captureTimeUs, observation.captureTimeUs);
+            EXPECT_EQ(before.captureAgeMs, observation.captureAgeMs);
+            EXPECT_FLOAT_EQ(before.offset.x, observation.offset.x);
+            EXPECT_FLOAT_EQ(before.offset.y, observation.offset.y);
+        }
+    }
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, LocalVelocityResumesWithFreshPoseAfterCapture)
+{
+    for (unsigned context = 0; context < 3; context++) {
+        for (unsigned phase = 0; phase < 3; phase++) {
+            SCOPED_TRACE(::testing::Message() << "context=" << context << " phase=" << phase);
+            SetUp();
+            if (context) {
+                selectLanding(context == 2);
+            }
+            acquire();
+            sample();
+            markerGuidanceVelocityObservation_t observation = {};
+            ASSERT_TRUE(markerGuidanceGetVelocityObservation(&observation));
+            const auto savedFlags = currentFlags;
+            switch (phase) {
+            case 0: outputsSettling = true; break;
+            case 1: transitionCaptureActive = true; break;
+            case 2: currentFlags = static_cast<navigationFSMStateFlags_t>(currentFlags | NAV_MIXERAT); break;
+            }
+            sample();
+            EXPECT_FALSE(markerGuidanceUsesLocalVelocity());
+            EXPECT_FALSE(markerGuidanceGetVelocityObservation(&observation));
+            outputsSettling = transitionCaptureActive = false;
+            currentFlags = savedFlags;
+            tick();
+            EXPECT_FALSE(markerGuidanceUsesLocalVelocity());
+            EXPECT_FALSE(markerGuidanceGetVelocityObservation(&observation));
+            sample();
+            EXPECT_TRUE(markerGuidanceUsesLocalVelocity());
+            sample();
+            EXPECT_TRUE(markerGuidanceGetVelocityObservation(&observation));
+            EXPECT_FALSE(controlHeading().ownsHeading);
+            EXPECT_TRUE(markerGuidanceOwnsHeading());
+        }
+    }
+}
+
 TEST_F(MarkerGuidanceRuntimeTest, VelocityObservationRejectsOldRejectedAndUnconfirmedFrames)
 {
     markerGuidanceVelocityObservation_t observation = {};
