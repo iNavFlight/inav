@@ -140,6 +140,9 @@ static bool ist8310Init(magDev_t * mag)
 
 // Samples in a row without DRDY before the read is reported as failed: half a second at the 10 Hz task rate
 #define IST8310_DRDY_MAX_MISSES 5
+// A chip that stopped measuring is reset on the 3rd silent sample in a row, then every 10 while it stays silent
+#define IST8310_RESET_AFTER_MISSES 3
+#define IST8310_RESET_EVERY_MISSES 10
 
 static int ist8310ToMilliGauss(const uint8_t *data, bool is16Bit)
 {
@@ -153,6 +156,8 @@ static int ist8310ToMilliGauss(const uint8_t *data, bool is16Bit)
 static uint8_t ist8310Buf[IST8310_REG_CNTRL3 - IST8310_REG_STAT1 + 1];
 static uint8_t ist8310SetupWait;
 static uint8_t ist8310SetupWrites;
+static uint8_t ist8310DrdyMisses;
+static uint8_t ist8310ResetWait;
 
 // A chip back at its defaults after a supply dip, or one without 16 bit, gets the setup's three writes first
 static busReadStepResult_e ist8310ReadStart(magDev_t * mag, bool firstStep)
@@ -167,6 +172,17 @@ static busReadStepResult_e ist8310ReadStart(magDev_t * mag, bool firstStep)
         }
         ist8310SetupWrites = 0;
         return BUS_READ_STEP_NEXT;
+    }
+
+    // A chip that stopped measuring is reset in place of the trigger: the next sample, a period later, sets it up again
+    if (ist8310SetupWrites == 0 && !(ist8310Buf[0] & IST8310_DRDY_MASK) &&
+        ist8310DrdyMisses + 1 >= IST8310_RESET_AFTER_MISSES && ist8310ResetWait == 0) {
+        if (!busWriteStart(mag->busDev, IST8310_REG_CNTRL2, IST8310_CNTRL2_RESET)) {
+            return BUS_READ_STEP_BUSY;
+        }
+        ist8310ResetWait = IST8310_RESET_EVERY_MISSES;
+        ist8310SetupWait = 0;
+        return BUS_READ_STEP_LAST;
     }
 
     const uint8_t cntrl3 = ist8310Buf[IST8310_REG_CNTRL3 - IST8310_REG_STAT1];
@@ -189,8 +205,6 @@ static busReadStepResult_e ist8310ReadStart(magDev_t * mag, bool firstStep)
 
 static bool ist8310Read(magDev_t * mag)
 {
-    static uint8_t drdyMisses = 0;
-
     const uint8_t cntrl3 = ist8310Buf[IST8310_REG_CNTRL3 - IST8310_REG_STAT1];
     const bool is16Bit = (cntrl3 & IST8310_CNTRL3_16BIT) == IST8310_CNTRL3_16BIT;
 
@@ -203,12 +217,16 @@ static bool ist8310Read(magDev_t * mag)
 
     // A chip that stopped measuring would otherwise look healthy with frozen values forever
     if (!(ist8310Buf[0] & IST8310_DRDY_MASK)) {
-        if (drdyMisses < IST8310_DRDY_MAX_MISSES) {
-            drdyMisses++;
+        if (ist8310DrdyMisses < IST8310_DRDY_MAX_MISSES) {
+            ist8310DrdyMisses++;
         }
-        return drdyMisses < IST8310_DRDY_MAX_MISSES;    // keep the previous values for a few misses
+        if (ist8310ResetWait > 0) {
+            ist8310ResetWait--;
+        }
+        return ist8310DrdyMisses < IST8310_DRDY_MAX_MISSES;    // keep the previous values for a few misses
     }
-    drdyMisses = 0;
+    ist8310DrdyMisses = 0;
+    ist8310ResetWait = 0;
 
     const int x = ist8310ToMilliGauss(&ist8310Buf[1], is16Bit);
     const int y = ist8310ToMilliGauss(&ist8310Buf[3], is16Bit);

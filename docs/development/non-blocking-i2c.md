@@ -193,9 +193,14 @@ writes the trigger of the next measurement; `read()` keeps the previous values
 when `DRDY` is clear or the sample is outside the measuring range. After five
 samples in a row without `DRDY` it returns a failed read until `DRDY` comes
 back, so a chip that stopped measuring does not look healthy with frozen
-values. When `CNTRL3` shows a reset cleared the 16-bit setting, the three writes
-of the setup go out before the trigger, a transfer each, at most every ten
-samples.
+values. On the third such sample the chip gets a soft reset in place of the
+trigger, and again every ten while it stays silent: the next sample, a period
+later, finds it at its defaults and sets it up. At 10 Hz a chip the reset
+brings back is never reported failed; at 40 Hz (targets with an MPU9250
+compass) that sample can come within the 50 ms the chip takes to start, and
+cost one failed sample. When `CNTRL3` shows a reset cleared the 16-bit
+setting, the three writes of the setup go out before the trigger, a transfer
+each, at most every ten samples.
 
 Either way a sample costs three task runs about 1 ms apart (six on an
 IST8310 setup), then the task sleeps for the rest of the period.

@@ -48,6 +48,8 @@ extern "C" {
 static uint8_t regs[256];
 static bool supports16Bit;      // a chip without 16 bit keeps CNTRL3 at 0
 static bool measures;           // a chip that stopped measuring ignores the trigger
+static bool stuck;              // a chip in a state only a soft reset clears ignores the trigger
+static int resets;
 static int field[XYZ_AXIS_COUNT];   // mG
 static int cntrl3Writes;
 static int triggers;
@@ -59,6 +61,7 @@ static void chipReset(void)
 {
     memset(regs, 0, sizeof(regs));
     regs[REG_WHOAMI] = 0x10;
+    stuck = false;
 }
 
 static void chipWrite(uint8_t reg, uint8_t value)
@@ -68,6 +71,7 @@ static void chipWrite(uint8_t reg, uint8_t value)
         return;
     }
     if (reg == REG_CNTRL2 && (value & 0x01)) {
+        resets++;
         chipReset();
         return;
     }
@@ -79,7 +83,7 @@ static void chipWrite(uint8_t reg, uint8_t value)
     regs[reg] = value;
     if (reg == REG_CNTRL1 && value == ODR_SINGLE) {
         triggers++;
-        if (measures) {
+        if (measures && !stuck) {
             const bool is16Bit = (regs[REG_CNTRL3] & CNTRL3_16BIT) == CNTRL3_16BIT;
             for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
                 const int16_t counts = is16Bit ? field[axis] * 4 / 3 : field[axis] / 3;
@@ -134,6 +138,7 @@ protected:
         field[Z] = 900;
         cntrl3Writes = 0;
         triggers = 0;
+        resets = 0;
         refusedReg = -1;
         transferFailed = false;
         ASSERT_TRUE(ist8310Detect(&mag));
@@ -145,6 +150,7 @@ protected:
         ASSERT_TRUE(sample());
         cntrl3Writes = 0;
         triggers = 0;
+        resets = 0;
     }
 
     // One sample as compassUpdate() takes it; returns what read() says, false for a sample the bus ended
@@ -261,6 +267,49 @@ TEST_F(Ist8310Test, ChipThatStopsMeasuringFailsAfterFiveSamples)
     EXPECT_FALSE(sample());         // this read's data was never measured; its trigger is the first that counts
     EXPECT_TRUE(sample());
     expectField(300, -600, 1200);
+}
+
+// A chip stuck where it ignores the trigger is reset after three silent samples, before the read fails, and measures again
+TEST_F(Ist8310Test, StuckChipIsResetBeforeTheReadFails)
+{
+    stuck = true;
+    for (int i = 0; i < 8; i++) {
+        EXPECT_TRUE(sample()) << "sample " << i;
+    }
+    EXPECT_EQ(1, resets);
+    EXPECT_EQ(CNTRL3_16BIT, regs[REG_CNTRL3] & CNTRL3_16BIT);
+    field[Z] = 1200;
+    EXPECT_TRUE(sample());
+    EXPECT_TRUE(sample());
+    expectField(300, -600, 1200);
+}
+
+// A chip a reset doesn't bring back is reset again every 10 silent samples, and reported failed meanwhile
+TEST_F(Ist8310Test, SilentChipIsResetEverySecond)
+{
+    measures = false;
+    EXPECT_TRUE(sample());          // the measurement triggered before it stopped
+    for (int i = 1; i <= 25; i++) {
+        EXPECT_EQ(i < 5, sample()) << "miss " << i;
+    }
+    EXPECT_EQ(3, resets);           // at the 3rd, 13th and 23rd miss
+}
+
+// A reset the bus fails is tried again ten silent samples later
+TEST_F(Ist8310Test, ResetTheBusFailsIsTriedAgain)
+{
+    stuck = true;
+    refusedReg = REG_CNTRL2;
+    const bool expected[] = { true, true, true, false, true, true, false, false, false, false,
+                              false, false, false, false, false, false, true };
+    for (unsigned i = 0; i < sizeof(expected); i++) {
+        EXPECT_EQ(expected[i], sample()) << "sample " << i;
+        if (i == 3) {
+            refusedReg = -1;    // only the first reset write fails
+        }
+    }
+    EXPECT_EQ(1, resets);
+    expectField(300, -600, 900);
 }
 
 TEST_F(Ist8310Test, SampleOutsideTheRangeIsDropped)
