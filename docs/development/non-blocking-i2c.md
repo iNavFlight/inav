@@ -117,6 +117,15 @@ The F4 and F7 engines do not check the busy flag before a start: the F7
 peripheral sends the START once the bus is free, so a held bus shows up on
 both as a stuck transfer.
 
+A start on the F4 first waits for the STOP of the previous transfer to go
+out. A STOP that never finishes costs a reset (the error counter goes up) and
+the start then goes ahead on the reinitialised peripheral: the new transfer
+brings its own outcome and nobody is blamed for a STOP that was not theirs.
+On the H7 a start the HAL refuses with an error other than `HAL_BUSY`
+reinitialises the peripheral, returns `false` like a busy bus and records the
+failure for the address that asked, so the owner sees it on its next
+`busIsBusy()`.
+
 A blocking call issued while a non-blocking transfer is on the bus waits for
 it with the same stuck detection, then runs as before.
 

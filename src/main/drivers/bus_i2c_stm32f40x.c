@@ -240,7 +240,7 @@ static void i2cServiceReset(I2CDevice device)
 void i2cSetSpeed(uint8_t speed)
 {
     for (unsigned int i = 0; i < ARRAYLEN(i2cHardwareMap); i++) {
-        i2cHardwareMap[i].speed = speed;
+        i2cHardwareMap[i].speed = (I2CSpeed)speed;
     }
 }
 
@@ -369,7 +369,7 @@ static void i2cServiceBus(I2CDevice device)
     }
 }
 
-// Set up and start a transfer. Returns false if the bus is busy or the peripheral failed to start.
+// Set up and start a transfer. Returns false if the bus is busy or the request is invalid.
 static bool i2cStartTransfer(I2CDevice device, uint8_t addr, uint8_t reg, bool allowRawAccess, bool reading, uint8_t len, uint8_t *readBuf, const uint8_t *writeBuf)
 {
     if (!i2cIsValidDevice(device)) {
@@ -390,6 +390,16 @@ static bool i2cStartTransfer(I2CDevice device, uint8_t addr, uint8_t reg, bool a
     }
 
     const timeUs_t callStartUs = micros();
+
+    // Interrupts are off between transfers. The STOP of the previous transfer has to be out before the START is asked
+    // for: one that never finishes costs a reset, the transfer then runs on the fresh peripheral and brings its own
+    // outcome, nobody is blamed for a STOP that was not theirs
+    if (!(I2Cx->CR2 & I2C_IT_EVT) && !(I2Cx->CR1 & I2C_CR1_START) && !i2cWaitBitRelease(I2Cx, I2C_CR1_STOP)) {
+        const uint8_t txByte = state->txByte;                           // stored by i2cWriteStart() for this transfer
+        i2cHandleHardwareFailure(device);                               // clears the state, it is filled in below
+        state->txByte = txByte;
+    }
+
     i2cStats.startCr2 = I2Cx->CR2 & (I2C_IT_EVT | I2C_IT_BUF | I2C_IT_ERR);
     i2cStats.eventIrqs = 0;
     i2cStats.startUs = callStartUs;
@@ -411,9 +421,6 @@ static bool i2cStartTransfer(I2CDevice device, uint8_t addr, uint8_t reg, bool a
 
     if (!(I2Cx->CR2 & I2C_IT_EVT)) {                                    // interrupts are off between transfers
         if (!(I2Cx->CR1 & I2C_CR1_START)) {                             // ensure sending a start
-            if (!i2cWaitBitRelease(I2Cx, I2C_CR1_STOP)) {                // wait for any stop to finish sending
-                return i2cHandleHardwareFailure(device);
-            }
             I2C_GenerateSTART(I2Cx, ENABLE);                            // send the start for the new job
         }
         I2C_ITConfig(I2Cx, I2C_IT_EVT | I2C_IT_ERR, ENABLE);            // the handlers take it from here

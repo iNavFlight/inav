@@ -408,7 +408,10 @@ static bool i2cStartTransfer(I2CDevice device, uint8_t addr_, uint8_t reg_, bool
             }
             return false;   // try again later
         }
-        return i2cHandleHardwareFailure(device);
+        // The caller sees a refused start only, the failure reaches it through i2cBusy()
+        i2cHandleHardwareFailure(device);
+        i2cAddrResultSet(&state->addrResults, addr_, true);
+        return false;
     }
 
     state->heldUs = 0;
