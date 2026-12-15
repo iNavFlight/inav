@@ -202,6 +202,7 @@ typedef enum {
     HITL_RANGEFINDER            = (1 << 12), // Simulate Rangefinder data
     HITL_FAILSAFE_TRIGGERED     = (1 << 13), // Simulate Failsafe triggered condition
     HITL_SITL_MODE              = (1 << 14), // For INAV XITL in Sitl mode (sends no emulated sensor data)
+    HITL_OUTPUTS                = (1 << 15), // MSP v3: the reply carries the mixer's motor and servo outputs
 } simulatorFlags_t;
 
 typedef struct {
