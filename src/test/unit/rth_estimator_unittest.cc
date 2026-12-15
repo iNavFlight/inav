@@ -23,6 +23,8 @@ extern "C" {
     #include <stdbool.h>
     #include <stdint.h>
     #include <math.h>
+    #include <string.h>
+    #include <stdio.h>
 
     #include "build/debug.h"
     #include "common/axis.h"
@@ -113,61 +115,142 @@ protected:
     }
 };
 
-// Sanity: level RTH (no climb) gives a finite positive time. Passes today.
+// ---- closed-form helpers (mirror the intended model, using stub values) ----
+// Stub model: idle throttle 1000, cruise 1400, min 1200, max 1700, idle_power 0,
+// cruise_power 100 W, cruise speed 15 m/s, distance to home 2000 m, 100 Wh left,
+// average power 100 W. Power at throttle thr = 100 W * (thr-1000)/(1400-1000).
+static const double CRUISE = 15.0;
+static const double DIST = 2000.0;
+static const double CLIMB_DEG = 20.0;
+static double rad(double d) { return d * M_PI / 180.0; }
+static double powerAtThrottle(double thr) { return 100.0 * (thr - 1000.0) / 400.0; }
+
+// Remaining time (s) for a climb of climbM at vertical speed vs (m/s, up positive)
+// costed at climbPowerW, followed by level cruise (100 W) over the rest of DIST.
+static double expectedTime(double climbM, double vs, double climbPowerW) {
+    double tc = 0, groundDist = 0, eClimb = 0;
+    if (climbM > 0) {
+        tc = climbM / vs;
+        groundDist = CRUISE * cos(rad(CLIMB_DEG)) * tc;
+        eClimb = climbPowerW * tc / 3600.0;
+    }
+    double eCruise = 100.0 * ((DIST - groundDist) / CRUISE) / 3600.0;
+    return (100.0 - eClimb - eCruise) * 3600.0 / 100.0;
+}
+static double climbVs() { return CRUISE * sin(rad(CLIMB_DEG)); } // ~5.13 m/s
+
+// ---- existing behaviour -----------------------------------------------------
 TEST_F(RthEstimatorTest, NoClimbReturnsFinitePositiveTime) {
     float t = time(0);
     EXPECT_TRUE(std::isfinite(t));
     EXPECT_GT(t, 0.0f);
 }
 
-// A required climb costs energy: more climb => less remaining time.
 TEST_F(RthEstimatorTest, RequiredClimbReducesRemainingTime) {
-    float t0 = time(0);
-    float t100 = time(100);
-    printf("t(0m)=%f t(100m)=%f\n", t0, t100);
-    EXPECT_LT(t100, t0);
+    EXPECT_LT(time(100), time(0));
 }
 
-// Same, monotonic over several climb heights.
 TEST_F(RthEstimatorTest, RemainingTimeDecreasesMonotonicallyWithClimb) {
     float prev = time(0);
     for (float c : {25.0f, 50.0f, 100.0f, 200.0f}) {
         float t = time(c);
-        printf("t(%gm)=%f\n", c, t);
         EXPECT_LT(t, prev) << "climb " << c;
         prev = t;
     }
 }
 
-// Zero-wind climb never has negative duration: climbing 100 m must cost more
-// energy than staying level (remaining energy strictly lower).
-TEST_F(RthEstimatorTest, ClimbEnergyIsPositive) {
-    EXPECT_LT(time(100), time(0));
-}
-
-// Updraft (NED Z negative) shortens the climb => more remaining time than still air.
 TEST_F(RthEstimatorTest, UpdraftIncreasesRemainingTime) {
-    float still = time(100, 0);
-    float updraft = time(100, -300);
-    printf("still=%f updraft=%f\n", still, updraft);
-    EXPECT_GT(updraft, still);
+    EXPECT_GT(time(100, -300), time(100, 0));
 }
 
-// Downdraft (NED Z positive) lengthens the climb => less remaining time.
 TEST_F(RthEstimatorTest, DowndraftDecreasesRemainingTime) {
-    float still = time(100, 0);
-    float down = time(100, 300);
-    printf("still=%f downdraft=%f\n", still, down);
-    EXPECT_LT(down, still);
+    EXPECT_LT(time(100, 300), time(100, 0));
 }
 
-// Stronger updraft (6 m/s, more than the ~5.1 m/s sink-free climb rate at
-// max_climb_angle) must still make the climb faster, not slower.
 TEST_F(RthEstimatorTest, StrongUpdraftStillIncreasesRemainingTime) {
     float still = time(100, 0);
     float mild = time(100, -300);
     float strong = time(100, -600);
-    printf("still=%f mild=%f strong=%f\n", still, mild, strong);
     EXPECT_GT(mild, still);
     EXPECT_GT(strong, mild);
+}
+
+// ---- 1. estimatePitchPower: throttle = cruise + pitchUp * pitch_to_throttle --
+// Level cruise (no climb, no descent) must be costed at cruise power (ratio 1),
+// not clamped up to min_throttle.
+TEST_F(RthEstimatorTest, LevelCruiseCostedAtCruisePower) {
+    EXPECT_NEAR(time(0), expectedTime(0, 0, 0), 1.0);   // 3466.67 s
+}
+
+// Climb of 100 m at 20 deg: throttle 1400 + 20*10 = 1600 (within [1200,1700]).
+TEST_F(RthEstimatorTest, ClimbCostedAtCruisePlusPitchThrottle) {
+    EXPECT_NEAR(time(100), expectedTime(100, climbVs(), powerAtThrottle(1600)), 2.0);
+}
+
+// Climb throttle above max_throttle must clamp to max (1700), not to min.
+TEST_F(RthEstimatorTest, ClimbThrottleClampedToMax) {
+    s_batteryProfile.nav.fw.pitch_to_throttle = 20; // 1400 + 400 = 1800 -> 1700
+    EXPECT_NEAR(time(100), expectedTime(100, climbVs(), powerAtThrottle(1700)), 2.0);
+}
+
+// Descent to home with linear descent: pitchUp = -pitchToHome, so throttle is
+// BELOW cruise (1400 - pitch*10) and power below cruise power.
+// Current altitude 0, final RTH altitude -400 m, 2000 m away: atan(0.2) = 11.31 deg.
+TEST_F(RthEstimatorTest, LinearDescentCostedBelowCruisePower) {
+    navConfig_System.general.flags.rth_alt_control_mode = NAV_RTH_AT_LEAST_ALT_LINEAR_DESCENT;
+    double pitch = atan2(400.0, DIST) * 180.0 / M_PI;
+    double thr = 1400.0 - pitch * 10.0;                  // ~1286.9, within [1200,1700]
+    double e = powerAtThrottle(thr) * (DIST / CRUISE) / 3600.0;
+    double expected = (100.0 - e) * 36.0;
+    float t = time(-400);
+    EXPECT_NEAR(t, expected, 6.0);   // truncation of pitch to int degrees allows a few s
+    EXPECT_GT(t, time(0));            // cheaper than level cruise
+}
+
+// ---- 2. Downdraft guard ------------------------------------------------------
+// vertical speed = 5.13 - 6.0 = -0.87 m/s: can never climb -> error -2.
+TEST_F(RthEstimatorTest, StrongDowndraftCannotClimbReturnsMinus2) {
+    EXPECT_EQ(time(100, 600), -2.0f);
+}
+
+// 5.13 - 5.05 = 0.08 m/s <= 0.1 threshold -> -2 as well.
+TEST_F(RthEstimatorTest, NearZeroClimbRateReturnsMinus2) {
+    EXPECT_EQ(time(100, 505), -2.0f);
+}
+
+// 5.13 - 4.0 = 1.13 m/s: slow but possible -> finite positive result.
+TEST_F(RthEstimatorTest, ModerateDowndraftStillFinite) {
+    float t = time(100, 400);
+    EXPECT_TRUE(std::isfinite(t));
+    EXPECT_GT(t, 0.0f);
+    EXPECT_NEAR(t, expectedTime(100, climbVs() - 4.0, powerAtThrottle(1600)), 3.0);
+}
+
+// No climb needed: downdraft must not trigger the guard.
+TEST_F(RthEstimatorTest, NoClimbNeededStrongDowndraftNoGuard) {
+    float t = time(0, 600);
+    EXPECT_TRUE(std::isfinite(t));
+    EXPECT_GT(t, 0.0f);
+    EXPECT_NEAR(t, expectedTime(0, 0, 0), 1.0);
+}
+
+// ---- 3. Updraft discount (RTH_ESTIMATOR_UPDRAFT_FACTOR = 0.5, up only) -------
+// 3 m/s updraft counts as 1.5 m/s; 100 m climb at 5.13 + 1.5 m/s.
+TEST_F(RthEstimatorTest, UpdraftIsHalved) {
+    EXPECT_NEAR(time(100, -300), expectedTime(100, climbVs() + 1.5, powerAtThrottle(1600)), 2.0);
+}
+
+// Updraft of 300 cm/s must equal an undiscounted 150 cm/s... i.e. the result of
+// a hypothetical 1.5 m/s updraft; check relative to the closed form for 3.0 m/s
+// being clearly different (guards against a no-discount implementation).
+TEST_F(RthEstimatorTest, UpdraftNotAppliedAtFullStrength) {
+    double full = expectedTime(100, climbVs() + 3.0, powerAtThrottle(1600));
+    double half = expectedTime(100, climbVs() + 1.5, powerAtThrottle(1600));
+    ASSERT_GT(fabs(full - half), 1.0); // sanity: the two models are distinguishable
+    EXPECT_GT(fabs(time(100, -300) - full), 0.5 * fabs(full - half));
+}
+
+// Downdrafts are NOT discounted: 3 m/s down is the full 3 m/s.
+TEST_F(RthEstimatorTest, DowndraftNotDiscounted) {
+    EXPECT_NEAR(time(100, 300), expectedTime(100, climbVs() - 3.0, powerAtThrottle(1600)), 2.0);
 }
