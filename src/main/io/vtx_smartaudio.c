@@ -797,7 +797,7 @@ void vtx(vtxDevice_t *vtxDevice, uint8_t band, uint8_t channel)
     UNUSED(vtxDevice);
     if (band == 0 || channel == 0) return;
     if (saValidateBandAndChannel(band, channel)) {
-        vtxSASetBandAndChannel(band - 1, channel - 1);
+        vtxsaSetBandAndChannel(band - 1, channel - 1);
     }
 }
  static void vtxSASetPowerByIndex(vtxDevice_t *vtxDevice, uint8_t index)
