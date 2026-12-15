@@ -21,6 +21,19 @@ typedef enum {
     HEADTRACKER_SBUS_MODE_FAST_INVERTED = 3,
 } headTrackerSbusMode_e;
 
+// Values of headtracker_reverse: the head tracker axes that count the other way from
+// the standard (turning right, looking up and tilting right all raise the value).
+typedef enum {
+    HEADTRACKER_REVERSE_NONE = 0,
+    HEADTRACKER_REVERSE_PAN,
+    HEADTRACKER_REVERSE_TILT,
+    HEADTRACKER_REVERSE_ROLL,
+    HEADTRACKER_REVERSE_PAN_TILT,
+    HEADTRACKER_REVERSE_PAN_ROLL,
+    HEADTRACKER_REVERSE_TILT_ROLL,
+    HEADTRACKER_REVERSE_ALL,
+} headTrackerReverse_e;
+
 typedef struct headTrackerChannelConfig_s {
     // 1-based channel, 0 = axis off. Shared by DJI_RC (receiver channel) and
     // SBUS (goggles SBUS channel); only one source is active at a time.
@@ -30,6 +43,7 @@ typedef struct headTrackerChannelConfig_s {
     uint8_t yaw_channel;
     uint8_t roll_channel;
     uint8_t sbus_mode;              // headTrackerSbusMode_e
+    uint8_t reverse;                // headTrackerReverse_e
 } headTrackerChannelConfig_t;
 
 #ifdef USE_HEADTRACKER

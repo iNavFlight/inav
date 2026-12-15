@@ -218,6 +218,9 @@ tables:
   - name: headtracker_sbus_mode
     values: ["STANDARD", "FAST", "STANDARD_INVERTED", "FAST_INVERTED"]
     enum: headTrackerSbusMode_e
+  - name: headtracker_reverse
+    values: ["NONE", "PAN", "TILT", "ROLL", "PAN_TILT", "PAN_ROLL", "TILT_ROLL", "ALL"]
+    enum: headTrackerReverse_e
   - name: mavlink_radio_type
     values: ["GENERIC", "ELRS", "SIK", "MLRS"]
     enum: mavlinkRadio_e
@@ -4838,6 +4841,12 @@ groups:
       default_value: "FAST"
       field: sbus_mode
       table: headtracker_sbus_mode
+      type: uint8_t
+    - name: headtracker_reverse
+      description: "Head tracker axes that move the wrong way, for DJI_RC and SBUS. The right way: turning the head right, looking up and tilting it right all raise the channel value. DJI Goggles 3 and N3 already send this, so leave it on NONE. Change it only if an axis moves backwards in the Receiver tab (DJI_RC) or in the HEADTRACKER debug values (SBUS)"
+      default_value: "NONE"
+      field: reverse
+      table: headtracker_reverse
       type: uint8_t
   - name: PG_GEOZONE_CONFIG
     type: geozone_config_t
