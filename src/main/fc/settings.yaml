@@ -4321,29 +4321,6 @@ groups:
         field: pilotName
         max: MAX_NAME_LENGTH
 
-  - name: PG_VTOL_WEATHERVANE_CONFIG
-    type: vtolWeathervaneConfig_t
-    headers: ["fc/config.h"]
-    condition: USE_AUTO_TRANSITION
-    members:
-      - name: vtol_weathervane
-        description: "Experimental VTOL MC navigation heading assistance from filtered navigation tilt, not a wind measurement. OFF preserves existing behavior. ON enables weathervaning in POSH, RTH and waypoint missions, including MC-only flights. Ordinary copters are excluded. Tailsitters aim to put airflow in the wing plane. Explicit mission heading and accepted pilot yaw cancel it for the current navigation procedure. See VTOL.md for limitations and bench tests."
-        field: enabled
-        type: bool
-        default_value: OFF
-      - name: vtol_weathervane_rate
-        description: "Maximum heading target slew in degrees/s for experimental VTOL weathervaning, also bounded by heading_hold_rate_limit. This is not a PID gain or additional yaw authority. Further target advance is blocked when it would increase heading lead beyond 15 degrees."
-        field: rate
-        min: 1
-        max: 30
-        default_value: 5
-      - name: vtol_weathervane_deadband
-        description: "Minimum navigation-requested compensating tilt in degrees for experimental VTOL weathervaning. Uses roll for 4+1 and pitch with roll-based side selection for tailsitters. Not a yaw error threshold or an acceleration threshold. Each filtered degree beyond this deadband requests one degree/s of heading target movement, up to vtol_weathervane_rate."
-        field: deadband
-        min: 1
-        max: 10
-        default_value: 1
-
   - name: PG_MODE_ACTIVATION_OPERATOR_CONFIG
     type: modeActivationOperatorConfig_t
     headers: ["fc/rc_modes.h"]
