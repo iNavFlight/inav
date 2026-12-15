@@ -19,12 +19,12 @@ Ratio 1: a ±180° head turn is full travel. Raise `headtracker_pan_ratio`, `hea
 * **3-axis:** pan, roll, tilt from the base to the camera, like the Walksnail GM series. Used when a mixer rule uses `Head Tracker Roll`, or a serial gimbal port is active and `GIMBAL HEADTRACKER` is assigned.
 * **Roll on the camera** (pan, tilt, roll): use it as 2-axis, without a `Head Tracker Roll` rule.
 * **2-axis and 1-axis:** any build. Tilt-only (for example the Caddx GM1): only a `Head Tracker Tilt` rule.
-* **Tilt-only serial gimbal:** set `headtracker_yaw_channel` and `headtracker_roll_channel` to 0.
+* **Tilt-only serial gimbal:** set `headtracker_yaw_channel` and `headtracker_roll_channel` to 0, even if the tracker sends them. A serial gimbal has no mixer rules to show it is tilt-only, so this keeps pan and roll at center and makes tilt follow the head's pitch.
 
 # Safety
 
 * **Signal loss:** the outputs go to center. `SBUS`: no frame for 100 ms, or the failsafe flag. `DJI_RC`: no signal, invalid flight channels, or failsafe.
-* **Channel 0:** axis off, outputs 0 (1500 µs). Only set 0 if your tracker does NOT send that axis; if it doesn't, 0 is required. A 3-axis tracker gives the best tracking on every gimbal, including 1- and 2-axis gimbals and pan servos. With an axis at 0, the camera can swing:
+* **Channel 0:** axis off, outputs 0 (1500 µs). Only set 0 if your tracker does NOT send that axis (then 0 is required), or for a tilt-only serial gimbal (see [Gimbal requirements](#gimbal-requirements)). A 3-axis tracker gives the best tracking on every gimbal, including 1- and 2-axis gimbals and pan servos. With an axis at 0, the camera can swing:
   * when you look near straight up or down
   * when you turn more than 270° (e.g. a swivel chair). It then swings back to the other side.
 
@@ -96,7 +96,6 @@ set headtracker_type = DJI_RC
 set headtracker_pitch_channel = 14
 set headtracker_yaw_channel = 15
 set headtracker_roll_channel = 16
-set headtracker_reverse = NONE
 save
 ```
 
@@ -123,6 +122,6 @@ Each change of the mode, on or off, sets the current head position as center. Us
 * **`HEADTRACKER RECENTER` is not in the Modes tab.** Set `headtracker_type` to `SBUS` or `DJI_RC`, save and reconnect.
 * **SBUS: the outputs stay at center.** Check the UART, the RX wire, `headtracker_sbus_mode` and the inverter. With `debug_mode = HEADTRACKER`, debug 0 to 2 are pan, tilt and roll as received, debug 3 the SBUS flags.
 * **`HEADTRACKER_SBUS needs its own hardware UART with an RX pin and 8E2` in the CLI.** Pick another UART.
-* **A head channel moves the wrong way.** Receiver tab (`DJI_RC`) or debug 0 to 2 (`SBUS`): right, up and right tilt must raise the value. If not, set `headtracker_reverse`.
+* **A head channel moves the wrong way.** Debug 0 to 2 (`SBUS`): right, up and right tilt must raise the value. If not, set `headtracker_reverse`.
 * **A servo moves the wrong way.** Use a negative mixer weight, or reverse it in the gimbal.
 * **Another head tracker.** Set its scale and directions to the [Tracker angle requirements](#tracker-angle-requirements), in the tracker or with a radio mix (then use `DJI_RC`).
