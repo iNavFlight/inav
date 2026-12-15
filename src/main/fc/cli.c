@@ -29,6 +29,7 @@
 bool cliMode = false;
 
 #include "blackbox/blackbox.h"
+#include "blackbox/blackbox_io.h"
 
 #include "build/assert.h"
 #include "build/build_config.h"
@@ -97,6 +98,8 @@ bool cliMode = false;
 #include "io/osd/custom_elements.h"
 #include "io/motor_srxl2.h"
 #include "io/serial.h"
+#include "io/mztc_camera.h"
+#include "io/serial_pads.h"
 
 #include "fc/fc_msp_box.h"
 
@@ -155,6 +158,21 @@ static uint16_t cliDelayMs = 0;
 
 #if defined(USE_ASSERT)
 static void cliAssert(char *cmdline);
+#endif
+
+#ifdef USE_MZTC
+static void cliMztc(char *cmdline);
+static void cliMztcPreset(char *cmdline);
+static void cliMztcConfig(char *cmdline);
+static void cliMztcPalette(char *cmdline);
+static void cliMztcZoom(char *cmdline);
+static void cliMztcEnhancement(char *cmdline);
+static void cliMztcDenoise(char *cmdline);
+static void cliMztcCalibrate(char *cmdline);
+static void cliMztcReconnect(char *cmdline);
+static void cliMztcSave(char *cmdline);
+static void cliMztcDefaults(char *cmdline);
+static void cliMztcVignetting(char *cmdline);
 #endif
 
 #ifdef USE_CLI_BATCH
@@ -238,7 +256,8 @@ static const char *debugModeNames[DEBUG_COUNT] = {
     "TERRAIN_NAV",
     "ESC",
     "FW_TURN",
-    "MAG"
+    "MAG",
+    "I2C"
 };
 
 /* Sensor names (used in lookup tables for *_hardware settings and in status
@@ -944,8 +963,71 @@ static void cliSerial(char *cmdline)
         return;
     }
 
+    const uint32_t duplicatedFunctions = serialGetDuplicatedSinglePortFunctions(&portConfig);
+    if (duplicatedFunctions) {
+        cliPrintErrorLinef("Function %d is already assigned to another port", (int)duplicatedFunctions);
+        return;
+    }
+
     memcpy(currentConfig, &portConfig, sizeof(portConfig));
 }
+
+#ifdef USE_SERIAL_PADS
+static void printSerialPads(uint8_t dumpMask, const serialPadConfig_t *config, const serialPadConfig_t *defaultConfig)
+{
+    const char *format = "serialpad %d %d %d";
+    for (int i = 0; i < SERIAL_PAD_UART_COUNT; i++) {
+        if (!serialIsPortAvailable(i)) {
+            continue;
+        }
+        const ioTag_t *pins = config->pin[i];
+        bool equalsDefault = false;
+        if (defaultConfig) {
+            const ioTag_t *defaultPins = defaultConfig->pin[i];
+            equalsDefault = pins[SERIAL_PAD_TX] == defaultPins[SERIAL_PAD_TX] && pins[SERIAL_PAD_RX] == defaultPins[SERIAL_PAD_RX];
+            cliDefaultPrintLinef(dumpMask, equalsDefault, format, i, serialPadFind(defaultPins[SERIAL_PAD_TX]), serialPadFind(defaultPins[SERIAL_PAD_RX]));
+        }
+        cliDumpPrintLinef(dumpMask, equalsDefault, format, i, serialPadFind(pins[SERIAL_PAD_TX]), serialPadFind(pins[SERIAL_PAD_RX]));
+    }
+}
+
+static void cliSerialPad(char *cmdline)
+{
+    if (isEmpty(cmdline)) {
+        printSerialPads(DUMP_MASTER, serialPadConfig(), NULL);
+        for (int i = 0; i < SERIAL_PAD_UART_COUNT; i++) {
+            for (int dir = 0; dir < SERIAL_PAD_DIRECTION_COUNT && serialIsPortAvailable(i); dir++) {
+                if (!serialPadInEffect(i, dir)) {
+                    cliPrintLinef("# port %d %s: not on its pad now", i, dir == SERIAL_PAD_TX ? "TX" : "RX");
+                }
+            }
+        }
+        return;
+    }
+
+    int args[3];
+    const char *ptr = cmdline;
+    for (int i = 0; i < 3; i++) {
+        if (!ptr) {
+            cliShowParseError();
+            return;
+        }
+        args[i] = fastA2I(ptr);
+        ptr = nextArg(ptr);
+    }
+
+    const int identifier = args[0];
+    const int txPad = args[1];
+    const int rxPad = args[2];
+    if (txPad < 0 || txPad > UINT8_MAX || rxPad < 0 || rxPad > UINT8_MAX || (txPad && txPad == rxPad)
+            || !serialPadIsValid(identifier, SERIAL_PAD_TX, txPad) || !serialPadIsValid(identifier, SERIAL_PAD_RX, rxPad)) {
+        cliPrintErrorLinef("No such pad for this port");
+        return;
+    }
+    serialPadSet(identifier, SERIAL_PAD_TX, txPad);
+    serialPadSet(identifier, SERIAL_PAD_RX, rxPad);
+}
+#endif
 
 #ifdef USE_SERIAL_PASSTHROUGH
 
@@ -1009,9 +1091,9 @@ static void cliSerialPassthrough(char *cmdline)
                 baud = fastA2I(tok);
                 break;
             case 2:
-                if (strstr(tok, "rx") || strstr(tok, "RX"))
+                if (sl_strstr(tok, "rx") || sl_strstr(tok, "RX"))
                     mode |= MODE_RX;
-                if (strstr(tok, "tx") || strstr(tok, "TX"))
+                if (sl_strstr(tok, "tx") || sl_strstr(tok, "TX"))
                     mode |= MODE_TX;
                 break;
             case 3:
@@ -2961,6 +3043,11 @@ static void cliSdInfo(char *cmdline)
         break;
     }
     cliPrintLinefeed();
+
+#ifdef USE_BLACKBOX
+    cliPrintLinef("Blackbox: paused %u times for a full card buffer, %u loop iterations not logged, largest iteration %u bytes",
+        (unsigned)blackboxDevicePauses, (unsigned)blackboxDevicePausedIterations, (unsigned)blackboxLargestIteration);
+#endif
 }
 
 #endif
@@ -4024,7 +4111,7 @@ static void cliSet(char *cmdline)
             cliPrintVar(val, len); // when len is 1 (when * is passed as argument), it will print min/max values as well, for gui
             cliPrintLinefeed();
         }
-    } else if ((eqptr = strstr(cmdline, "=")) != NULL) {
+    } else if ((eqptr = strchr(cmdline, '=')) != NULL) {
         // has equals
 
         char *lastNonSpaceCharacter = eqptr;
@@ -4377,9 +4464,9 @@ static void cliStatus(char *cmdline)
         }
         cliPrintLinefeed();
         cliPrintLinef("  SATS: %i", gpsSol.numSat);
-        cliPrintLinef("  HDOP: %f", (double)(gpsSol.hdop / (float)HDOP_SCALE));
-        cliPrintLinef("  EPH : %f m", (double)(gpsSol.eph / 100.0f));
-        cliPrintLinef("  EPV : %f m", (double)(gpsSol.epv / 100.0f));
+        cliPrintLinef("  HDOP: %d.%02d", gpsSol.hdop / HDOP_SCALE, gpsSol.hdop % HDOP_SCALE);
+        cliPrintLinef("  EPH : %d.%02d m", gpsSol.eph / 100, gpsSol.eph % 100);
+        cliPrintLinef("  EPV : %d.%02d m", gpsSol.epv / 100, gpsSol.epv % 100);
         //cliPrintLinef("  GNSS Capabilities: %d", gpsUbloxCapLastUpdate());
         cliPrintLinef("  GNSS Capabilities:");
         cliPrintLine("    GNSS Provider active/default");
@@ -4607,6 +4694,9 @@ static void printConfig(const char *cmdline, bool doDiff)
 
         cliPrintHashLine("Ports");
         printSerial(dumpMask, &serialConfig_Copy, serialConfig());
+#ifdef USE_SERIAL_PADS
+        printSerialPads(dumpMask, &serialPadConfig_Copy, serialPadConfig());
+#endif
 
 #ifdef USE_LED_STRIP
         cliPrintHashLine("LEDs");
@@ -4762,6 +4852,54 @@ static void cliDiff(char *cmdline)
 }
 
 #ifdef USE_MOTOR_SRXL2
+static void cliSmartBattery(char *cmdline)
+{
+    const bool raw = strcmp(cmdline, "raw") == 0;
+    if (*cmdline && !raw) {
+        cliPrintErrorLine("Use smartbattery [raw]");
+        return;
+    }
+    for (unsigned motor = 0; motor < srxl2MotorCount(); motor++) {
+        const srxl2SmartBatteryState_t *state = srxl2MotorGetSmartBatteryRaw(motor);
+        cliPrintLinef("Smart Battery ESC %u: dropped_sources=%u", motor, state->droppedSources);
+        for (unsigned slot = 0; slot < SRXL2_SMART_BATTERY_SLOTS; slot++) {
+            const srxl2SmartBatterySource_t *source = &state->source[slot];
+            if (!source->used) {
+                continue;
+            }
+            srxl2SmartBatteryTelemetry_t battery;
+            const bool fresh = srxl2MotorGetSmartBattery(motor, slot, &battery);
+            cliPrintLinef("  slot=%u secondary=%u type_low=%u fresh=%u metadata_available=%u cells=%u count_from_id=%u valid_mask=%x",
+                slot, source->secondaryId, source->batteryId, fresh,
+                battery.metadataAvailable, battery.cellCount, battery.cellCountValid, battery.validCells);
+            if (battery.temperatureValid) {
+                cliPrintLinef("  pack_temperature_dC=%d", battery.temperatureDeciC);
+            } else {
+                cliPrintLine("  pack_temperature=unavailable");
+            }
+            for (unsigned cell = 0; cell < SRXL2_SMART_BATTERY_MAX_CELLS; cell++) {
+                if (battery.validCells & (1u << cell)) {
+                    cliPrintLinef("  cell_%u_mV=%u", cell + 1, battery.cellMv[cell]);
+                }
+            }
+            if (raw) {
+                for (unsigned p = 0; p < SRXL2_SMART_BATTERY_PAGE_COUNT; p++) {
+                    const srxl2SmartBatteryPage_t *page = &source->pages[p];
+                    if (!page->count) {
+                        continue;
+                    }
+                    cliPrintf("  page=%x count=%u age_ms=%u retained_valid=%u raw=",
+                        page->payload[2] >> 4, page->count, (uint32_t)(millis() - page->receivedMs), page->valid);
+                    for (unsigned b = 0; b < sizeof(page->payload); b++) {
+                        cliPrintf("%02x", page->payload[b]);
+                    }
+                    cliPrintLinefeed();
+                }
+            }
+        }
+    }
+}
+
 static void cliEscCalibratePrintResult(srxl2CalResult_e r)
 {
     switch (r) {
@@ -5046,6 +5184,270 @@ static void printBootLog(char *cmdline __attribute__((unused))) {
 }
 #endif
 
+#ifdef USE_MZTC
+// MassZero Thermal Camera CLI commands.
+//
+// Bounds come from the MZTC_* limits in config/mztc_camera.h. settings.yaml
+// and the MSP handlers use the same values. Every entry point accepts exactly
+// the same range.
+static const char * const mztcPresetNames[] = {
+    "CUSTOM", "GENERAL", "FIRE", "SEARCH", "SURVEILLANCE", "INSPECTION", "MARITIME"
+};
+
+static void cliMztc(char *cmdline)
+{
+    UNUSED(cmdline);
+
+    if (!mztcIsEnabled()) {
+        cliPrintLine("MassZero Thermal Camera is disabled");
+        return;
+    }
+
+    const mztcStatus_t *status = mztcGetStatus();
+
+    cliPrintLine("MassZero Thermal Camera status:");
+    cliPrintLinef("  Connected: %s", status->connected ? "YES" : "NO");
+    cliPrintLinef("  State: %u", status->status);
+    cliPrintLinef("  Preset: %u (%s)", status->preset,
+                  status->preset < ARRAYLEN(mztcPresetNames) ? mztcPresetNames[status->preset] : "?");
+    cliPrintLinef("  Link quality: %u%%", status->connection_quality);
+
+    uint8_t idLen = 0;
+    const uint8_t *id = mztcGetDeviceId(&idLen);
+    if (id) {
+        cliPrintf("  Device ID:");
+        for (uint8_t i = 0; i < idLen; i++) {
+            cliPrintf(" %02X", id[i]);
+        }
+        cliPrintLinefeed();
+    } else {
+        cliPrintLine("  Device ID: not reported");
+    }
+
+    cliPrintLinef("  Minutes since calibration: %u", status->last_calibration);
+    cliPrintLinef("  Error flags: 0x%02X", status->error_flags);
+}
+
+static void cliMztcPreset(char *cmdline)
+{
+    if (isEmpty(cmdline)) {
+        const uint8_t current = mztcGetStatus()->preset;
+        cliPrintLinef("Current preset: %u (%s)", current,
+                      current < ARRAYLEN(mztcPresetNames) ? mztcPresetNames[current] : "?");
+        for (unsigned i = 0; i < ARRAYLEN(mztcPresetNames); i++) {
+            cliPrintLinef("  %u %s", i, mztcPresetNames[i]);
+        }
+        return;
+    }
+
+    const int preset = fastA2I(cmdline);
+    if (preset < 0 || preset > MZTC_PRESET_MARITIME) {
+        cliPrintLinef("Invalid preset. Use 0-%d", MZTC_PRESET_MARITIME);
+        return;
+    }
+
+    if (mztcSetPreset((mztcPreset_e)preset)) {
+        cliPrintLinef("Preset set to %d (%s)", preset, mztcPresetNames[preset]);
+        if (preset != MZTC_PRESET_CUSTOM) {
+            cliPrintLine("Palette, brightness, contrast, enhancement, denoise, shutter and interval updated");
+        }
+    } else {
+        cliPrintLine("Failed to set preset");
+    }
+}
+
+static void cliMztcConfig(char *cmdline)
+{
+    if (isEmpty(cmdline)) {
+        const mztcConfig_t *config = mztcConfig();
+        cliPrintLinef("brightness=%u contrast=%u enhancement=%u",
+                      config->brightness, config->contrast, config->digital_enhancement);
+        return;
+    }
+
+    char *brightnessStr = strtok(cmdline, " ");
+    char *contrastStr = strtok(NULL, " ");
+    char *enhancementStr = strtok(NULL, " ");
+
+    if (!brightnessStr || !contrastStr || !enhancementStr) {
+        cliPrintLine("Usage: mztc_config [brightness] [contrast] [enhancement]");
+        return;
+    }
+
+    const int brightness = fastA2I(brightnessStr);
+    const int contrast = fastA2I(contrastStr);
+    const int enhancement = fastA2I(enhancementStr);
+
+    if (brightness < MZTC_MIN_PERCENT || brightness > MZTC_MAX_PERCENT ||
+        contrast < MZTC_MIN_PERCENT || contrast > MZTC_MAX_PERCENT ||
+        enhancement < MZTC_MIN_PERCENT || enhancement > MZTC_MAX_PERCENT) {
+        cliPrintLinef("Values must be %d-%d", MZTC_MIN_PERCENT, MZTC_MAX_PERCENT);
+        return;
+    }
+
+    if (mztcSetImageParams(brightness, contrast, enhancement)) {
+        cliPrintLinef("brightness=%d contrast=%d enhancement=%d", brightness, contrast, enhancement);
+    } else {
+        cliPrintLine("Failed to set image parameters");
+    }
+}
+
+static void cliMztcPalette(char *cmdline)
+{
+    if (isEmpty(cmdline)) {
+        cliPrintLinef("Current palette: %u", mztcConfig()->palette_mode);
+        return;
+    }
+
+    const int palette = fastA2I(cmdline);
+    if (palette < 0 || palette > MZTC_PALETTE_RED_HOT) {
+        cliPrintLinef("Invalid palette. Use 0-%d", MZTC_PALETTE_RED_HOT);
+        return;
+    }
+
+    if (mztcSetPalette((mztcPaletteMode_e)palette)) {
+        cliPrintLinef("Palette set to %d", palette);
+    } else {
+        cliPrintLine("Failed to set palette");
+    }
+}
+
+static void cliMztcZoom(char *cmdline)
+{
+    if (isEmpty(cmdline)) {
+        cliPrintLinef("Current zoom: %u", mztcConfig()->zoom_level);
+        return;
+    }
+
+    const int zoom = fastA2I(cmdline);
+    if (zoom < 0 || zoom > MZTC_ZOOM_8X) {
+        cliPrintLinef("Invalid zoom level. Use 0-%d", MZTC_ZOOM_8X);
+        return;
+    }
+
+    if (mztcSetZoom((mztcZoomLevel_e)zoom)) {
+        cliPrintLinef("Zoom set to %d", zoom);
+    } else {
+        cliPrintLine("Failed to set zoom");
+    }
+}
+
+static void cliMztcEnhancement(char *cmdline)
+{
+    if (isEmpty(cmdline)) {
+        cliPrintLinef("Current enhancement: %u", mztcConfig()->digital_enhancement);
+        return;
+    }
+
+    const int value = fastA2I(cmdline);
+    if (value < MZTC_MIN_PERCENT || value > MZTC_MAX_PERCENT) {
+        cliPrintLinef("Value must be %d-%d", MZTC_MIN_PERCENT, MZTC_MAX_PERCENT);
+        return;
+    }
+
+    const mztcConfig_t *config = mztcConfig();
+    if (mztcSetImageParams(config->brightness, config->contrast, value)) {
+        cliPrintLinef("Enhancement set to %d", value);
+    } else {
+        cliPrintLine("Failed to set enhancement");
+    }
+}
+
+static void cliMztcDenoise(char *cmdline)
+{
+    if (isEmpty(cmdline)) {
+        const mztcConfig_t *config = mztcConfig();
+        cliPrintLinef("spatial=%u temporal=%u", config->spatial_denoise, config->temporal_denoise);
+        return;
+    }
+
+    char *spatialStr = strtok(cmdline, " ");
+    char *temporalStr = strtok(NULL, " ");
+
+    if (!spatialStr || !temporalStr) {
+        cliPrintLine("Usage: mztc_denoise [spatial] [temporal]");
+        return;
+    }
+
+    const int spatial = fastA2I(spatialStr);
+    const int temporal = fastA2I(temporalStr);
+
+    if (spatial < MZTC_MIN_PERCENT || spatial > MZTC_MAX_PERCENT ||
+        temporal < MZTC_MIN_PERCENT || temporal > MZTC_MAX_PERCENT) {
+        cliPrintLinef("Values must be %d-%d", MZTC_MIN_PERCENT, MZTC_MAX_PERCENT);
+        return;
+    }
+
+    if (mztcSetDenoising(spatial, temporal)) {
+        cliPrintLinef("spatial=%d temporal=%d", spatial, temporal);
+    } else {
+        cliPrintLine("Failed to set denoising");
+    }
+}
+
+// A manual shutter cycle is the flat field correction on this camera. One
+// command covers both.
+static void cliMztcCalibrate(char *cmdline)
+{
+    UNUSED(cmdline);
+
+    if (mztcTriggerCalibration()) {
+        cliPrintLine("Calibration (manual shutter) triggered");
+    } else {
+        cliPrintLine("Failed to trigger calibration");
+    }
+}
+
+static void cliMztcReconnect(char *cmdline)
+{
+    UNUSED(cmdline);
+
+    if (mztcIsEnabled()) {
+        mztcRequestReconnect();
+        cliPrintLine("MZTC: forcing reconnection");
+    } else {
+        cliPrintLine("MZTC: camera is disabled");
+    }
+}
+
+// Both of these act on the camera's own flash. The INAV save command has no
+// effect on them.
+static void cliMztcSave(char *cmdline)
+{
+    UNUSED(cmdline);
+
+    if (mztcSaveConfiguration()) {
+        cliPrintLine("Configuration saved to camera flash");
+    } else {
+        cliPrintLine("Failed to save configuration to the camera");
+    }
+}
+
+static void cliMztcDefaults(char *cmdline)
+{
+    UNUSED(cmdline);
+
+    if (mztcRestoreDefaults()) {
+        cliPrintLine("Camera restored to factory defaults");
+    } else {
+        cliPrintLine("Failed to restore camera defaults");
+    }
+}
+
+// Point the lens at a uniform surface before running this. The camera
+// superimposes whatever it is looking at onto the correction otherwise.
+static void cliMztcVignetting(char *cmdline)
+{
+    UNUSED(cmdline);
+
+    if (mztcTriggerVignettingCorrection()) {
+        cliPrintLine("Vignetting correction triggered. Point the lens at a uniform surface first.");
+    } else {
+        cliPrintLine("Failed to trigger vignetting correction");
+    }
+}
+#endif // USE_MZTC
+
 static void cliHelp(char *cmdline);
 
 // should be sorted a..z for bsearch()
@@ -5123,10 +5525,29 @@ const clicmd_t cmdTable[] = {
 #endif
     CLI_COMMAND_DEF("map", "configure rc channel order", "[<map>]", cliMap),
     CLI_COMMAND_DEF("memory", "view memory usage", NULL, cliMemory),
+#ifdef USE_MZTC
+    CLI_COMMAND_DEF("mztc_calibrate", "trigger a manual shutter / flat field correction", NULL, cliMztcCalibrate),
+    CLI_COMMAND_DEF("mztc_config", "configure camera parameters, each 0-100", "[brightness] [contrast] [enhancement]", cliMztcConfig),
+    CLI_COMMAND_DEF("mztc_defaults", "restore the camera to its factory defaults", NULL, cliMztcDefaults),
+    CLI_COMMAND_DEF("mztc_denoise", "set denoising parameters", "[spatial] [temporal]", cliMztcDenoise),
+    CLI_COMMAND_DEF("mztc_enhancement", "set digital enhancement", "[value]", cliMztcEnhancement),
+    CLI_COMMAND_DEF("mztc_palette", "set color palette", "[palette]", cliMztcPalette),
+    CLI_COMMAND_DEF("mztc_preset", "apply a purpose preset", "[preset]", cliMztcPreset),
+    CLI_COMMAND_DEF("mztc_reconnect", "force a reconnect to the camera", NULL, cliMztcReconnect),
+    CLI_COMMAND_DEF("mztc_save", "save the current settings to the camera flash", NULL, cliMztcSave),
+    CLI_COMMAND_DEF("mztc_vignetting", "run one vignetting correction", NULL, cliMztcVignetting),
+    CLI_COMMAND_DEF("mztc_zoom", "set zoom level", "[level]", cliMztcZoom),
+    // After every mztc_* entry on purpose. The dispatcher takes the first
+    // prefix match whose next character is not alphanumeric. An underscore is
+    // not alphanumeric. Listed first, this entry would swallow every command
+    // above.
+    CLI_COMMAND_DEF("mztc", "MassZero Thermal Camera status", NULL, cliMztc),
+#endif
     CLI_COMMAND_DEF("mmix", "custom motor mixer", NULL, cliMotorMix),
     CLI_COMMAND_DEF("motor",  "get/set motor", "<index> [<value>]", cliMotor),
 #ifdef USE_MOTOR_SRXL2
     CLI_COMMAND_DEF("esc_calibrate", "teach a Spektrum Smart ESC its throttle range", "[start|high|low|off]", cliEscCalibrate),
+    CLI_COMMAND_DEF("smartbattery", "show Smart Battery cells and pack temperature", "[raw]", cliSmartBattery),
 #endif
 #ifdef USE_USB_MSC
     CLI_COMMAND_DEF("msc", "switch into msc mode", NULL, cliMsc),
@@ -5142,6 +5563,9 @@ const clicmd_t cmdTable[] = {
 #endif
     CLI_COMMAND_DEF("save", "save and reboot", NULL, cliSave),
     CLI_COMMAND_DEF("serial", "configure serial ports", NULL, cliSerial),
+#ifdef USE_SERIAL_PADS
+    CLI_COMMAND_DEF("serialpad", "move a UART's TX and RX to output pads", "<port> <tx pad> <rx pad>: pads as the Outputs tab numbers them, 0 for the port's own pin", cliSerialPad),
+#endif
 #ifdef USE_SERIAL_PASSTHROUGH
     CLI_COMMAND_DEF("serialpassthrough", "passthrough serial data to port", "<id> [baud] [mode] [options]: passthrough to serial", cliSerialPassthrough),
 #endif

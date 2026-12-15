@@ -100,9 +100,12 @@
 #include "io/osd.h"
 #include "io/motor_srxl2.h"
 #include "io/serial.h"
+#include "io/serial_pads.h"
 #include "io/serial_4way.h"
 #include "io/vtx.h"
 #include "io/vtx_string.h"
+#include "io/mztc_camera.h"
+#include "msp/msp_mztc.h"
 #include "io/gps_private.h"  //for MSP_SIMULATOR
 #include "io/headtracker_msp.h"
 
@@ -1349,13 +1352,6 @@ static bool mspFcProcessOutCommand(uint16_t cmdMSP, sbuf_t *dst, mspPostProcessF
         serializeDataflashSummaryReply(dst);
         break;
 
-    case MSP_BLACKBOX_CONFIG:
-        sbufWriteU8(dst, 0); // API no longer supported
-        sbufWriteU8(dst, 0);
-        sbufWriteU8(dst, 0);
-        sbufWriteU8(dst, 0);
-        break;
-
     case MSP2_BLACKBOX_CONFIG:
 #ifdef USE_BLACKBOX
         sbufWriteU8(dst, 1); //Blackbox supported
@@ -1731,6 +1727,12 @@ static bool mspFcProcessOutCommand(uint16_t cmdMSP, sbuf_t *dst, mspPostProcessF
         break;
 #endif
 
+#ifdef USE_SERIAL_PADS
+    case MSP2_INAV_SERIAL_PADS:
+        serialPadsWriteList(dst);
+        break;
+#endif
+
     case MSP2_INAV_WIND:
 #ifdef USE_WIND_ESTIMATOR
         {
@@ -2035,6 +2037,43 @@ static bool mspFcProcessOutCommand(uint16_t cmdMSP, sbuf_t *dst, mspPostProcessF
             sbufWriteDataSafe(dst, &radar_pois[i].gps, sizeof(gpsLocation_t));
         }
         break;
+
+#ifdef USE_MZTC
+    // MassZero Thermal Camera MSP V2 output commands.
+    // Every field is written individually so the wire layout is fixed by this
+    // code. Compiler struct padding never reaches the wire. See msp_mztc.h.
+    case MSP2_MZTC_CONFIG:
+        {
+            const mztcConfig_t *cfg = mztcConfig();
+
+            sbufWriteU8(dst, cfg->preset);
+            sbufWriteU8(dst, cfg->palette_mode);
+            sbufWriteU8(dst, cfg->auto_shutter);
+            sbufWriteU8(dst, cfg->digital_enhancement);
+            sbufWriteU8(dst, cfg->spatial_denoise);
+            sbufWriteU8(dst, cfg->temporal_denoise);
+            sbufWriteU8(dst, cfg->brightness);
+            sbufWriteU8(dst, cfg->contrast);
+            sbufWriteU8(dst, cfg->zoom_level);
+            sbufWriteU8(dst, cfg->mirror_mode);
+            sbufWriteU8(dst, cfg->ffc_interval);
+        }
+        break;
+
+    case MSP2_MZTC_STATUS:
+        {
+            const mztcStatus_t *status = mztcGetStatus();
+
+            sbufWriteU8(dst, status->status);
+            sbufWriteU8(dst, status->preset);
+            sbufWriteU8(dst, status->connected ? 1 : 0);
+            sbufWriteU8(dst, status->connection_quality);
+            sbufWriteU16(dst, status->last_calibration);
+            sbufWriteU8(dst, status->error_flags);
+        }
+        break;
+
+#endif
 
     default:
         return false;
@@ -3874,6 +3913,22 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
         break;
 #endif
 
+#ifdef USE_SERIAL_PADS
+    case MSP2_INAV_SET_SERIAL_PAD:
+        if (dataSize >= 3) {
+            const uint8_t identifier = sbufReadU8(src);
+            const uint8_t direction = sbufReadU8(src);
+            const uint8_t pad = sbufReadU8(src);
+            if (!serialPadIsValid(identifier, direction, pad)) {
+                return MSP_RESULT_ERROR;
+            }
+            serialPadSet(identifier, direction, pad);
+        } else {
+            return MSP_RESULT_ERROR;
+        }
+        break;
+#endif
+
     case MSP2_INAV_SELECT_MIXER_PROFILE:
         if (!ARMING_FLAG(ARMED) && sbufReadU8Safe(&tmp_u8, src)) {
                 setConfigMixerProfileAndWriteEEPROM(tmp_u8);
@@ -4117,6 +4172,119 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
         }
         break;
 
+#ifdef USE_MZTC
+    // MassZero Thermal Camera MSP V2 input commands.
+    // Each field is read individually and the whole request is validated
+    // before any of it is applied. A rejected request leaves the running
+    // configuration untouched. See msp_mztc.h for the payload layouts.
+    case MSP2_SET_MZTC_CONFIG:
+        if (dataSize == MSP2_MZTC_CONFIG_PAYLOAD_SIZE) {
+            mztcConfig_t candidate;
+
+            candidate.preset = sbufReadU8(src);
+            candidate.palette_mode = sbufReadU8(src);
+            candidate.auto_shutter = sbufReadU8(src);
+            candidate.digital_enhancement = sbufReadU8(src);
+            candidate.spatial_denoise = sbufReadU8(src);
+            candidate.temporal_denoise = sbufReadU8(src);
+            candidate.brightness = sbufReadU8(src);
+            candidate.contrast = sbufReadU8(src);
+            candidate.zoom_level = sbufReadU8(src);
+            candidate.mirror_mode = sbufReadU8(src);
+            candidate.ffc_interval = sbufReadU8(src);
+
+            // Every enum and percentage is range checked inside the apply, so
+            // a value the CLI would reject cannot be smuggled in over MSP. The
+            // apply also queues the transmission to the camera. A bare struct
+            // assignment here would acknowledge the write and send nothing.
+            if (!mztcApplyConfig(&candidate)) {
+                return MSP_RESULT_ERROR;
+            }
+        } else {
+            return MSP_RESULT_ERROR;
+        }
+        break;
+
+    case MSP2_SET_MZTC_PRESET:
+        if (dataSize == 1) {
+            if (!mztcSetPreset((mztcPreset_e)sbufReadU8(src))) {
+                return MSP_RESULT_ERROR;
+            }
+        } else {
+            return MSP_RESULT_ERROR;
+        }
+        break;
+
+    case MSP2_SET_MZTC_PALETTE:
+        if (dataSize == 1) {
+            if (!mztcSetPalette((mztcPaletteMode_e)sbufReadU8(src))) {
+                return MSP_RESULT_ERROR;
+            }
+        } else {
+            return MSP_RESULT_ERROR;
+        }
+        break;
+
+    case MSP2_SET_MZTC_ZOOM:
+        if (dataSize == 1) {
+            if (!mztcSetZoom((mztcZoomLevel_e)sbufReadU8(src))) {
+                return MSP_RESULT_ERROR;
+            }
+        } else {
+            return MSP_RESULT_ERROR;
+        }
+        break;
+
+    case MSP2_SET_MZTC_SHUTTER:
+        // A manual shutter cycle is this camera's flat field correction, so
+        // this is the same operation the CLI exposes as mztc_calibrate.
+        if (dataSize <= 1) {
+            if (!mztcTriggerCalibration()) {
+                return MSP_RESULT_ERROR;
+            }
+        } else {
+            return MSP_RESULT_ERROR;
+        }
+        break;
+
+    case MSP2_SET_MZTC_IMAGE_PARAMS:
+        if (dataSize == MSP2_SET_MZTC_IMAGE_PARAMS_PAYLOAD_SIZE) {
+            const uint8_t brightness = sbufReadU8(src);
+            const uint8_t contrast = sbufReadU8(src);
+            const uint8_t enhancement = sbufReadU8(src);
+            if (!mztcSetImageParams(brightness, contrast, enhancement)) {
+                return MSP_RESULT_ERROR;
+            }
+        } else {
+            return MSP_RESULT_ERROR;
+        }
+        break;
+
+    case MSP2_SET_MZTC_CORRECTION:
+        if (dataSize == MSP2_SET_MZTC_CORRECTION_PAYLOAD_SIZE) {
+            const uint8_t spatial = sbufReadU8(src);
+            const uint8_t temporal = sbufReadU8(src);
+            if (!mztcSetDenoising(spatial, temporal)) {
+                return MSP_RESULT_ERROR;
+            }
+        } else {
+            return MSP_RESULT_ERROR;
+        }
+        break;
+
+    case MSP2_SET_MZTC_VIGNETTING:
+        // An action, not a setting. The lens has to be pointed at a uniform
+        // surface before this is worth running.
+        if (dataSize <= 1) {
+            if (!mztcTriggerVignettingCorrection()) {
+                return MSP_RESULT_ERROR;
+            }
+        } else {
+            return MSP_RESULT_ERROR;
+        }
+        break;
+#endif
+
     case MSP2_INAV_SET_CRUISE_HEADING:
         // Set heading while Cruise / Course Hold is active.
         // Payload: I32  heading_centidegrees  (0–35999)
@@ -4229,7 +4397,7 @@ static bool mspSetSettingCommand(sbuf_t *dst, sbuf_t *src)
                 if (!sbufReadU8Safe(&val, src)) {
                     return false;
                 }
-                if (val > max) {
+                if (val < min || val > max) {
                     return false;
                 }
                 *((uint8_t*)ptr) = val;
@@ -4253,7 +4421,7 @@ static bool mspSetSettingCommand(sbuf_t *dst, sbuf_t *src)
                 if (!sbufReadU16Safe(&val, src)) {
                     return false;
                 }
-                if (val > max) {
+                if (val < min || val > max) {
                     return false;
                 }
                 *((uint16_t*)ptr) = val;
@@ -4277,7 +4445,7 @@ static bool mspSetSettingCommand(sbuf_t *dst, sbuf_t *src)
                 if (!sbufReadU32Safe(&val, src)) {
                     return false;
                 }
-                if (val > max) {
+                if (val < (uint32_t)min || val > max) {
                     return false;
                 }
                 *((uint32_t*)ptr) = val;
