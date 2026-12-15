@@ -231,7 +231,8 @@ timeDelta_t rangefinderUpdate(void)
         rangefinder.dev.update(&rangefinder.dev);
     }
 
-    return MS2US(rangefinder.dev.delayMs);
+    // A driver with a non-blocking transfer on the bus is called again shortly to pick it up
+    return rangefinder.dev.updatePending ? RANGEFINDER_UPDATE_RETRY_US : (timeDelta_t)MS2US(rangefinder.dev.delayMs);
 }
 
 /**
