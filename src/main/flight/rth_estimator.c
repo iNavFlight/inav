@@ -20,6 +20,14 @@
 
 #if defined(USE_ADC) && defined(USE_GPS)
 
+// An updraft is not assumed to last for the whole climb, so only this fraction of it is
+// credited when estimating the RTH altitude change. Downdrafts are used at full strength.
+// This applies to the RTH estimate only, not to the wind estimator or what is displayed.
+#define RTH_ESTIMATOR_UPDRAFT_FACTOR 0.5f
+
+// Below this estimated climb rate (m/s) the aircraft cannot be assumed to reach RTH altitude
+#define RTH_ESTIMATOR_MIN_CLIMB_RATE 0.1f
+
 /* INPUTS:
  *   - heading degrees
  *   - horizontalWindSpeed
@@ -74,10 +82,11 @@ static int8_t RTHInitialAltitudeChangePitchAngle(float altitudeChange) {
     return altitudeChange < 0 ? navConfig()->fw.max_dive_angle : -navConfig()->fw.max_climb_angle;
 }
 
-// pitch in degrees
+// pitchUp in degrees, nose-up positive (climb > 0, dive < 0)
+// Throttle is cruise throttle plus the pitch correction, as in the fixed wing navigation controller.
 // output in Watt
-static float estimatePitchPower(float pitch) {
-    int16_t altitudeChangeThrottle = (int16_t)pitch * currentBatteryProfile->nav.fw.pitch_to_throttle;
+static float estimatePitchPower(float pitchUp) {
+    int16_t altitudeChangeThrottle = lrintf(currentBatteryProfile->nav.fw.cruise_throttle + pitchUp * currentBatteryProfile->nav.fw.pitch_to_throttle);
     altitudeChangeThrottle = constrain(altitudeChangeThrottle, currentBatteryProfile->nav.fw.min_throttle, currentBatteryProfile->nav.fw.max_throttle);
     const float altitudeChangeThrToCruiseThrRatio = (float)(altitudeChangeThrottle - getThrottleIdleValue()) / (currentBatteryProfile->nav.fw.cruise_throttle - getThrottleIdleValue());
     return (float)heatLossesCompensatedPower(batteryMetersConfig()->idle_power + batteryMetersConfig()->cruise_power * altitudeChangeThrToCruiseThrRatio) / 100;
@@ -87,12 +96,16 @@ static float estimatePitchPower(float pitch) {
 // verticalWindSpeed is in m/s
 // cruise_speed is in cm/s
 // output is in seconds
-static float estimateRTHAltitudeChangeTime(float altitudeChange, float verticalWindSpeed) {
+// output is in m/s, up-positive (NEU)
+static float estimateRTHAltitudeChangeVerticalSpeed(float altitudeChange, float verticalWindSpeed) {
     // Assuming increase in throttle keeps air speed at cruise speed
     // The pitch angle is in the rcCommand domain (negative = nose up), so negate its sine
     // to get an up-positive (NEU) vertical speed, matching altitudeChange and verticalWindSpeed.
-    const float estimatedVerticalSpeed = -(float)navConfig()->fw.cruise_speed / 100 * sin_approx(DEGREES_TO_RADIANS(RTHInitialAltitudeChangePitchAngle(altitudeChange))) + verticalWindSpeed;
-    return altitudeChange / estimatedVerticalSpeed;
+    return -(float)navConfig()->fw.cruise_speed / 100 * sin_approx(DEGREES_TO_RADIANS(RTHInitialAltitudeChangePitchAngle(altitudeChange))) + verticalWindSpeed;
+}
+
+static float estimateRTHAltitudeChangeTime(float altitudeChange, float verticalWindSpeed) {
+    return altitudeChange / estimateRTHAltitudeChangeVerticalSpeed(altitudeChange, verticalWindSpeed);
 }
 
 // altitudeChange is in m
@@ -111,7 +124,7 @@ static float estimateRTHAltitudeChangeGroundDistance(float altitudeChange, float
 // verticalWindSpeed is in m/s
 // output is in Wh
 static float estimateRTHInitialAltitudeChangeEnergy(float altitudeChange, float verticalWindSpeed) {
-    const float RTHInitialAltitudeChangePower = estimatePitchPower(altitudeChange < 0 ? navConfig()->fw.max_dive_angle : -navConfig()->fw.max_climb_angle);
+    const float RTHInitialAltitudeChangePower = estimatePitchPower(-RTHInitialAltitudeChangePitchAngle(altitudeChange));
     return RTHInitialAltitudeChangePower * estimateRTHAltitudeChangeTime(altitudeChange, verticalWindSpeed) / 3600;
 }
 
@@ -142,7 +155,7 @@ static float estimateRTHEnergyAfterInitialClimb(float distanceToHome, float spee
     const float timeToHome = distanceToHome / speedToHome; // seconds
     const float altitudeChangeDescentToHome = CENTIMETERS_TO_METERS(navConfig()->general.flags.rth_alt_control_mode == NAV_RTH_AT_LEAST_ALT_LINEAR_DESCENT ? MAX(0, getEstimatedActualPosition(Z) - getFinalRTHAltitude()) : 0);
     const float pitchToHome = MIN(RADIANS_TO_DEGREES(atan2_approx(altitudeChangeDescentToHome, distanceToHome)), navConfig()->fw.max_dive_angle);
-    return estimatePitchPower(pitchToHome) * timeToHome / 3600;
+    return estimatePitchPower(-pitchToHome) * timeToHome / 3600; // descending: nose down
 }
 
 // returns Wh
@@ -155,7 +168,14 @@ static float calculateRemainingEnergyBeforeRTH(bool takeWindIntoAccount) {
     uint16_t windHeading = 0; // centidegrees
     const float horizontalWindSpeed = takeWindIntoAccount ? getEstimatedHorizontalWindSpeed(&windHeading) / 100 : 0; // m/s
     const float windHeadingDegrees = CENTIDEGREES_TO_DEGREES((float)windHeading);
-    const float verticalWindSpeed = -getEstimatedWindSpeed(Z) / 100; //from NED to NEU
+    const float verticalWindNEU = -getEstimatedWindSpeed(Z) / 100; //from NED to NEU
+    // Do not count on an updraft lasting for the whole climb
+    const float verticalWindSpeed = verticalWindNEU > 0 ? verticalWindNEU * RTH_ESTIMATOR_UPDRAFT_FACTOR : verticalWindNEU;
+
+    // Cannot climb to RTH altitude against a strong downdraft
+    if (RTH_initial_altitude_change > 0 && estimateRTHAltitudeChangeVerticalSpeed(RTH_initial_altitude_change, verticalWindSpeed) <= RTH_ESTIMATOR_MIN_CLIMB_RATE) {
+        return -2;
+    }
 
     const float RTH_distance = estimateRTHDistanceAndHeadingAfterAltitudeChange(RTH_initial_altitude_change, horizontalWindSpeed, windHeadingDegrees, verticalWindSpeed, &RTH_heading);
     const float RTH_speed = windCompensatedForwardSpeed((float)navConfig()->fw.cruise_speed / 100, RTH_heading, horizontalWindSpeed, windHeadingDegrees);
