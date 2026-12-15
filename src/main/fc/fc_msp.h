@@ -19,5 +19,9 @@
 
 #include "msp/msp.h"
 
+// MSP2_INAV_SERVO_MIXER sends the rules of all mixer profiles in one reply, 6 bytes per rule.
+// The reply buffers are asserted against this because sbuf writes are not bounds-checked.
+#define MSP_SERVO_MIXER_REPLY_SIZE (MAX_SERVO_RULES * MAX_MIXER_PROFILE_COUNT * 6)
+
 void mspFcInit(void);
 mspResult_e mspFcProcessCommand(mspPacket_t *cmd, mspPacket_t *reply, mspPostProcessFnPtr *mspPostProcessFn);

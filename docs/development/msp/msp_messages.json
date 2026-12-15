@@ -1,8 +1,8 @@
 {
     "version": {
         "major": 2,
-        "minor": 1,
-        "patch": 3
+        "minor": 2,
+        "patch": 0
     },
     "messages": {
         "MSP_API_VERSION": {
@@ -7918,6 +7918,12 @@
                         "ctype": "uint8_t",
                         "desc": "Constant: Maximum servos supported (`MAX_SUPPORTED_SERVOS`)",
                         "units": ""
+                    },
+                    {
+                        "name": "maxServoRules",
+                        "ctype": "uint8_t",
+                        "desc": "Constant: Maximum servo mixer rules per mixer profile (`MAX_SERVO_RULES`). Older firmware omits this byte and has `2 * maxServos` rules.",
+                        "units": ""
                     }
                 ]
             },
@@ -9024,7 +9030,7 @@
                 "repeating": "MAX_SERVO_RULES"
             },
             "variable_len": "MAX_SERVO_RULES",
-            "notes": "`conditionId` requires `USE_PROGRAMMING_FRAMEWORK`.",
+            "notes": "`conditionId` requires `USE_PROGRAMMING_FRAMEWORK`. The reply holds `MAX_SERVO_RULES` rules of the current mixer profile, followed by the same number for the next profile; the second block is omitted when `MAX_MIXER_PROFILE_COUNT` is 1. Clients get `MAX_SERVO_RULES` from `maxServoRules` in `MSP2_INAV_MIXER`.",
             "description": "Retrieves the custom servo mixer rules, including programming framework condition IDs, for primary and secondary mixer profiles. Supersedes `MSP_SERVO_MIX_RULES`."
         },
         "MSP2_INAV_SET_SERVO_MIXER": {
