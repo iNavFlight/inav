@@ -25,7 +25,7 @@
 #include "platform.h"
 #include "build/debug.h"
 
-#define VTX_STRING_5G8_BAND_COUNT  5
+#define VTX_STRING_5G8_BAND_COUNT  8
 #define VTX_STRING_5G8_CHAN_COUNT  8
 #define VTX_STRING_5G8_POWER_COUNT 5
 
@@ -40,6 +40,9 @@ const uint16_t vtx58frequencyTable[VTX_STRING_5G8_BAND_COUNT][VTX_STRING_5G8_CHA
     { 5705, 5685, 5665, 5645, 5885, 5905, 5925, 5945 }, // E
     { 5740, 5760, 5780, 5800, 5820, 5840, 5860, 5880 }, // F
     { 5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917 }, // R
+    { 5362, 5399, 5436, 5473, 5510, 5547, 5584, 5621 }, // L
+    { 5474, 5492, 5510, 5528, 5546, 5564, 5582, 5600 }, // O
+    { 5000, 5020, 5050, 5080, 5110, 5140, 5170, 5200 }, // X
 };
 
 const char * const vtx58BandNames[VTX_STRING_5G8_BAND_COUNT + 1] = {
@@ -49,9 +52,12 @@ const char * const vtx58BandNames[VTX_STRING_5G8_BAND_COUNT + 1] = {
     "E",
     "F",
     "R",
+    "L",
+    "O",
+    "X",
 };
 
-const char vtx58BandLetter[VTX_STRING_5G8_BAND_COUNT + 1] = {'-', 'A', 'B', 'E', 'F', 'R'};
+const char vtx58BandLetter[VTX_STRING_5G8_BAND_COUNT + 1] = {'-', 'A', 'B', 'E', 'F', 'R', 'L', 'O', 'X'};
 
 const char * const vtx58ChannelNames[VTX_STRING_5G8_CHAN_COUNT + 1] = {
     "-", "1", "2", "3", "4", "5", "6", "7", "8",
@@ -90,7 +96,7 @@ bool vtx58_Freq2Bandchan(uint16_t freq, uint8_t *pBand, uint8_t *pChannel)
 
     // Use reverse lookup order so that 5880Mhz
     // get Raceband 7 instead of Fatshark 8.
-    for (band = 4 ; band >= 0 ; band--) {
+    for (band = 7 ; band >= 0 ; band--) {
         for (channel = 0 ; channel < 8 ; channel++) {
             if (vtx58frequencyTable[band][channel] == freq) {
                 *pBand = band + 1;
