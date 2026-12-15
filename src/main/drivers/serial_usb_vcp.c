@@ -257,6 +257,19 @@ void usbVcpInitHardware(void)
 #endif
 }
 
+void usbVcpSetLowLatency(bool lowLatency)
+{
+#if defined(STM32F4)
+    // Data waits for the next IN transfer, every CDC_IN_FRAME_INTERVAL + 1 USB frames: 16 ms on a full speed port
+    USBD_CDC_SetInFrameInterval(lowLatency ? 0 : CDC_IN_FRAME_INTERVAL);
+#elif defined(STM32F7) || defined(STM32H7)
+    // Data waits for the next run of the TIMusb timer, every CDC_POLLING_INTERVAL: 10 ms
+    CDC_SetPollingInterval(lowLatency ? 1 : CDC_POLLING_INTERVAL);
+#else
+    UNUSED(lowLatency);
+#endif
+}
+
 serialPort_t *usbVcpOpen(void)
 {
     vcpPort_t *s;
