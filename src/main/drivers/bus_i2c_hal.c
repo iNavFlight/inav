@@ -211,11 +211,14 @@ void HAL_I2C_AbortCpltCallback(I2C_HandleTypeDef *hi2c)
     i2cTransferFinished(hi2c, true);
 }
 
-void i2cSetSpeed(uint8_t speed)
+void i2cSetSpeed(I2CDevice device, uint8_t speed)
 {
-    for (unsigned int i = 0; i < ARRAYLEN(i2cHardwareMap); i++) {
-        i2cHardwareMap[i].speed = speed;
-    }
+    i2cHardwareMap[device].speed = speed;
+}
+
+bool i2cIsInitialised(I2CDevice device)
+{
+    return i2cState[device].initialised;
 }
 
 void I2C1_ER_IRQHandler(void)
@@ -699,6 +702,10 @@ void i2cInit(I2CDevice device)
 
         case I2C_SPEED_800KHZ:
             pHandle->Init.Timing = i2cClockTIMINGR(i2cPclk, 800, 0);    // 800khz, Rise 40, Fall 4
+            break;
+
+        case I2C_SPEED_1000KHZ:
+            pHandle->Init.Timing = i2cClockTIMINGR(i2cPclk, 1000, 0);
             break;
 
         case I2C_SPEED_100KHZ:
