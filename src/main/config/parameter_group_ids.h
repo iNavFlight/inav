@@ -142,6 +142,8 @@
 #else
 #define PG_INAV_END PG_DRONECAN_DNA_SERVER
 #endif
+#define PG_SERIAL_PAD_CONFIG 1050
+#define PG_INAV_END PG_SERIAL_PAD_CONFIG
 
 // OSD configuration (subject to change)
 //#define PG_OSD_FONT_CONFIG 2047

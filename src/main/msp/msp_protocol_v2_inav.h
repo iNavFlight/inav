@@ -177,3 +177,5 @@
 #define MSP2_SET_MZTC_IMAGE_PARAMS              0x2247  //in message
 #define MSP2_SET_MZTC_CORRECTION                0x2248  //in message
 #define MSP2_SET_MZTC_VIGNETTING                0x2249  //in message
+#define MSP2_INAV_SERIAL_PADS                   0x2236
+#define MSP2_INAV_SET_SERIAL_PAD                0x2237

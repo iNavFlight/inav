@@ -251,8 +251,6 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 [75 - MSP_FAILSAFE_CONFIG](#msp_failsafe_config)  
 [76 - MSP_SET_FAILSAFE_CONFIG](#msp_set_failsafe_config)  
 [79 - MSP_SDCARD_SUMMARY](#msp_sdcard_summary)  
-[80 - MSP_BLACKBOX_CONFIG](#msp_blackbox_config)  
-[81 - MSP_SET_BLACKBOX_CONFIG](#msp_set_blackbox_config)  
 [82 - MSP_TRANSPONDER_CONFIG](#msp_transponder_config)  
 [83 - MSP_SET_TRANSPONDER_CONFIG](#msp_set_transponder_config)  
 [84 - MSP_OSD_CONFIG](#msp_osd_config)  
@@ -484,6 +482,8 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 [8775 - MSP2_SET_MZTC_IMAGE_PARAMS](#msp2_set_mztc_image_params)  
 [8776 - MSP2_SET_MZTC_CORRECTION](#msp2_set_mztc_correction)  
 [8777 - MSP2_SET_MZTC_VIGNETTING](#msp2_set_mztc_vignetting)  
+[8758 - MSP2_INAV_SERIAL_PADS](#msp2_inav_serial_pads)  
+[8759 - MSP2_INAV_SET_SERIAL_PAD](#msp2_inav_set_serial_pad)  
 [12288 - MSP2_BETAFLIGHT_BIND](#msp2_betaflight_bind)  
 [12289 - MSP2_RX_BIND](#msp2_rx_bind)  
 
@@ -1374,30 +1374,6 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 | `totalSpaceKB` | `uint32_t` | 4 | - | Total space in KiB (`sdcard_getMetadata()->numBlocks / 2`). 0 if `USE_SDCARD` disabled |
 
 **Notes:** Requires `USE_SDCARD` and `USE_ASYNCFATFS`.
-
-## <a id="msp_blackbox_config"></a>`MSP_BLACKBOX_CONFIG (80 / 0x50)`
-**Description:** Legacy command to retrieve Blackbox configuration. Superseded by `MSP2_BLACKBOX_CONFIG`.  
-
-**Request Payload:** **None**  
-  
-**Reply Payload:**
-|Field|C Type|Size (Bytes)|Description|
-|---|---|---|---|
-| `blackboxDevice` | `uint8_t` | 1 | Always 0 (API no longer supported) |
-| `blackboxRateNum` | `uint8_t` | 1 | Always 0 |
-| `blackboxRateDenom` | `uint8_t` | 1 | Always 0 |
-| `blackboxPDenom` | `uint8_t` | 1 | Always 0 |
-
-**Notes:** Returns fixed zero values. Use `MSP2_BLACKBOX_CONFIG`.
-
-## <a id="msp_set_blackbox_config"></a>`MSP_SET_BLACKBOX_CONFIG (81 / 0x51)`
-**Description:** Legacy command to set Blackbox configuration. Superseded by `MSP2_SET_BLACKBOX_CONFIG`.  
-
-**Request Payload:** **None**  
-
-**Reply Payload:** **None**  
-
-**Notes:** Not implemented in `fc_msp.c`. Use `MSP2_SET_BLACKBOX_CONFIG`.
 
 ## <a id="msp_transponder_config"></a>`MSP_TRANSPONDER_CONFIG (82 / 0x52)`
 **Description:** Get VTX Transponder settings (likely specific to RaceFlight/Betaflight, not standard INAV VTX).  
@@ -3717,7 +3693,7 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 **Notes:** `DEBUG32_VALUE_COUNT` is usually 8.
 
 ## <a id="msp2_blackbox_config"></a>`MSP2_BLACKBOX_CONFIG (8218 / 0x201a)`
-**Description:** Retrieves the Blackbox configuration. Supersedes `MSP_BLACKBOX_CONFIG`.  
+**Description:** Retrieves the Blackbox configuration.  
 
 **Request Payload:** **None**  
   
@@ -3733,7 +3709,7 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 **Notes:** If `USE_BLACKBOX` is disabled, only the first four fields are returned (all zero).
 
 ## <a id="msp2_set_blackbox_config"></a>`MSP2_SET_BLACKBOX_CONFIG (8219 / 0x201b)`
-**Description:** Sets the Blackbox configuration. Supersedes `MSP_SET_BLACKBOX_CONFIG`.  
+**Description:** Sets the Blackbox configuration.  
   
 **Request Payload:**
 |Field|C Type|Size (Bytes)|Units|Description|
@@ -5057,6 +5033,8 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 
 ## <a id="msp2_mztc_config"></a>`MSP2_MZTC_CONFIG (8768 / 0x2240)`
 **Description:** Reads the MassZero thermal camera configuration.  
+## <a id="msp2_inav_serial_pads"></a>`MSP2_INAV_SERIAL_PADS (8758 / 0x2236)`
+**Description:** Lists the output pads each UART's TX and RX can move to.  
 
 **Request Payload:** **None**  
   
@@ -5193,6 +5171,20 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 
 ## <a id="msp2_set_mztc_vignetting"></a>`MSP2_SET_MZTC_VIGNETTING (8777 / 0x2249)`
 **Description:** Runs one vignetting correction on the camera.  
+|Field|C Type|Repeats|Size (Bytes)|Description|
+|---|---|---|---|---|
+| `entryCount` | `uint8_t` | - | 1 | Number of entries that follow. |
+| `identifier` | `uint8_t` | entryCount | 1 | Serial port identifier (`serialPortIdentifier_e`) of the UART. |
+| `direction` | `uint8_t` | entryCount | 1 | 0 TX, 1 RX. |
+| `pad` | `uint8_t` | entryCount | 1 | Output pad the pin can move to, numbered from 1 in the order of `MSP2_INAV_OUTPUT_MAPPING_EXT2` (S1, S2, ...). |
+| `chosen` | `uint8_t` | entryCount | 1 | 1 when this is the pad configured for this pin, else 0. |
+| `usage` | `uint8_t` | entryCount | 1 | What the pad drives now: 0 nothing, 1 motor, 2 servo, 3 LED strip. |
+| `usageNumber` | `uint8_t` | entryCount | 1 | The motor or servo number from 1, as in `MSP2_INAV_OUTPUT_ASSIGNMENT`; 0 otherwise. |
+
+**Notes:** Requires USE_SERIAL_PADS. Lists, for every UART of the board, each output pad its TX or RX can move to; a UART with no entry stays on its own pins. A pad listed for several pins carries one at a time. Changes made with `MSP2_INAV_SET_SERIAL_PAD` are reported at once but take effect after a save and reboot.
+
+## <a id="msp2_inav_set_serial_pad"></a>`MSP2_INAV_SET_SERIAL_PAD (8759 / 0x2237)`
+**Description:** Moves a UART's TX or RX to an output pad, or back to its own pin.  
   
 **Request Payload:**
 |Field|C Type|Size (Bytes)|Description|
@@ -5202,6 +5194,13 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 **Reply Payload:** **None**  
 
 **Notes:** Requires `USE_MZTC`. Accepts 0 or 1 bytes. The camera manual requires the lens to be pointed at a uniform surface before this runs, so it is an action and never a stored setting.
+| `identifier` | `uint8_t` | 1 | Serial port identifier (`serialPortIdentifier_e`) of the UART. |
+| `direction` | `uint8_t` | 1 | 0 TX, 1 RX. |
+| `pad` | `uint8_t` | 1 | Output pad as numbered by `MSP2_INAV_SERIAL_PADS`, or 0 for the UART's own pin. |
+
+**Reply Payload:** **None**  
+
+**Notes:** Requires USE_SERIAL_PADS. Returns an error for a pad `MSP2_INAV_SERIAL_PADS` does not list for that pin. A pad already chosen for another pin is taken from it. Takes effect after a save and reboot; a motor or servo the mixer drives on the chosen pad blocks arming with a PWM output error.
 
 ## <a id="msp2_betaflight_bind"></a>`MSP2_BETAFLIGHT_BIND (12288 / 0x3000)`
 **Description:** Initiates the receiver binding procedure for supported serial protocols (CRSF, SRXL2).  
