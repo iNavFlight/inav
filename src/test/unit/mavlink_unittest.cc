@@ -3117,14 +3117,17 @@ TEST(MavlinkTelemetryTest, BatteryPresentReportsMeasuredValues)
     expectBatteryFields(15120, 15120, 1, 57);
 }
 
-static void sendAndDecodeBatteryStatus(mavlink_battery_status_t *batteryStatus)
+static bool sendAndDecodeBatteryStatus(mavlink_battery_status_t *batteryStatus)
 {
     mavlink_message_t msg;
 
     serialTxLen = 0;
     mavlinkSendBatteryStatus();
-    ASSERT_TRUE(findTxMessageById(MAVLINK_MSG_ID_BATTERY_STATUS, &msg));
+    if (!findTxMessageById(MAVLINK_MSG_ID_BATTERY_STATUS, &msg)) {
+        return false;
+    }
     mavlink_msg_battery_status_decode(&msg, batteryStatus);
+    return true;
 }
 
 TEST(MavlinkTelemetryTest, BatteryPackAbove65534MvSpillsIntoTheSecondCell)
@@ -3134,10 +3137,26 @@ TEST(MavlinkTelemetryTest, BatteryPackAbove65534MvSpillsIntoTheSecondCell)
     testBatteryVoltage = 7000;
 
     mavlink_battery_status_t batteryStatus;
-    sendAndDecodeBatteryStatus(&batteryStatus);
+    ASSERT_TRUE(sendAndDecodeBatteryStatus(&batteryStatus));
     EXPECT_EQ(batteryStatus.voltages[0], UINT16_MAX - 1);
     EXPECT_EQ(batteryStatus.voltages[1], 70000 - (UINT16_MAX - 1));
     for (int cell = 2; cell < MAVLINK_MSG_BATTERY_STATUS_FIELD_VOLTAGES_LEN; cell++) {
+        EXPECT_EQ(batteryStatus.voltages[cell], UINT16_MAX);
+    }
+}
+
+TEST(MavlinkTelemetryTest, BatteryPackAbove131068MvSpillsIntoTheThirdCell)
+{
+    initMavlinkTestState();
+    testFeatureMask = FEATURE_VBAT;
+    testBatteryVoltage = 14000;
+
+    mavlink_battery_status_t batteryStatus;
+    ASSERT_TRUE(sendAndDecodeBatteryStatus(&batteryStatus));
+    EXPECT_EQ(batteryStatus.voltages[0], UINT16_MAX - 1);
+    EXPECT_EQ(batteryStatus.voltages[1], UINT16_MAX - 1);
+    EXPECT_EQ(batteryStatus.voltages[2], 140000 - 2 * (UINT16_MAX - 1));
+    for (int cell = 3; cell < MAVLINK_MSG_BATTERY_STATUS_FIELD_VOLTAGES_LEN; cell++) {
         EXPECT_EQ(batteryStatus.voltages[cell], UINT16_MAX);
     }
 }
@@ -3151,8 +3170,12 @@ TEST(MavlinkTelemetryTest, BatteryEnergyIsReportedInHectojoules)
     testMWhDrawn = 10000;
 
     mavlink_battery_status_t batteryStatus;
-    sendAndDecodeBatteryStatus(&batteryStatus);
+    ASSERT_TRUE(sendAndDecodeBatteryStatus(&batteryStatus));
     EXPECT_EQ(batteryStatus.energy_consumed, 360);
+
+    testMWhDrawn = 60000000;    // mWh * 36 would overflow 32 bits here
+    ASSERT_TRUE(sendAndDecodeBatteryStatus(&batteryStatus));
+    EXPECT_EQ(batteryStatus.energy_consumed, 2160000);
 }
 
 TEST(MavlinkTelemetryTest, BatteryEnergyIsUnknownWithoutVbat)
@@ -3162,7 +3185,7 @@ TEST(MavlinkTelemetryTest, BatteryEnergyIsUnknownWithoutVbat)
     testMWhDrawn = 10000;
 
     mavlink_battery_status_t batteryStatus;
-    sendAndDecodeBatteryStatus(&batteryStatus);
+    ASSERT_TRUE(sendAndDecodeBatteryStatus(&batteryStatus));
     EXPECT_EQ(batteryStatus.energy_consumed, -1);
 }
 

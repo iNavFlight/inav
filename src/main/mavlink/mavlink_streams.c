@@ -841,11 +841,14 @@ void mavlinkSendBatteryStatus(void)
     const uint16_t batteryVoltagesExt[MAVLINK_MSG_BATTERY_STATUS_FIELD_VOLTAGES_EXT_LEN] = { 0 };
     memset(batteryVoltages, UINT16_MAX, sizeof(batteryVoltages));
     if (mavlinkIsBatteryPresent()) {
-        // Cells are not measured one by one, so MAVLink wants the pack in cell 0 and anything above 65534 mV in cell 1
-        const int32_t packMv = getBatteryVoltage() * 10;
-        batteryVoltages[0] = MIN(packMv, UINT16_MAX - 1);
-        if (packMv > UINT16_MAX - 1) {
-            batteryVoltages[1] = MIN(packMv - (UINT16_MAX - 1), UINT16_MAX - 1);
+        // Cells are not measured one by one, so MAVLink wants the pack in cell 0, spilling 65534 mV at a time into the next cells
+        int32_t packMv = getBatteryVoltage() * 10;
+        for (int cell = 0; cell < MAVLINK_MSG_BATTERY_STATUS_FIELD_VOLTAGES_LEN; cell++) {
+            batteryVoltages[cell] = MIN(packMv, UINT16_MAX - 1);
+            packMv -= batteryVoltages[cell];
+            if (packMv <= 0) {
+                break;
+            }
         }
     }
 
@@ -857,7 +860,7 @@ void mavlinkSendBatteryStatus(void)
         batteryVoltages,
         isAmperageConfigured() ? getAmperage() : -1,
         isAmperageConfigured() ? getMAhDrawn() : -1,
-        feature(FEATURE_VBAT) && isAmperageConfigured() ? getMWhDrawn() * 36 / 1000 : -1, // hJ (1 mWh = 0.036 hJ), counted only with VBAT on
+        feature(FEATURE_VBAT) && isAmperageConfigured() ? getMWhDrawn() * 9 / 250 : -1, // hJ (1 mWh = 0.036 hJ, as 9 / 250 to stay in 32 bits), counted only with VBAT on
         mavlinkIsBatteryPresent() ? calculateBatteryPercentage() : -1,
         0,
         0,
