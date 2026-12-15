@@ -5075,7 +5075,8 @@ uint8_t drawStat_BatteryVoltage(uint8_t col, uint8_t row, uint8_t statValX)
     strcat(osdFormatTrimWhiteSpace(buff), "/");
     multiValueXOffset = strlen(buff);
     // AverageCell
-    osdFormatCentiNumber(buff + multiValueXOffset, stats.min_voltage / getBatteryCellCount(), 0, 2, 0, 3, false);
+    const uint8_t cellCount = getBatteryCellCount();
+    osdFormatCentiNumber(buff + multiValueXOffset, cellCount ? stats.min_voltage / cellCount : 0, 0, 2, 0, 3, false);
     osdWriteChar(buff + strlen(buff), SYM_VOLT);
 
     displayWrite(osdDisplayPort, statValX, row++, buff);
