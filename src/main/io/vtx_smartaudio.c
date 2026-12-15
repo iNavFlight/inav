@@ -648,7 +648,9 @@ static bool saValidateBandAndChannel(uint8_t band, uint8_t channel)
 
 void saSetBandAndChannel(uint8_t band, uint8_t channel)
 {
-    static uint8_t buf[6] = { 0xAA, 0x55, SACMD(SA_CMD_SET_CHAN), 1 };
+    if (band == 0 || channel == 0) return;
+	
+	static uint8_t buf[6] = { 0xAA, 0x55, SACMD(SA_CMD_SET_CHAN), 1 };
 
     buf[4] = SA_BANDCHAN_TO_DEVICE_CHVAL(band, channel);
     buf[5] = CRC8(buf, 5);
@@ -790,9 +792,10 @@ static bool vtxSAIsReady(const vtxDevice_t *vtxDevice)
     //wait until power reading exists
 }
 
-void vtxSASetBandAndChannel(vtxDevice_t *vtxDevice, uint8_t band, uint8_t channel)
+void vtx(vtxDevice_t *vtxDevice, uint8_t band, uint8_t channel)
 {
     UNUSED(vtxDevice);
+	if (band == 0 || channel == 0) return;
     if (saValidateBandAndChannel(band, channel)) {
         saSetBandAndChannel(band - 1, channel - 1);
     }
