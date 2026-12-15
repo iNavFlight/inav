@@ -646,7 +646,7 @@ static bool saValidateBandAndChannel(uint8_t band, uint8_t channel)
             channel >= VTX_SMARTAUDIO_MIN_CHANNEL && channel <= VTX_SMARTAUDIO_MAX_CHANNEL);
 }
 
-void saSetBandAndChannel(uint8_t band, uint8_t channel)
+void vtxsaSetBandAndChannel(uint8_t band, uint8_t channel)
 {
     if (band == 0 || channel == 0) return;
 	
@@ -795,9 +795,9 @@ static bool vtxSAIsReady(const vtxDevice_t *vtxDevice)
 void vtx(vtxDevice_t *vtxDevice, uint8_t band, uint8_t channel)
 {
     UNUSED(vtxDevice);
-	if (band == 0 || channel == 0) return;
+    if (band == 0 || channel == 0) return;
     if (saValidateBandAndChannel(band, channel)) {
-        saSetBandAndChannel(band - 1, channel - 1);
+        vtxSASetBandAndChannel(band - 1, channel - 1);
     }
 }
  static void vtxSASetPowerByIndex(vtxDevice_t *vtxDevice, uint8_t index)
