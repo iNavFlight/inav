@@ -958,7 +958,13 @@ bool isImuReady(void)
 
 bool isImuHeadingValid(void)
 {
-    return (sensors(SENSOR_MAG) && STATE(COMPASS_CALIBRATED)) || gpsHeadingInitialized;
+#ifdef USE_MAG
+    // A calibration on its own is no heading: a compass that never delivered a sample since boot gave the IMU none
+    if (sensors(SENSOR_MAG) && STATE(COMPASS_CALIBRATED) && compassIsReady()) {
+        return true;
+    }
+#endif
+    return gpsHeadingInitialized;
 }
 
 float calculateCosTiltAngle(void)
