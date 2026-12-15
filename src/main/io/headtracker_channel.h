@@ -21,8 +21,8 @@ typedef enum {
     HEADTRACKER_SBUS_MODE_FAST_INVERTED = 3,
 } headTrackerSbusMode_e;
 
-// Values of headtracker_reverse: the head tracker axes that count the other way from
-// the standard (turning right, looking up and tilting right all raise the value).
+// Values of headtracker_reverse (SBUS only): the head tracker axes that count the other way
+// from the standard (turning right, looking up and tilting right all raise the value).
 typedef enum {
     HEADTRACKER_REVERSE_NONE = 0,
     HEADTRACKER_REVERSE_PAN,

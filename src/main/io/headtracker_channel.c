@@ -350,7 +350,8 @@ static void htProcess(headTrackerDevice_t *dev, timeUs_t now)
     float limit = 0;                            // camera turn allowed this sample, counts
     bool allOn = htValid;
     bool tracking = htValid;                    // every axis in use has started
-    const uint8_t reverse = chCfg->reverse < ARRAYLEN(htReverseAxes) ? htReverseAxes[chCfg->reverse] : 0;
+    // SBUS only: with DJI_RC a receiver channel that counts the other way is reversed in the radio.
+    const uint8_t reverse = sbus && chCfg->reverse < ARRAYLEN(htReverseAxes) ? htReverseAxes[chCfg->reverse] : 0;
     for (int i = 0; i < 3; i++) {
         htAxis_t *a = &axes[i];
         if (a->channel != channel[i]) {

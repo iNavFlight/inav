@@ -4843,7 +4843,7 @@ groups:
       table: headtracker_sbus_mode
       type: uint8_t
     - name: headtracker_reverse
-      description: "Head tracker axes that move the wrong way, for DJI_RC and SBUS. The right way: turning the head right, looking up and tilting it right all raise the channel value. DJI Goggles 3 and N3 already send this, so leave it on NONE. Change it only if an axis moves backwards in the Receiver tab (DJI_RC) or in the HEADTRACKER debug values (SBUS)"
+      description: "Head tracker axes that move the wrong way, for SBUS only (DJI_RC does not use it: reverse that channel in the radio). The right way: turning the head right, looking up and tilting it right all raise the channel value. DJI Goggles 3 and N3 already send this, so leave it on NONE. Change it only if an axis moves backwards in the HEADTRACKER debug values"
       default_value: "NONE"
       field: reverse
       table: headtracker_reverse
