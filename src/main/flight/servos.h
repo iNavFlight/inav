@@ -147,7 +147,9 @@ typedef struct servoMixer_s {
 #endif
 } servoMixer_t;
 
-#define MAX_SERVO_RULES (2 * MAX_SUPPORTED_SERVOS)
+// 42 is the most that fits MSP2_INAV_SERVO_MIXER (2 profiles x 6 bytes per rule) into the 512-byte MSP reply buffers
+// (serial without flash blackbox, MSP over telemetry), see the static asserts in fc_msp.c
+#define MAX_SERVO_RULES 42
 #define MAX_SERVO_SPEED UINT8_MAX
 #define SERVO_OUTPUT_MAX 2500
 #define SERVO_OUTPUT_MIN 500

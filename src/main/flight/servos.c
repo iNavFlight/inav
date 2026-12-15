@@ -303,6 +303,21 @@ static void filterServos(void)
     }
 }
 
+static int16_t applyServoOutputScaling(const uint8_t servoIndex, int32_t servoOutput)
+{
+    servoOutput = ((int32_t)servoParams(servoIndex)->rate * servoOutput) / 100L;
+
+    if (servoOutput > 0) {
+        servoOutput = (int32_t)(servoOutput * servoMetadata[servoIndex].scaleMax);
+    } else {
+        servoOutput = (int32_t)(servoOutput * servoMetadata[servoIndex].scaleMin);
+    }
+
+    // Stays 32 bit until the endpoint clamp, so a large rule sum saturates instead of wrapping
+    servoOutput += servoParams(servoIndex)->middle;
+    return constrain(servoOutput, servoParams(servoIndex)->min, servoParams(servoIndex)->max);
+}
+
 #ifdef USE_AUTO_TRANSITION
 static bool isAutoTransitionTargetInputSource(const uint8_t inputSource)
 {
@@ -452,20 +467,6 @@ static bool servoNeedsTargetTransitionPreview(const uint8_t targetChannel)
 
     return !servoProfileHasTargetInputSource(currentRules, targetChannel, INPUT_MIXER_TRANSITION) &&
            servoProfileHasTargetInputSource(targetRules, targetChannel, INPUT_MIXER_TRANSITION);
-}
-
-static int16_t applyServoOutputScaling(const uint8_t servoIndex, int32_t servoOutput)
-{
-    servoOutput = ((int32_t)servoParams(servoIndex)->rate * servoOutput) / 100L;
-
-    if (servoOutput > 0) {
-        servoOutput = (int16_t)(servoOutput * servoMetadata[servoIndex].scaleMax);
-    } else {
-        servoOutput = (int16_t)(servoOutput * servoMetadata[servoIndex].scaleMin);
-    }
-
-    servoOutput += servoParams(servoIndex)->middle;
-    return constrain(servoOutput, servoParams(servoIndex)->min, servoParams(servoIndex)->max);
 }
 
 static bool getTargetTransitionServoPreviewOutput(const uint8_t targetChannel, const int16_t input[INPUT_SOURCE_COUNT], int16_t *output)
@@ -803,9 +804,7 @@ void servoMixer(float dT)
         input[INPUT_RC_THROTTLE] = -500;
     }
 
-    for (int i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
-        servo[i] = 0;
-    }
+    int32_t servoSum[MAX_SUPPORTED_SERVOS] = { 0 };
 
     // mix servos according to rules
     for (int i = 0; i < servoRuleCount; i++) {
@@ -840,38 +839,11 @@ void servoMixer(float dT)
          */
         int16_t inputLimited = (int16_t) rateLimitFilterApply4(&servoSpeedLimitFilter[i], inputRaw, currentServoMixer[i].speed * 10, dT);
 
-        servo[target] += ((int32_t)inputLimited * currentServoMixer[i].rate) / 100;
+        servoSum[target] += ((int32_t)inputLimited * currentServoMixer[i].rate) / 100;
     }
 
     for (int i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
-
-        /*
-         * Apply servo rate
-         */
-        servo[i] = ((int32_t)servoParams(i)->rate * servo[i]) / 100L;
-
-        /*
-         * Perform acumulated servo output scaling to match servo min and max values
-         * Important: is servo rate is > 100%, total servo output might be bigger than
-         * min/max
-         */
-        if (servo[i] > 0) {
-            servo[i] = (int16_t) (servo[i] * servoMetadata[i].scaleMax);
-        } else {
-            servo[i] = (int16_t) (servo[i] * servoMetadata[i].scaleMin);
-        }
-
-        /*
-         * Add a servo midpoint to the calculation
-         */
-        servo[i] += servoParams(i)->middle;
-
-        /*
-         * Constrain servo position to min/max to prevent servo damage
-         * If servo was saturated above min/max, that means that user most probably
-         * allowed the situation when smix weight sum for an output was above 100
-         */
-        servo[i] = constrain(servo[i], servoParams(i)->min, servoParams(i)->max);
+        servo[i] = applyServoOutputScaling(i, servoSum[i]);
 
 #ifdef USE_AUTO_TRANSITION
         vtolTransitionServoDebugPreHandoff[i] = servo[i];
