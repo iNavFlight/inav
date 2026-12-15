@@ -838,22 +838,14 @@ void mavlinkSendHeartbeat(void)
 void mavlinkSendBatteryStatus(void)
 {
     uint16_t batteryVoltages[MAVLINK_MSG_BATTERY_STATUS_FIELD_VOLTAGES_LEN];
-    uint16_t batteryVoltagesExt[MAVLINK_MSG_BATTERY_STATUS_FIELD_VOLTAGES_EXT_LEN];
+    const uint16_t batteryVoltagesExt[MAVLINK_MSG_BATTERY_STATUS_FIELD_VOLTAGES_EXT_LEN] = { 0 };
     memset(batteryVoltages, UINT16_MAX, sizeof(batteryVoltages));
-    memset(batteryVoltagesExt, 0, sizeof(batteryVoltagesExt));
     if (mavlinkIsBatteryPresent()) {
-        uint8_t batteryCellCount = getBatteryCellCount();
-        if (batteryCellCount > 0) {
-            for (int cell = 0; cell < batteryCellCount && cell < MAVLINK_MSG_BATTERY_STATUS_FIELD_VOLTAGES_LEN + MAVLINK_MSG_BATTERY_STATUS_FIELD_VOLTAGES_EXT_LEN; cell++) {
-                if (cell < MAVLINK_MSG_BATTERY_STATUS_FIELD_VOLTAGES_LEN) {
-                    batteryVoltages[cell] = getBatteryAverageCellVoltage() * 10;
-                } else {
-                    batteryVoltagesExt[cell - MAVLINK_MSG_BATTERY_STATUS_FIELD_VOLTAGES_LEN] = getBatteryAverageCellVoltage() * 10;
-                }
-            }
-        }
-        else {
-            batteryVoltages[0] = getBatteryVoltage() * 10;
+        // Cells are not measured one by one, so MAVLink wants the pack in cell 0 and anything above 65534 mV in cell 1
+        const int32_t packMv = getBatteryVoltage() * 10;
+        batteryVoltages[0] = MIN(packMv, UINT16_MAX - 1);
+        if (packMv > UINT16_MAX - 1) {
+            batteryVoltages[1] = MIN(packMv - (UINT16_MAX - 1), UINT16_MAX - 1);
         }
     }
 
@@ -865,7 +857,7 @@ void mavlinkSendBatteryStatus(void)
         batteryVoltages,
         isAmperageConfigured() ? getAmperage() : -1,
         isAmperageConfigured() ? getMAhDrawn() : -1,
-        isAmperageConfigured() ? getMWhDrawn() * 36 : -1,
+        feature(FEATURE_VBAT) && isAmperageConfigured() ? getMWhDrawn() * 36 / 1000 : -1, // hJ (1 mWh = 0.036 hJ), counted only with VBAT on
         mavlinkIsBatteryPresent() ? calculateBatteryPercentage() : -1,
         0,
         0,
