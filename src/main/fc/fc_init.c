@@ -91,6 +91,8 @@
 #include "fc/firmware_update.h"
 #include "fc/stats.h"
 
+#include "io/mztc_camera.h"
+
 #include "flight/failsafe.h"
 #include "flight/imu.h"
 #include "flight/mixer.h"
@@ -119,6 +121,7 @@
 #include "io/rcdevice_cam.h"
 #include "io/motor_srxl2.h"
 #include "io/serial.h"
+#include "io/serial_pads.h"
 #include "io/displayport_msp.h"
 #include "io/smartport_master.h"
 #include "io/crsf_sensor.h"
@@ -297,6 +300,10 @@ void init(void)
 
     timerInit();  // timer must be initialized before any channel is allocated
 
+#ifdef USE_SERIAL_PADS
+    // before any port opens and before the outputs are assigned
+    serialPadsInit();
+#endif
     serialInit(feature(FEATURE_SOFTSERIAL));
 
 #if defined(USE_MOTOR_SRXL2) && !defined(SITL_BUILD) && !defined(BRUSHED_MOTORS)
@@ -622,6 +629,13 @@ void init(void)
 
     // Sensors have now been detected, mspFcInit() can now be called
     // to set the boxes up
+    // The camera driver initializes first because initActiveBoxIds(), inside
+    // mspFcInit(), asks it whether the THERMAL CALIBRATE mode should be
+    // offered.
+#ifdef USE_MZTC
+    mztcInit();
+#endif
+
     mspFcInit();
 
     cliInit(serialConfig());
@@ -839,6 +853,9 @@ void init(void)
 #endif
 
     statsInit();
+
+    // Last, once every other user of the DMA streams has its own
+    gyroStartDataReady();
 
     systemState |= SYSTEM_STATE_READY;
 }
