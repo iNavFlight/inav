@@ -78,7 +78,9 @@ PG_RESET_TEMPLATE(headTrackerChannelConfig_t, headTrackerChannelConfig,
 #define HT_MAX_STEP         256                     // output change per new sample: full travel in about 0.3 s
 #define HT_FOLLOW_GAIN      1.5f                    // roll: this times the head's twist; pan and roll: this times its whole rotation, less when steep
 #define HT_GOGGLES_STEP     4                       // the goggles' angle steps (about 0.35 deg): a smaller turn is not taken as one
-#define HT_FOLLOW_SLACK     2                       // plus this per sample, so the output still meets a still head
+#define HT_FOLLOW_SLACK     7                       // plus this per 20 ms (about 3 deg per 0.1 s), so a lagging camera meets a still head within 2 s
+#define HT_SLACK_STEP_US    20000                   // the time HT_FOLLOW_SLACK is for: one task run
+#define HT_SLACK_GAP_US     100000                  // a longer gap is signal loss (SBUS) or brings a repeat (DJI_RC)
 #define HT_UPRIGHT_WEIGHT   4                       // of the goggles' two forms, prefer the one with roll upright
 #define HT_REFS             3                       // last good frames a new one is checked against: two bad frames in a row cannot replace them all
 #define HT_BAD_STEP         (HT_CIRCLE / 8)         // no head turns 45 deg between two samples: such a frame is bad
@@ -96,6 +98,7 @@ typedef struct {
 
 static int16_t goodFrame[HT_REFS][3];  // the goggles' last different frames that the head can have made
 static timeUs_t goodFrameUs;
+static timeUs_t lastSampleUs;           // when the last new sample came: the slack is per time, not per sample
 static uint8_t lastRxSample; // DJI_RC: INAV's receiver sample count at the last task run
 static uint8_t lastRxFrame;  // DJI_RC: and its new frame count
 static htAxis_t axes[3];                                // pan, tilt, roll
@@ -323,6 +326,14 @@ static void htProcess(headTrackerDevice_t *dev, timeUs_t now)
     lastRxFrame = rxGetFrameIndex();
     htValid = cfg->devType == htType && !restart && htLinkOk();
     sampleNeeded = !htValid || (sampleNeeded && !newSample);
+    // The slack for the time since the last sample, so a slower stream catches up as fast, in
+    // bigger steps. A gap counts for at most HT_SLACK_GAP_US, so one step stays small (also
+    // the first sample after a long pause, when the time difference may have wrapped).
+    int32_t slack = HT_FOLLOW_SLACK;
+    if (newSample) {
+        slack = lrintf(HT_FOLLOW_SLACK * (float)constrain(cmpTimeUs(now, lastSampleUs), 0, HT_SLACK_GAP_US) / HT_SLACK_STEP_US);
+        lastSampleUs = now;
+    }
 
     // Any edge of HEADTRACKER RECENTER makes the current angle the center. An edge
     // while tracking is paused, even a quick tap, is kept and applied on resume,
@@ -460,13 +471,17 @@ static void htProcess(headTrackerDevice_t *dev, timeUs_t now)
         // at the fixed step), never turn the camera more than the head, plus the slack, so a lagging
         // camera still meets a still head.
         const int32_t from[3] = { axes[0].lastRaw, axes[1].lastRaw, axes[2].lastRaw }, to[3] = { near[0], near[1], near[2] };
-        limit = htTurnBetween(from, to) / rad + HT_FOLLOW_SLACK;
+        limit = htTurnBetween(from, to) / rad + slack;
         // Pan moves with the head's turn about the vertical or its own up axis, roll with its
         // twist and with what pan's move takes; both also with the head's whole rotation, the
         // less the steeper it looks, so they catch up on the way back down. Tilt aims (below).
-        follow[0] = (MAX(MAX(vert, up) - HT_GOGGLES_STEP * rad, 0) + HT_FOLLOW_GAIN * steep) / rad + HT_FOLLOW_SLACK;
-        follow[2] = HT_FOLLOW_GAIN * (spin + steep) / rad + HT_FOLLOW_SLACK;
-        if (cost[1] + HT_UPRIGHT_WEIGHT * ABS(htShortWay(other[2])) < cost[0] + HT_UPRIGHT_WEIGHT * ABS(htShortWay(angle[2]))) {
+        follow[0] = (MAX(MAX(vert, up) - HT_GOGGLES_STEP * rad, 0) + HT_FOLLOW_GAIN * steep) / rad + slack;
+        follow[2] = HT_FOLLOW_GAIN * (spin + steep) / rad + slack;
+        // Roll upright decides the route only near vertical: level and upside down, the gaze is the
+        // same in both forms, and the upright one would send the camera the long way round.
+        // Full weight from 80 deg up (1 / sin 80 deg = 1.0154), less toward level.
+        const float upright = HT_UPRIGHT_WEIGHT * MIN(1.0f, fabsf(sinP) * 1.0154f);
+        if (cost[1] + upright * ABS(htShortWay(other[2])) < cost[0] + upright * ABS(htShortWay(angle[2]))) {
             memcpy(angle, other, sizeof(angle));
             near = far;
         }
