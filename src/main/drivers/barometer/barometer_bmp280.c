@@ -117,7 +117,7 @@ static uint32_t bmp280_compensate_P(int32_t adc_P)
     return (uint32_t)p;
 }
 
-STATIC_UNIT_TESTED bool bmp280_calculate(baroDev_t * baro, int32_t * pressure, int32_t * temperature)
+STATIC_UNIT_TESTED bool bmp280_calculate(baroDev_t * baro, float * pressure, int32_t * temperature)
 {
     UNUSED(baro);
 
@@ -125,7 +125,7 @@ STATIC_UNIT_TESTED bool bmp280_calculate(baroDev_t * baro, int32_t * pressure, i
     uint32_t p = bmp280_compensate_P(bmp280_up);
 
     if (pressure) {
-        *pressure = (int32_t)(p / 256);
+        *pressure = p / 256.0f;
     }
 
     if (temperature) {
