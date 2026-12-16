@@ -517,6 +517,8 @@ static char * osdArmingDisabledReasonMessage(void)
             return OSD_MESSAGE_STR("NO PREARM");
         case ARMING_DISABLED_DSHOT_BEEPER:
             return OSD_MESSAGE_STR("MOTOR BEEPER ACTIVE");
+        case ARMING_DISABLED_SERVO_TESTER:
+            return OSD_MESSAGE_STR("SERVO TESTER");
             // Cases without message
         case ARMING_DISABLED_GEOZONE:
 #ifdef USE_GEOZONE
