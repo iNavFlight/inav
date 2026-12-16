@@ -16,17 +16,11 @@
  */
 
 /*
- * Non-blocking TeraRanger Evo measurement cycle (drivers/rangefinder/rangefinder_teraranger_evo.c).
- *
- * The real driver is linked against a fake bus. Detection and initialisation
- * may block; update() must issue one non-blocking transfer per call. A regular
- * update starts the read of the reading triggered one period ago and asks for
- * a short call; that call parses the frame and starts the trigger of the next
- * reading, which is picked up by the next regular update. Every reading is
- * handed out once. A bus error reports a hardware failure and the cycle starts
- * over with a trigger. A refused start is retried, but the driver asks the bus
- * about it: a bus that stays refused ends as a hardware failure once the bus
- * driver records one.
+ * TeraRanger Evo measurement cycle (drivers/rangefinder/rangefinder_teraranger_evo.c), the real driver on a fake bus.
+ * update() starts one non-blocking transfer per call: a regular update starts the read, a short call parses the frame
+ * and starts the trigger, the next short call ends the cycle without starting anything, so the next read follows the
+ * trigger by a whole task period. A bus error is reported as a hardware failure. A refused start is retried on short
+ * calls; a failure the bus shows again is reported once per regular period, not on every retry.
  */
 
 #include <cstdint>
@@ -50,6 +44,16 @@ extern "C" {
 #define WHO_AM_I_ANSWER         0xA1
 #define FRAME_SIZE              3
 
+#define START_RETRIES           RANGEFINDER_TERA_EVO_START_RETRIES
+#define FEW_CALLS               (START_RETRIES - 1)     // fewer refused starts than the driver's bound
+#define MANY_CALLS              100     // far more refused starts than the driver's bound
+#define HELD_PERIODS            6
+#define BUSY_POLLS              4
+#define RUN_PERIOD_MAX_CALLS    100
+#define DRAIN_MAX_CALLS         10
+#define TEARDOWN_CYCLES         3
+#define UNPLUGGED_PERIODS       4
+
 struct transfer_t {
     bool write;
     uint8_t reg;
@@ -66,6 +70,7 @@ static const transfer_t readTransfer = {false, REG_TRIGGER_READING, FRAME_SIZE};
 static busDevice_t fakeBusDevice;
 static uint8_t sensorFrame[FRAME_SIZE];     // frame served to reads
 static std::vector<transfer_t> started;     // accepted non-blocking transfers
+static int refusedStartCalls;               // start calls refused because the bus is taken
 static int blockingCalls;
 static int blockingTriggers;
 static bool fakeBusTaken;                   // another device holds the bus: start calls are refused
@@ -120,6 +125,7 @@ extern "C" {
         EXPECT_EQ(&fakeBusDevice, dev);
         EXPECT_FALSE(fakeTransferPending);      // one outstanding transfer per device
         if (fakeBusTaken) {
+            refusedStartCalls++;
             return false;
         }
         started.push_back({true, reg, data});
@@ -133,6 +139,7 @@ extern "C" {
         EXPECT_EQ(&fakeBusDevice, dev);
         EXPECT_FALSE(fakeTransferPending);
         if (fakeBusTaken) {
+            refusedStartCalls++;
             return false;
         }
         started.push_back({false, reg, length});
@@ -176,6 +183,7 @@ protected:
         setRangeMm(1234);
 
         started.clear();
+        refusedStartCalls = 0;
         blockingCalls = 0;
         blockingTriggers = 0;
         fakeBusTaken = false;
@@ -204,13 +212,13 @@ protected:
         fakeBusyPolls = 0;
         fakeTransferFails = false;
         fakeRecordedFailure = false;
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < TEARDOWN_CYCLES; i++) {
             drainCycle();
         }
     }
 
     void drainCycle() {
-        for (int i = 0; i < 10; i++) {
+        for (int i = 0; i < DRAIN_MAX_CALLS; i++) {
             dev.update(&dev);
             if (!dev.updatePending) {
                 break;
@@ -226,14 +234,87 @@ protected:
 
     // One regular task period: runs update() until the driver no longer asks for a quick call
     void runPeriod() {
-        fakeMillis += RANGEFINDER_TERA_EVO_TASK_PERIOD_MS;
-        for (int i = 0; i < 100; i++) {
+        for (int i = 0; i < RUN_PERIOD_MAX_CALLS; i++) {
             dev.update(&dev);
             if (!dev.updatePending) {
                 return;
             }
         }
         FAIL() << "the driver never returned to the regular period";
+    }
+
+    // Regular update starts the read, the short call parses it and starts the trigger, which is left on the bus
+    void startTrigger() {
+        started.clear();
+        dev.update(&dev);
+        dev.update(&dev);
+        ASSERT_EQ(2u, started.size());
+        ASSERT_TRUE(triggerTransfer == started[1]);
+        EXPECT_TRUE(dev.updatePending);
+    }
+
+    // The next update finds its transfer failed and reports it
+    void failNextTransfer() {
+        fakeTransferFails = true;
+        dev.update(&dev);
+        EXPECT_FALSE(dev.updatePending);        // the next try waits for the regular period
+        EXPECT_EQ(RANGEFINDER_HARDWARE_FAILURE, dev.read(&dev));
+        EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, dev.read(&dev));
+    }
+
+    void failRead() {
+        started.clear();
+        dev.update(&dev);
+        ASSERT_EQ(1u, started.size());
+        ASSERT_TRUE(readTransfer == started[0]);
+        failNextTransfer();
+    }
+
+    // Calls that find the start refused: the driver wants another short call, and there is nothing to deliver
+    void refusedCalls(int count) {
+        for (int i = 0; i < count; i++) {
+            dev.update(&dev);
+            EXPECT_TRUE(dev.updatePending) << "call " << i;
+            EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, dev.read(&dev)) << "call " << i;
+        }
+    }
+
+    // The call that gives up on the short retries: a failure is handed out and the regular period takes over
+    void expectGiveUpWithFailure() {
+        dev.update(&dev);
+        EXPECT_FALSE(dev.updatePending);
+        EXPECT_EQ(RANGEFINDER_HARDWARE_FAILURE, dev.read(&dev));
+    }
+
+    // Regular periods against a start that stays refused while the bus shows a failure: the retries on the short calls,
+    // then the failure again, and nothing gets through
+    void refusedPeriods(int periods) {
+        const size_t startedBefore = started.size();
+        for (int period = 0; period < periods; period++) {
+            SCOPED_TRACE(period);
+            refusedStartCalls = 0;
+            refusedCalls(START_RETRIES);
+            EXPECT_EQ(START_RETRIES, refusedStartCalls);
+            expectGiveUpWithFailure();
+            EXPECT_EQ(startedBefore, started.size());
+        }
+    }
+
+    // Brings the bus back and checks the cycle recovers: trigger first, then a good reading
+    void expectRecovery() {
+        fakeBusTaken = false;
+        fakeRecordedFailure = false;
+        started.clear();
+        runPeriod();
+        ASSERT_EQ(1u, started.size());
+        EXPECT_TRUE(triggerTransfer == started[0]);
+        EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, dev.read(&dev));
+
+        setRangeMm(2000);
+        runPeriod();
+        ASSERT_EQ(3u, started.size());
+        EXPECT_TRUE(readTransfer == started[1]);
+        EXPECT_EQ(200, dev.read(&dev));
     }
 };
 
@@ -248,9 +329,11 @@ TEST_F(TeraRangerEvoAsync, FullCycleOneTransferPerUpdate)
     dev.update(&dev);                           // short update: the frame is in, the next reading is triggered
     ASSERT_EQ(2u, started.size());
     EXPECT_TRUE(triggerTransfer == started[1]);
-    EXPECT_FALSE(dev.updatePending);            // the sensor measures during the regular period
+    EXPECT_TRUE(dev.updatePending);
     EXPECT_EQ(123, dev.read(&dev));
     EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, dev.read(&dev));
+
+    drainCycle();                               // the trigger leaves the bus
 
     setRangeMm(2000);
     runPeriod();
@@ -266,8 +349,8 @@ TEST_F(TeraRangerEvoAsync, NothingIsStartedWhileATransferIsOnTheBus)
     dev.update(&dev);
     ASSERT_EQ(1u, started.size());
 
-    fakeBusyPolls = 3;
-    for (int i = 0; i < 3; i++) {
+    fakeBusyPolls = BUSY_POLLS;
+    for (int i = 0; i < BUSY_POLLS; i++) {
         dev.update(&dev);
         EXPECT_EQ(1u, started.size());
         EXPECT_TRUE(dev.updatePending);
@@ -279,34 +362,40 @@ TEST_F(TeraRangerEvoAsync, NothingIsStartedWhileATransferIsOnTheBus)
     EXPECT_EQ(123, dev.read(&dev));
 }
 
-// The trigger is left on the bus over the regular period. One that is still there is waited for before the read.
-TEST_F(TeraRangerEvoAsync, ReadWaitsForATriggerStillOnTheBus)
+// The call that sees the trigger complete starts nothing, however long the trigger stayed on the bus: the sensor needs
+// about 500us after the trigger before its reading can be read, and only the next regular update reads
+TEST_F(TeraRangerEvoAsync, ReadIsNotStartedByTheCallThatSeesTheTriggerComplete)
 {
-    runPeriod();
-    ASSERT_EQ(2u, started.size());
+    const int busyPollsCases[] = {0, BUSY_POLLS};
 
-    fakeMillis += RANGEFINDER_TERA_EVO_TASK_PERIOD_MS;
-    fakeBusyPolls = 2;
-    for (int i = 0; i < 2; i++) {
-        dev.update(&dev);
+    for (int busyPolls : busyPollsCases) {
+        SCOPED_TRACE(busyPolls);
+        startTrigger();
+
+        fakeBusyPolls = busyPolls;
+        for (int i = 0; i < busyPolls; i++) {
+            dev.update(&dev);
+            EXPECT_EQ(2u, started.size());
+            EXPECT_TRUE(dev.updatePending);
+        }
+
+        dev.update(&dev);                       // sees the trigger complete
         EXPECT_EQ(2u, started.size());
-        EXPECT_TRUE(dev.updatePending);
-    }
+        EXPECT_FALSE(dev.updatePending);
 
-    dev.update(&dev);
-    ASSERT_EQ(3u, started.size());
-    EXPECT_TRUE(readTransfer == started[2]);
+        dev.update(&dev);                       // the next regular update
+        ASSERT_EQ(3u, started.size());
+        EXPECT_TRUE(readTransfer == started[2]);
+
+        drainCycle();                           // back to the start of a cycle
+    }
 }
 
 TEST_F(TeraRangerEvoAsync, RefusedStartIsRetriedWithTheSameStep)
 {
     fakeBusTaken = true;
-    for (int i = 0; i < 50; i++) {              // contention alone never turns into a failure
-        dev.update(&dev);
-        EXPECT_TRUE(started.empty());
-        EXPECT_TRUE(dev.updatePending);
-        EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, dev.read(&dev));
-    }
+    refusedCalls(MANY_CALLS);                   // contention alone never turns into a failure
+    EXPECT_TRUE(started.empty());
 
     fakeBusTaken = false;
     dev.update(&dev);
@@ -319,31 +408,22 @@ TEST_F(TeraRangerEvoAsync, RefusedStartIsRetriedWithTheSameStep)
     EXPECT_EQ(1u, started.size());
     EXPECT_TRUE(dev.updatePending);
     EXPECT_EQ(123, dev.read(&dev));
-    for (int i = 0; i < 50; i++) {
-        dev.update(&dev);
-        EXPECT_EQ(1u, started.size());
-        EXPECT_TRUE(dev.updatePending);
-        EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, dev.read(&dev));
-    }
+    refusedCalls(MANY_CALLS);
+    EXPECT_EQ(1u, started.size());
 
     fakeBusTaken = false;
     dev.update(&dev);
     ASSERT_EQ(2u, started.size());
     EXPECT_TRUE(triggerTransfer == started[1]);
+    EXPECT_TRUE(dev.updatePending);
+    dev.update(&dev);
     EXPECT_FALSE(dev.updatePending);
 }
 
 TEST_F(TeraRangerEvoAsync, FailedReadReportsHardwareFailureAndTriggersAgain)
 {
-    dev.update(&dev);
-    ASSERT_EQ(1u, started.size());
-
-    fakeTransferFails = true;
-    dev.update(&dev);
+    failRead();
     EXPECT_EQ(1u, started.size());
-    EXPECT_FALSE(dev.updatePending);            // the next try waits for the regular period
-    EXPECT_EQ(RANGEFINDER_HARDWARE_FAILURE, dev.read(&dev));
-    EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, dev.read(&dev));
 
     runPeriod();                                // a new reading is asked for, nothing is read yet
     ASSERT_EQ(2u, started.size());
@@ -360,22 +440,21 @@ TEST_F(TeraRangerEvoAsync, FailedReadReportsHardwareFailureAndTriggersAgain)
 // A trigger the sensor did not take leaves the previous reading in it: the driver must not read that as a new sample
 TEST_F(TeraRangerEvoAsync, FailedTriggerDoesNotDeliverTheOldReading)
 {
-    runPeriod();
+    startTrigger();
     EXPECT_EQ(123, dev.read(&dev));
-    ASSERT_TRUE(triggerTransfer == started.back());
 
-    fakeTransferFails = true;
-    runPeriod();                                // finds the failed trigger
+    failNextTransfer();
     EXPECT_EQ(2u, started.size());
-    EXPECT_EQ(RANGEFINDER_HARDWARE_FAILURE, dev.read(&dev));
 
-    runPeriod();
+    runPeriod();                                // the trigger again, no read
     ASSERT_EQ(3u, started.size());
     EXPECT_TRUE(triggerTransfer == started[2]);
     EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, dev.read(&dev));
 
     setRangeMm(2000);
     runPeriod();
+    ASSERT_EQ(5u, started.size());
+    EXPECT_TRUE(readTransfer == started[3]);
     EXPECT_EQ(200, dev.read(&dev));
 }
 
@@ -383,41 +462,151 @@ TEST_F(TeraRangerEvoAsync, FailedTriggerDoesNotDeliverTheOldReading)
 // records the failure for the device; the driver has to pick that up, or it would report "no new data" for ever.
 TEST_F(TeraRangerEvoAsync, HeldBusIsReportedAsHardwareFailure)
 {
-    runPeriod();
+    dev.update(&dev);                           // read
+    fakeBusTaken = true;                        // the bus gets stuck before the trigger
+    dev.update(&dev);                           // parse, trigger refused
+    EXPECT_EQ(1u, started.size());
     EXPECT_EQ(123, dev.read(&dev));
-    dev.update(&dev);                           // picks up the trigger, starts the read
-    dev.update(&dev);
-    EXPECT_EQ(123, dev.read(&dev));
-    const size_t before = started.size();
-
-    fakeMillis += RANGEFINDER_TERA_EVO_TASK_PERIOD_MS;
-    fakeBusTaken = true;
-    fakeTransferPending = false;                // the trigger went through before the bus got stuck
-    for (int i = 0; i < 5; i++) {               // still looks like contention
-        dev.update(&dev);
-        EXPECT_TRUE(dev.updatePending);
-        EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, dev.read(&dev));
-    }
+    refusedCalls(FEW_CALLS - 1);                // still looks like contention, one refused start short of the bound
 
     fakeRecordedFailure = true;                 // the bus driver reinitialised the peripheral and gave up
+    expectGiveUpWithFailure();                  // a failure not handed out yet is reported at once, not at the bound
+
+    expectRecovery();
+}
+
+// The failure a held bus keeps showing is handed out once per regular period: short retries, then the report
+TEST_F(TeraRangerEvoAsync, HeldBusReportsOneFailurePerPeriod)
+{
+    dev.update(&dev);                           // read
+    fakeBusTaken = true;
+    dev.update(&dev);                           // parse, trigger refused
+    EXPECT_EQ(123, dev.read(&dev));
+    fakeRecordedFailure = true;                 // the last transfer was fine, now the bus driver records the held bus
+
+    expectGiveUpWithFailure();                  // first sight of the failure
+    refusedPeriods(HELD_PERIODS);
+
+    expectRecovery();
+}
+
+// After a reported failure the trigger start is refused by plain contention while the bus still shows that failure.
+// Not a new failure: retried on the short calls until the start is accepted, with no second report.
+TEST_F(TeraRangerEvoAsync, StaleFailureIsNotReportedAgainWhileTheTriggerIsRetried)
+{
+    failRead();
+    ASSERT_TRUE(fakeRecordedFailure);           // the bus still shows it
+
+    fakeBusTaken = true;                        // another device has the bus when the trigger is due
+    refusedCalls(FEW_CALLS);
+    EXPECT_EQ(1u, started.size());
+
+    fakeBusTaken = false;                       // the bus is free: the trigger goes out and completes
     dev.update(&dev);
-    EXPECT_FALSE(dev.updatePending);            // the next try waits for the regular period
-    EXPECT_EQ(RANGEFINDER_HARDWARE_FAILURE, dev.read(&dev));
-
-    for (int i = 0; i < 5; i++) {               // and it stays that way while the bus is held
-        runPeriod();
-        EXPECT_EQ(RANGEFINDER_HARDWARE_FAILURE, dev.read(&dev));
-    }
-    EXPECT_EQ(before, started.size());
-
-    fakeBusTaken = false;                       // the bus is back: a new reading is asked for, then read
-    fakeRecordedFailure = false;
-    runPeriod();
-    ASSERT_EQ(before + 1, started.size());
-    EXPECT_TRUE(triggerTransfer == started.back());
+    ASSERT_EQ(2u, started.size());
+    EXPECT_TRUE(triggerTransfer == started[1]);
+    EXPECT_TRUE(dev.updatePending);
+    dev.update(&dev);
+    EXPECT_FALSE(dev.updatePending);
+    EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, dev.read(&dev));
 
     setRangeMm(2000);
     runPeriod();
+    ASSERT_EQ(4u, started.size());
+    EXPECT_TRUE(readTransfer == started[2]);
+    EXPECT_EQ(200, dev.read(&dev));
+}
+
+// A start that stays refused while the bus shows the failure is retried on the short calls, then the failure is
+// reported again and the bus is left alone until the next regular period
+TEST_F(TeraRangerEvoAsync, RefusedStartAfterAFailureRetriesThenReportsAgain)
+{
+    failRead();
+    ASSERT_TRUE(fakeRecordedFailure);
+
+    fakeBusTaken = true;
+    refusedPeriods(HELD_PERIODS);
+
+    expectRecovery();
+}
+
+// Contention with no failure recorded is not a reason to give up: it is retried on the short calls without a bound
+TEST_F(TeraRangerEvoAsync, PlainContentionIsRetriedWithoutABound)
+{
+    ASSERT_FALSE(fakeRecordedFailure);
+    fakeBusTaken = true;
+    refusedCalls(MANY_CALLS);
+    EXPECT_TRUE(started.empty());
+
+    fakeBusTaken = false;
+    dev.update(&dev);
+    ASSERT_EQ(1u, started.size());
+    EXPECT_TRUE(readTransfer == started[0]);
+}
+
+// A completed transfer clears the "already reported" memory: a held-bus failure that shows through a refused start
+// afterwards is a new failure, reported at once and not only after the short retries
+TEST_F(TeraRangerEvoAsync, HeldBusFailureAfterAGoodCycleIsReportedAtOnce)
+{
+    failRead();
+
+    runPeriod();                                // trigger
+    setRangeMm(2000);
+    runPeriod();                                // a good cycle
+    EXPECT_EQ(200, dev.read(&dev));
+
+    fakeBusTaken = true;
+    fakeRecordedFailure = true;
+    dev.update(&dev);                           // the read is refused
+    EXPECT_TRUE(dev.updatePending);
+    EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, dev.read(&dev));
+    expectGiveUpWithFailure();
+
+    expectRecovery();
+}
+
+// A refused start for which the bus shows no failure clears the memory as well: a failure that shows up while the
+// bus stays taken is new, reported at once
+TEST_F(TeraRangerEvoAsync, RefusedStartWithoutErrorClearsTheReportedFailure)
+{
+    failRead();
+    fakeRecordedFailure = false;                // the bus no longer shows it
+
+    fakeBusTaken = true;
+    refusedCalls(FEW_CALLS);
+
+    fakeRecordedFailure = true;                 // the bus driver gives up on the held bus
+    expectGiveUpWithFailure();
+}
+
+// Sensor gone for good: its transfers keep failing and the bus keeps showing the failure. A failed trigger is reported
+// every period, however recently the failure was reported before, and no read follows a trigger that did not go out.
+TEST_F(TeraRangerEvoAsync, UnpluggedSensorIsReportedEveryPeriodAndNeverRead)
+{
+    failRead();
+    ASSERT_TRUE(fakeRecordedFailure);
+    started.clear();
+
+    for (int period = 0; period < UNPLUGGED_PERIODS; period++) {
+        SCOPED_TRACE(period);
+        dev.update(&dev);                       // the trigger goes out ...
+        ASSERT_EQ(1u, started.size());
+        EXPECT_TRUE(triggerTransfer == started.back());
+        EXPECT_TRUE(dev.updatePending);
+        failNextTransfer();                     // ... and fails
+        started.clear();
+    }
+
+    fakeRecordedFailure = false;                // the sensor is back
+    runPeriod();                                // trigger, no read
+    ASSERT_EQ(1u, started.size());
+    EXPECT_TRUE(triggerTransfer == started[0]);
+    EXPECT_EQ(RANGEFINDER_NO_NEW_DATA, dev.read(&dev));
+
+    setRangeMm(2000);
+    runPeriod();
+    ASSERT_EQ(3u, started.size());
+    EXPECT_TRUE(readTransfer == started[1]);
     EXPECT_EQ(200, dev.read(&dev));
 }
 

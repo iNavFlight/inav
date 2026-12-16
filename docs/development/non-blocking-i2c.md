@@ -187,22 +187,29 @@ exactly as before.
 
 Converted so far:
 
-* **TeraRanger Evo**: two transfers per sample, same cadence as before, one
-  sample per 70 ms task period. The regular update starts the read of the
-  three-byte frame of the reading triggered one period ago and sets
-  `updatePending`. The call 1 ms later checks the CRC, publishes the range
-  and starts the one-byte trigger of the next reading; it clears
-  `updatePending`, since the sensor has the whole period to measure, and the
-  next regular update picks the trigger's outcome up before it reads. A
-  reading is handed out by `read()` once. A start refused because another
-  device holds the bus is retried on the next call with the same step; the
-  driver asks `busIsBusy()` first, so a bus that the I2C driver gave up on
-  (see the held bus above) ends as a failed transfer instead of being
-  retried for ever. A failed transfer (NACK, bus error) reports
-  `RANGEFINDER_HARDWARE_FAILURE` and the cycle starts over with a trigger on
-  the next period, whichever of the two transfers failed: after a trigger
-  the sensor did not take, a read would return the previous reading as a new
-  one. Detection and the first trigger in the initialisation stay blocking.
+* **TeraRanger Evo**: two transfers per sample, one sample per 70 ms task
+  period plus the two short calls (about 72 ms). The regular update starts
+  the read of the three-byte frame of the reading triggered one period ago
+  and sets `updatePending`. The call 1 ms later checks the CRC, publishes
+  the range and starts the one-byte trigger of the next reading. One more
+  short call picks the trigger's outcome up and clears `updatePending`: the
+  sensor needs about 500 us from the end of the trigger, so the read is
+  never started by the call that sees the trigger end, it waits for the next
+  regular update. A reading is handed out by `read()` once. A start refused
+  because another device holds the bus is retried on the next short call
+  with the same step, for as long as the bus shows no failure. The driver
+  asks `busIsBusy()` before every retry, so a bus that the I2C driver gave
+  up on (see the held bus above) ends as a failed transfer. A failed
+  transfer (NACK, bus error) reports `RANGEFINDER_HARDWARE_FAILURE` and the
+  cycle starts over with a trigger on the next period, whichever of the two
+  transfers failed: after a trigger the sensor did not take, a read would
+  return the previous reading as a new one. While the start after a failure
+  is refused, `busIsBusy()` still shows that same failure: the driver
+  retries on the short calls without reporting it again, so other traffic
+  on the bus costs no sample period. After three refused starts it reports
+  the failure once more and waits for the next regular period, so a bus
+  that stays held gives one failure per period. Detection and the first
+  trigger in the initialisation stay blocking.
 
 ## Converting a driver
 

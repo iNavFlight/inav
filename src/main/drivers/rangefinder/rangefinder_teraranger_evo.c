@@ -62,9 +62,10 @@
 #define TERARANGER_EVO_FRAME_SIZE                     3      // distance MSB, distance LSB, CRC8
 
 typedef enum {
-    MEASUREMENT_TRIGGER,    // ask the sensor for the next reading
-    MEASUREMENT_READ,       // fetch the frame of the reading triggered one task period ago
-    MEASUREMENT_PARSE,      // the frame is in the buffer
+    MEASUREMENT_TRIGGER,        // ask the sensor for the next reading
+    MEASUREMENT_TRIGGER_SENT,   // the trigger is on the bus, the reading is ready about 500us after its end
+    MEASUREMENT_READ,           // fetch the frame of the reading triggered one task period ago
+    MEASUREMENT_PARSE,          // the frame is in the buffer
 } measurementStep_e;
 
 static struct {
@@ -72,17 +73,19 @@ static struct {
     uint8_t             dataBuff[TERARANGER_EVO_FRAME_SIZE];
     measurementStep_e   step;
     bool                transferPending;            // a transfer of this driver is on the bus
-    bool                startRefused;               // the bus refused a start, the next update asks the bus why
+    bool                failureReported;            // the failure the bus shows for this device was handed out already
+    uint8_t             refusedStarts;              // starts the bus refused in a row, counted up to RANGEFINDER_TERA_EVO_START_RETRIES
 } teraRangerEvo = {
     .teraRangerMeasurementCm = RANGEFINDER_NO_NEW_DATA,
     .dataBuff = { 0 },
     .step = MEASUREMENT_READ,
     .transferPending = false,
-    .startRefused = false,
+    .failureReported = false,
+    .refusedStarts = 0,
 };
 
 static void teraRangerInit(rangefinderDev_t *rangefinder){
-    // The first update reads this reading one task period later
+    // The first update reads the reading triggered here
     busWrite(rangefinder->busDev, TERARANGER_EVO_I2C_REGISTRY_TRIGGER_READING, 0x00);
 }
 
@@ -119,37 +122,50 @@ static void parseFrame(void){
     teraRangerEvo.teraRangerMeasurementCm = MILLIMETERS_TO_CENTIMETERS(teraRangerMeasurementMM);
 }
 
+// An accepted start moves the cycle on, a refused one is counted and retried by the next update. The count stops at
+// the bound: contention with no failure shown can last any number of calls
+static void noteStartResult(bool accepted, measurementStep_e nextStep){
+    if (accepted) {
+        teraRangerEvo.transferPending = true;
+        teraRangerEvo.refusedStarts = 0;
+        teraRangerEvo.step = nextStep;
+    } else if (teraRangerEvo.refusedStarts < RANGEFINDER_TERA_EVO_START_RETRIES) {
+        teraRangerEvo.refusedStarts++;
+    }
+}
+
 // Advances the measurement cycle by one bus transfer at most.
 // Returns true when it wants to be called again shortly, false when the regular task period is soon enough.
 static bool measurementStep(busDevice_t * busDev){
-    // A refused start is asked about as well: the bus driver that gave up on a held bus records the failure for this
-    // device, and busIsBusy() is the only place it shows. Plain contention reports no error and the start is retried.
-    if (teraRangerEvo.transferPending || teraRangerEvo.startRefused) {
+    // A refused start is asked about as well: the bus driver may have recorded a failure for this device (a held bus).
+    // A failure that still shows from an earlier transfer is not a new one, the start is retried on the short calls.
+    if (teraRangerEvo.transferPending || teraRangerEvo.refusedStarts > 0) {
         bool busError = false;
 
         if (busIsBusy(busDev, &busError)) {
             return true;
         }
 
+        const bool newFailure = busError && (teraRangerEvo.transferPending || !teraRangerEvo.failureReported);
+        // A start still refused after the short retries keeps the failure reported once per regular period
+        const bool retriesSpent = busError && teraRangerEvo.refusedStarts >= RANGEFINDER_TERA_EVO_START_RETRIES;
         teraRangerEvo.transferPending = false;
-        teraRangerEvo.startRefused = false;
+        teraRangerEvo.failureReported = busError;
 
-        if (busError) {
+        if (newFailure || retriesSpent) {
             // The sensor may not have taken the trigger: ask for a new reading on the next regular period
             teraRangerEvo.teraRangerMeasurementCm = RANGEFINDER_HARDWARE_FAILURE;
             teraRangerEvo.step = MEASUREMENT_TRIGGER;
+            teraRangerEvo.refusedStarts = 0;
             return false;
         }
     }
 
     switch (teraRangerEvo.step) {
         case MEASUREMENT_READ:
-            if (busReadBufStart(busDev, TERARANGER_EVO_I2C_REGISTRY_TRIGGER_READING, teraRangerEvo.dataBuff, TERARANGER_EVO_FRAME_SIZE)) {
-                teraRangerEvo.transferPending = true;
-                teraRangerEvo.step = MEASUREMENT_PARSE;
-            } else {
-                teraRangerEvo.startRefused = true;
-            }
+            noteStartResult(
+                busReadBufStart(busDev, TERARANGER_EVO_I2C_REGISTRY_TRIGGER_READING, teraRangerEvo.dataBuff, TERARANGER_EVO_FRAME_SIZE),
+                MEASUREMENT_PARSE);
             return true;
 
         case MEASUREMENT_PARSE:
@@ -158,14 +174,14 @@ static bool measurementStep(busDevice_t * busDev){
             FALLTHROUGH;
 
         case MEASUREMENT_TRIGGER:
-            if (busWriteStart(busDev, TERARANGER_EVO_I2C_REGISTRY_TRIGGER_READING, 0x00)) {
-                // The sensor needs about 500us for a reading: the write is picked up by the next regular update, which then reads
-                teraRangerEvo.transferPending = true;
-                teraRangerEvo.step = MEASUREMENT_READ;
-                return false;
-            }
-            teraRangerEvo.startRefused = true;
+            noteStartResult(busWriteStart(busDev, TERARANGER_EVO_I2C_REGISTRY_TRIGGER_READING, 0x00), MEASUREMENT_TRIGGER_SENT);
             return true;
+
+        case MEASUREMENT_TRIGGER_SENT:
+            // The read waits for the next regular update: started by the call that sees the trigger end, it could
+            // reach the sensor before the reading is ready
+            teraRangerEvo.step = MEASUREMENT_READ;
+            return false;
     }
 
     return false;
