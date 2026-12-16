@@ -138,9 +138,6 @@
 #define PG_DRONECAN_DNA_SERVER 1047     // Separate PG so we don't wipe user settings if the allocation table changes
 #ifdef USE_MZTC
 #define PG_MZTC_CAMERA_CONFIG 1048
-#define PG_INAV_END PG_MZTC_CAMERA_CONFIG
-#else
-#define PG_INAV_END PG_DRONECAN_DNA_SERVER
 #endif
 #define PG_SERIAL_PAD_CONFIG 1050
 #define PG_INAV_END PG_SERIAL_PAD_CONFIG
