@@ -84,6 +84,8 @@ Each servo mixing rule has the following parameters:
 | 28 | Stabilized YAW-          | Clipped between -1000 and 0 |
 | 29 | FIXED-VALUE (MAX)        | Fixed percentage of total range |
 
+The + and - inputs allow different weights for each direction, e.g. for aileron differential. Servo autotrim adjusts servos that use both directions of an axis. A servo that deflects to one side only (e.g. a spoiler) keeps its midpoint.
+
 The `smix reset` command removes all the existing motor mixing rules.
 
 The `smix` command is used to list, create or modify rules. To list the currently defined rules run the `smix` command without parameters.
