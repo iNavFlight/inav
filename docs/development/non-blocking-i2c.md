@@ -3,8 +3,8 @@
 How a driver starts an I2C transfer without waiting for it, how the platform
 drivers carry it to the end, and what happens when it fails. This document
 covers the bus layer, the barometer and the compass, the first sensors
-converted to it. The other sensor layers (pitot, rangefinder) follow in
-later changes.
+converted to it, and the VL53L0X rangefinder. The pitot and the other
+rangefinders follow in later changes.
 
 ## Why
 
@@ -174,11 +174,54 @@ byte is read first; the six data bytes only when `DRDY` confirms a fresh
 sample, otherwise `read()` reports the miss as before. A sample costs three
 task runs about 1 ms apart, then the task sleeps for the rest of the period.
 
+## Rangefinder (`sensors/rangefinder.c`, `drivers/rangefinder/rangefinder.h`)
+
+A rangefinder driver keeps its whole measurement cycle in `update()`. A
+driver that works with non-blocking transfers sets `updatePending` in its
+`rangefinderDev_t` while it is in the middle of one; `rangefinderUpdate()`
+then asks the scheduler for the next call after 1 ms
+(`RANGEFINDER_UPDATE_RETRY_US`) instead of the driver's `delayMs`. `read()`
+returns `RANGEFINDER_NO_NEW_DATA` on those runs, so the position estimator is
+fed only when a new range arrived. Drivers that never set the flag run
+exactly as before.
+
+Converted so far:
+
+* **VL53L0X**: single-shot mode, one transfer per `update()` call. The nine
+  register writes that start a measurement go out one per call, followed by
+  a read of `SYSRANGE_START` and of the interrupt status. The write before
+  the last one clears the interrupt: a result left latched by a cycle that
+  ended in a bus error or a timeout is never taken for the result of the
+  new shot. While the sensor
+  is still measuring the driver clears `updatePending` and asks again at the
+  regular 33 ms period, as before; once the status reports a result it reads
+  the two range bytes. The next measurement is started right after that, in
+  the same burst of calls, so the regular period that follows is the time the
+  sensor needs to measure and not an idle wait. A start refused because
+  another device holds the bus is retried on the next call with the same
+  step; the driver asks `busIsBusy()` first, so a bus that the I2C driver
+  gave up on (see the held bus above) ends as a failed transfer instead of
+  being retried for ever. A failed transfer (NACK, bus error) reports
+  `RANGEFINDER_HARDWARE_FAILURE` and starts the cycle over on the next
+  period. A measurement that is not ready within 100 ms is started again.
+  Detection and the initialisation with its reference calibrations stay
+  blocking.
+
+  Note the cadence: the blocking cycle spent at least three task periods on
+  a sample (start, wait, read), about 100 ms. Now a cycle is one burst of
+  about 12 ms (read the result, start the next measurement) and one
+  regular period, about 45 ms in total: 22 samples per second on the bench.
+
 ## Converting a driver
 
 1. Replace the bus access in the periodic measurement path with a static
    buffer and a `busReadBufStart()` / `busWriteStart()` call. Return "busy"
    to the caller when the start call refuses, and try again on the next run.
+   A refused start says only "not now": before the retry ask
+   `busIsBusy(dev, &error)` as well. It reports no error while another
+   device merely has the bus, and the failure the I2C driver recorded for
+   this device once it gave up on a held bus. A driver that skips the
+   question retries for ever and never reports the sensor as failed.
 2. Pick up the result on a later run: `busIsBusy(dev, &error)` is `false`
    once the transfer is over, `error` says whether the buffer is valid.
 3. Keep the parse step free of bus access.

@@ -209,7 +209,7 @@
 #define setTimeout(timeout)                 {timeoutValueMs = timeout;}
 #define getTimeout()                        (timeoutValueMs)
 #define startTimeout()                      (timeoutStartMs = millis())
-#define checkTimeoutExpired()               (timeoutValueMs > 0 && ((uint16_t)millis() - timeoutStartMs) > timeoutValueMs)
+#define checkTimeoutExpired()               (timeoutValueMs > 0 && (millis() - timeoutStartMs) > timeoutValueMs)
 #define decodeVcselPeriod(reg_val)          (((reg_val) + 1) << 1)
 #define encodeVcselPeriod(period_pclks)     (((period_pclks) >> 1) - 1)
 #define calcMacroPeriod(vcsel_period_pclks) ((((uint32_t)2304 * (vcsel_period_pclks) * 1655) + 500) / 1000)
@@ -220,9 +220,10 @@ typedef enum {
 } vcselPeriodType_e;
 
 typedef enum {
-    MEASUREMENT_START,
-    MEASUREMENT_WAIT,
-    MEASUREMENT_READ,
+    MEASUREMENT_START,          // write the start sequence, one register per call; it clears the interrupt of the previous shot
+    MEASUREMENT_WAIT,           // wait for SYSRANGE_START to clear
+    MEASUREMENT_READ_STATUS,    // wait for the interrupt status to report a result
+    MEASUREMENT_READ_RESULT,    // fetch the range
 } measurementSteps_e;
 
 typedef struct {
@@ -253,6 +254,35 @@ static uint32_t measurementTimingBudgetUs;
 static timeMs_t timeoutStartMs = 0;
 static timeMs_t timeoutValueMs = 0;
 static measurementSteps_e measSteps = MEASUREMENT_START;
+
+// Register writes that start a single measurement, issued one per update. Entry 3 carries the stop variable.
+static const struct {
+    uint8_t reg;
+    uint8_t value;
+} startSequence[] = {
+    { 0x80, 0x01 },
+    { 0xFF, 0x01 },
+    { 0x00, 0x00 },
+    { 0x91, 0x00 },     // stopVariable
+    { 0x00, 0x01 },
+    { 0xFF, 0x00 },
+    { 0x80, 0x00 },
+    // Every start clears the interrupt itself: a result left latched by a cycle that ended in a bus error
+    // or a timeout would otherwise pass for the result of the new shot. The page is 0 again at this point.
+    { VL53L0X_REG_SYSTEM_INTERRUPT_CLEAR, 0x01 },
+    { VL53L0X_REG_SYSRANGE_START, 0x01 },
+};
+#define START_SEQUENCE_STOP_VARIABLE_INDEX  3
+
+// State of the non-blocking measurement cycle
+static bool transferPending = false;    // a transfer of the current step is on the bus
+static bool stepIssued = false;         // the current step started its transfer, the next update evaluates it
+static bool startRefused = false;       // the bus refused the start of the current step, the next update asks the bus why
+static uint8_t startIndex = 0;          // next entry of startSequence to write
+
+// Targets of the non-blocking reads, filled by the bus driver in the background
+static uint8_t regByte;
+static uint8_t rangeResult[2];
 
 static uint8_t readReg(busDevice_t * busDev, uint8_t reg)
 {
@@ -805,6 +835,12 @@ static void vl53l0x_Init(rangefinderDev_t * rangefinder)
     uint8_t byte;
     isInitialized = false;
 
+    measSteps = MEASUREMENT_START;
+    transferPending = false;
+    stepIssued = false;
+    startRefused = false;
+    startIndex = 0;
+
     // During init set timeout to a higher value
     setTimeout(500);
 
@@ -1019,113 +1055,122 @@ static void vl53l0x_Init(rangefinderDev_t * rangefinder)
     isInitialized = true;
 }
 
-void vl53l0x_Update(rangefinderDev_t * rangefinder)
+// Advances the measurement cycle by one bus transfer at most.
+// Returns true when it wants to be called again shortly, false when the regular task period is soon enough.
+static bool measurementStep(busDevice_t * busDev)
 {
     if (!isInitialized) {
-        return;
+        return false;
     }
 
-#if 1   // SINGLE MEASUREMENT MODE
+    // A refused start is asked about as well: the bus driver that gave up on a held bus records the failure for this
+    // device, and busIsBusy() is the only place it shows. Plain contention reports no error and the start is retried.
+    if (transferPending || startRefused) {
+        bool busError = false;
+
+        if (busIsBusy(busDev, &busError)) {
+            return true;
+        }
+
+        transferPending = false;
+        startRefused = false;
+        isResponding = !busError;
+
+        if (busError) {
+            // Start the cycle over on the next regular period
+            measSteps = MEASUREMENT_START;
+            startIndex = 0;
+            stepIssued = false;
+            return false;
+        }
+    }
+
+    // SINGLE MEASUREMENT MODE
     switch (measSteps) {
         case MEASUREMENT_START:
             // Initiate new measurement
-            writeReg(rangefinder->busDev, 0x80, 0x01);
-            writeReg(rangefinder->busDev, 0xFF, 0x01);
-            writeReg(rangefinder->busDev, 0x00, 0x00);
-            writeReg(rangefinder->busDev, 0x91, stopVariable);
-            writeReg(rangefinder->busDev, 0x00, 0x01);
-            writeReg(rangefinder->busDev, 0xFF, 0x00);
-            writeReg(rangefinder->busDev, 0x80, 0x00);
-            writeReg(rangefinder->busDev, VL53L0X_REG_SYSRANGE_START, 0x01);
+            if (startIndex < ARRAYLEN(startSequence)) {
+                const uint8_t value = (startIndex == START_SEQUENCE_STOP_VARIABLE_INDEX) ? stopVariable : startSequence[startIndex].value;
 
+                if (busWriteStart(busDev, startSequence[startIndex].reg, value)) {
+                    startIndex++;
+                    transferPending = true;
+                } else {
+                    startRefused = true;
+                }
+                return true;
+            }
+
+            startIndex = 0;
             startTimeout();
             measSteps = MEASUREMENT_WAIT;
-            break;
+            FALLTHROUGH;
 
         case MEASUREMENT_WAIT:
-            // Wait for data and read the measurement
-            if (readReg(rangefinder->busDev, VL53L0X_REG_SYSRANGE_START) & 0x01) {
+            // Wait for the measurement to start
+            if (!stepIssued) {
+                transferPending = busReadBufStart(busDev, VL53L0X_REG_SYSRANGE_START, &regByte, 1);
+                stepIssued = transferPending;
+                startRefused = !transferPending;
+                return true;
+            }
+            stepIssued = false;
+
+            if (regByte & 0x01) {
                 if (checkTimeoutExpired()) {
                     lastMeasurementCm = RANGEFINDER_OUT_OF_RANGE;
                     measSteps = MEASUREMENT_START;
                 }
+                return false;   // ask again on the next regular period
             }
-            else {
-                startTimeout();
-                measSteps = MEASUREMENT_READ;
-            }
-            break;
-
-        case MEASUREMENT_READ:
-            if ((readReg(rangefinder->busDev, VL53L0X_REG_RESULT_INTERRUPT_STATUS) & 0x07) == 0) {
-                if (checkTimeoutExpired()) {
-                    lastMeasurementCm = RANGEFINDER_OUT_OF_RANGE;
-                    measSteps = MEASUREMENT_START;
-                }
-            }
-            else {
-                // assumptions: Linearity Corrective Gain is 1000 (default);
-                uint16_t raw = readReg16(rangefinder->busDev, VL53L0X_REG_RESULT_RANGE_STATUS + 10);
-                writeReg(rangefinder->busDev, VL53L0X_REG_SYSTEM_INTERRUPT_CLEAR, 0x01);
-
-                lastMeasurementCm = raw / 10;
-                lastMeasurementIsNew = true;
-                measSteps = MEASUREMENT_START;
-            }
-            break;
-    }
-#else   // CONTINUOUS MEASUREMENT MODE
-    switch (measSteps) {
-        case MEASUREMENT_START:
-            // Initiate new measurement
-            writeReg(rangefinder->busDev, 0x80, 0x01);
-            writeReg(rangefinder->busDev, 0xFF, 0x01);
-            writeReg(rangefinder->busDev, 0x00, 0x00);
-            writeReg(rangefinder->busDev, 0x91, stopVariable);
-            writeReg(rangefinder->busDev, 0x00, 0x01);
-            writeReg(rangefinder->busDev, 0xFF, 0x00);
-            writeReg(rangefinder->busDev, 0x80, 0x00);
-
-            uint16_t osc_calibrate_val = readReg16(VL53L0X_REG_OSC_CALIBRATE_VAL);
-
-            if (osc_calibrate_val != 0) {
-                writeReg32(rangefinder->busDev, VL53L0X_REG_SYSTEM_INTERMEASUREMENT_PERIOD, 50 * osc_calibrate_val);
-            }
-            else {
-                writeReg32(rangefinder->busDev, VL53L0X_REG_SYSTEM_INTERMEASUREMENT_PERIOD, 50);
-            }
-
-            writeReg(rangefinder->busDev, VL53L0X_REG_SYSRANGE_START, 0x02); // VL53L0X_REG_SYSRANGE_MODE_BACKTOBACK
 
             startTimeout();
-            measSteps = MEASUREMENT_READ;
-            break;
+            measSteps = MEASUREMENT_READ_STATUS;
+            FALLTHROUGH;
 
-        case MEASUREMENT_READ:
-        default:
-            if ((readReg(rangefinder->busDev, VL53L0X_REG_RESULT_INTERRUPT_STATUS) & 0x07) == 0) {
+        case MEASUREMENT_READ_STATUS:
+            // Wait for data
+            if (!stepIssued) {
+                transferPending = busReadBufStart(busDev, VL53L0X_REG_RESULT_INTERRUPT_STATUS, &regByte, 1);
+                stepIssued = transferPending;
+                startRefused = !transferPending;
+                return true;
+            }
+            stepIssued = false;
+
+            if ((regByte & 0x07) == 0) {
                 if (checkTimeoutExpired()) {
                     lastMeasurementCm = RANGEFINDER_OUT_OF_RANGE;
-
-                    // Restart timeout
-                    startTimeout();
-                    measSteps = MEASUREMENT_READ;
+                    measSteps = MEASUREMENT_START;
                 }
+                return false;   // ask again on the next regular period
             }
-            else {
-                // assumptions: Linearity Corrective Gain is 1000 (default);
-                uint16_t raw = readReg16(rangefinder->busDev, VL53L0X_REG_RESULT_RANGE_STATUS + 10);
-                writeReg(rangefinder->busDev, VL53L0X_REG_SYSTEM_INTERRUPT_CLEAR, 0x01);
 
-                lastMeasurementCm = raw / 10;
+            measSteps = MEASUREMENT_READ_RESULT;
+            FALLTHROUGH;
 
-                // Restart timeout
-                startTimeout();
-                measSteps = MEASUREMENT_READ;
+        case MEASUREMENT_READ_RESULT:
+            if (!stepIssued) {
+                transferPending = busReadBufStart(busDev, VL53L0X_REG_RESULT_RANGE_STATUS + 10, rangeResult, sizeof(rangeResult));
+                stepIssued = transferPending;
+                startRefused = !transferPending;
+                return true;
             }
-            break;
+            stepIssued = false;
+
+            // assumptions: Linearity Corrective Gain is 1000 (default);
+            lastMeasurementCm = (((uint16_t)rangeResult[0] << 8) | rangeResult[1]) / 10;
+            lastMeasurementIsNew = true;
+            measSteps = MEASUREMENT_START;
+            return true;    // start the next measurement right away, the regular period then covers its duration
     }
-#endif
+
+    return false;
+}
+
+void vl53l0x_Update(rangefinderDev_t * rangefinder)
+{
+    rangefinder->updatePending = measurementStep(rangefinder->busDev);
 }
 
 int32_t vl53l0x_GetDistance(rangefinderDev_t *dev)

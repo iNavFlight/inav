@@ -27,6 +27,9 @@
 
 struct rangefinderDev_s;
 
+// Delay until the next update() call while a driver reports updatePending
+#define RANGEFINDER_UPDATE_RETRY_US     1000
+
 typedef void (*rangefinderOpInitFuncPtr)(struct rangefinderDev_s * dev);
 typedef void (*rangefinderOpStartFuncPtr)(struct rangefinderDev_s * dev);
 typedef int32_t (*rangefinderOpReadFuncPtr)(struct rangefinderDev_s * dev);
@@ -35,6 +38,7 @@ typedef struct rangefinderDev_s {
     busDevice_t * busDev;           // Device on a bus (if applicable)
 
     timeMs_t delayMs;
+    bool updatePending;             // set by a driver that is in the middle of a non-blocking bus transfer: update() is called again after RANGEFINDER_UPDATE_RETRY_US instead of delayMs
     int16_t maxRangeCm;
 
     // these are full detection cone angles, maximum tilt is half of this
