@@ -198,8 +198,8 @@ void rpmFilterUpdateTask(timeUs_t currentTimeUs)
     {
         float motorFrequency;
 #ifdef USE_DSHOT_BIDIR
-        if (isDshotTelemetryActive()) {
-            motorFrequency = getMotorFrequencyHz(i);
+        if (dshotTelemetryIsActive()) {
+            motorFrequency = dshotTelemetryGetFrequencyHz(i);
         } else
 #endif
         {

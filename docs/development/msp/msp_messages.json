@@ -9814,7 +9814,7 @@
                 "repeating": "getMotorCount()"
             },
             "variable_len": "getMotorCount()",
-            "notes": "Requires `USE_ESC_SENSOR` or `USE_DSHOT_BIDIR`. 7 bytes per motor, `getMotorCount()` entries. Source follows the RPM filter: bidirectional DSHOT when `isDshotTelemetryActive()`, serial ESC telemetry otherwise. The frame statistics come from fixed back-to-back windows of `ESC_FRAME_WINDOW_MS` (1 s), so they change once per window. A counted reply fails when it does not pass CRC/GCR decoding or (serial) times out. Bidirectional DSHOT counts only replies that were at least partly captured, as Betaflight does, since an ESC may skip replies when busy; an ESC that never replies therefore reports 255 / 0, the same as a source without frame counting (SRXL2).",
+            "notes": "Requires `USE_ESC_SENSOR` or `USE_DSHOT_BIDIR`. 7 bytes per motor, `getMotorCount()` entries. Source follows the RPM filter: bidirectional DSHOT when `dshotTelemetryIsActive()`, serial ESC telemetry otherwise. The frame statistics come from fixed back-to-back windows of `ESC_FRAME_WINDOW_MS` (1 s), so they change once per window. A counted reply fails when it does not pass CRC/GCR decoding or (serial) times out. Bidirectional DSHOT counts only replies that were at least partly captured, as Betaflight does, since an ESC may skip replies when busy; an ESC that never replies therefore reports 255 / 0, the same as a source without frame counting (SRXL2).",
             "description": "Retrieves the RPM and telemetry link quality reported by each ESC."
         },
         "MSP2_INAV_ESC_TELEM": {

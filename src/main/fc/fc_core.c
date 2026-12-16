@@ -599,7 +599,7 @@ bool emergInflightRearmEnabled(void)
 // so ask on every arm, while the motors are still stopped and the ESC accepts commands
 static void requestDshotExtendedTelemetry(void)
 {
-    if (isDshotTelemetryActive() && motorConfig()->useDshotEdt) {
+    if (dshotTelemetryIsActive() && motorConfig()->useDshotEdt) {
         sendDShotCommand(DSHOT_CMD_EXTENDED_TELEMETRY_ENABLE);
     }
 }

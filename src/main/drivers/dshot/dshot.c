@@ -65,46 +65,58 @@
 
 #include "sensors/esc_sensor.h"
 
-/* Timer clock per DSHOT rate: DSHOT_MOTOR_BITLENGTH (20) ticks make one bit, so
- * 12 MHz / 20 = 600 kbit/s. */
+// Timer clock per DSHOT rate: DSHOT_MOTOR_BITLENGTH (20) ticks make one bit, so
+// 12 MHz / 20 = 600 kbit/s.
 #define MOTOR_DSHOT600_HZ     12000000
 #define MOTOR_DSHOT300_HZ     6000000
 #define MOTOR_DSHOT150_HZ     3000000
-/* Fastest rate INAV supports; static buffers that depend on the bit period (keep-alive
- * buffer) are sized from it, so update this when a faster rate is added. */
+// Fastest rate INAV supports; static buffers that depend on the bit period (keep-alive
+// buffer) are sized from it, so update this when a faster rate is added.
 #define MOTOR_DSHOT_FASTEST_HZ MOTOR_DSHOT600_HZ
 
 #define DSHOT_MOTOR_BIT_0       7
 #define DSHOT_MOTOR_BIT_1       14
 #define DSHOT_MOTOR_BITLENGTH   20
 
-#define DSHOT_DMA_BUFFER_SIZE   18 /* resolution + frame reset (2us) */
+#define DSHOT_DMA_BUFFER_SIZE   18 // resolution + frame reset (2us)
 #define MAX_DMA_TIMERS          8
 
 #ifdef USE_DSHOT_BIDIR_TIMER
-/* Telemetry reply window, measured from the frame start: the 18-slot frame, then the ESC's
- * ~30 us turnaround and its 21-bit GCR reply at 5/4 of the DSHOT bit rate (17 slots).
- * DSHOT_TELEMETRY_DEADTIME_US covers the turnaround plus margin for ESC timing variation. */
+// The GCR reply runs at 5/4 of the DSHOT bit rate: timer ticks per reply bit, and the
+// reply's length in DSHOT bit slots, rounded up
+#define DSHOT_TELEMETRY_BIT_TICKS       (DSHOT_MOTOR_BITLENGTH * 4 / 5)
+#define DSHOT_TELEMETRY_REPLY_SLOTS     ((DSHOT_TELEMETRY_GCR_BITS * 4 + 4) / 5)
+// Telemetry reply window, measured from the frame start: the frame, then the ESC's ~30 us
+// turnaround and its reply. DSHOT_TELEMETRY_DEADTIME_US covers the turnaround plus margin
+// for ESC timing variation.
 #define DSHOT_TELEMETRY_DEADTIME_US     45
-#define DSHOT_TELEMETRY_WINDOW_SLOTS    (DSHOT_DMA_BUFFER_SIZE + 17)
+#define DSHOT_TELEMETRY_WINDOW_SLOTS    (DSHOT_DMA_BUFFER_SIZE + DSHOT_TELEMETRY_REPLY_SLOTS)
+// Bounds on waiting for a DMA stream's EN bit to read 0 before its registers are rewritten.
+// In the completion interrupt the transfer has already ended and only the flag/EN ordering
+// is covered; before the next frame a capture may still be draining.
+#define DSHOT_DMA_STOP_SPIN_LIMIT_ISR   1000
+#define DSHOT_DMA_STOP_SPIN_LIMIT       10000
+// Edges of one reply: fewer is no reply at all, and the capture buffer holds the most
+#define MIN_GCR_EDGES           7
+#define MAX_GCR_EDGES           22
 #define GCR_TELEMETRY_INPUT_LEN MAX_GCR_EDGES
-/* A bidir motor captures the GCR edges of the ESC reply into the same buffer it sends the
- * frame from, so the buffer is sized for the larger of the two */
+// A bidir motor captures the GCR edges of the ESC reply into the same buffer it sends the
+// frame from, so the buffer is sized for the larger of the two
 #define DSHOT_PORT_DMA_BUFFER_SIZE GCR_TELEMETRY_INPUT_LEN
 #else
 #define DSHOT_PORT_DMA_BUFFER_SIZE DSHOT_DMA_BUFFER_SIZE
 #endif
 
-/* Keep-alive frame replayed by circular DMA while the CPU is stalled by a flash write:
- * 16 data bits followed by an idle (line low) gap of DSHOT_KEEPALIVE_GAP_US.
- * One DMA slot is one DSHOT bit period, so the gap needs gapUs * dshotHz / bitLength slots. */
+// Keep-alive frame replayed by circular DMA while the CPU is stalled by a flash write:
+// 16 data bits followed by an idle (line low) gap of DSHOT_KEEPALIVE_GAP_US.
+// One DMA slot is one DSHOT bit period, so the gap needs gapUs * dshotHz / bitLength slots.
 #define DSHOT_KEEPALIVE_GAP_US      40
 #define DSHOT_KEEPALIVE_SLOTS(dshotHz)  (16 + (DSHOT_KEEPALIVE_GAP_US * ((dshotHz) / 1000000) + DSHOT_MOTOR_BITLENGTH - 1) / DSHOT_MOTOR_BITLENGTH)
-/* The buffer is static, so it is sized for the fastest rate: the shorter the bit period,
- * the more slots a 40 us gap needs (40 slots at DSHOT600, 28 at DSHOT300, 22 at DSHOT150).
- * Only DSHOT_KEEPALIVE_SLOTS(actual rate) slots are used at run time. */
+// The buffer is static, so it is sized for the fastest rate: the shorter the bit period,
+// the more slots a 40 us gap needs (40 slots at DSHOT600, 28 at DSHOT300, 22 at DSHOT150).
+// Only DSHOT_KEEPALIVE_SLOTS(actual rate) slots are used at run time.
 #define DSHOT_KEEPALIVE_BUFFER_SIZE     DSHOT_KEEPALIVE_SLOTS(MOTOR_DSHOT_FASTEST_HZ)
-/* Bound for the waits at the keep-alive transitions: two keep-alive cycles at DSHOT150 */
+// Bound for the waits at the keep-alive transitions: two keep-alive cycles at DSHOT150
 #define DSHOT_KEEPALIVE_WAIT_TIMEOUT_US 400
 
 #define DSHOT_COMMAND_DELAY_US 1000
@@ -158,12 +170,15 @@ static timeUs_t dshotLastUpdateUs;
 static timeUs_t lastCommandSent = 0;
 static timeUs_t commandPostDelay = 0;
 #ifdef USE_DSHOT_BIDIR_TIMER
-static bool dshotTelemetryPending = false;
-/* One stamp for the whole frame, taken in the main loop just before the frames start, so
- * the completion ISR has no clock to read. Turning a motor back to output resets the
- * counter and period of its timer, which every other motor on that timer shares, so no
- * motor may switch back while a sibling could still be capturing: the reply window is
- * therefore waited out once, for all motors, before any of them is touched */
+// A frame is out and its replies are not decoded yet. Set in the main loop when the frame
+// starts, so no further frame can go out before the completion IRQs have even run; the IRQs
+// set it again for a motor that turns round while a decode is looping
+static volatile bool dshotTelemetryPending = false;
+// One stamp for the whole frame, taken in the main loop just before the frames start, so
+// the completion ISR has no clock to read. Turning a motor back to output resets the
+// counter and period of its timer, which every other motor on that timer shares, so no
+// motor may switch back while a sibling could still be capturing: the reply window is
+// therefore waited out once, for all motors, before any of them is touched
 static timeUs_t dshotTelemetryFrameStampUs = 0;
 static timeUs_t dshotTelemetryDeadtimeUs = 0;
 // DEBUG_ESC: cycle counter at the frame start, debug[motor] = cycles until its capture is armed
@@ -206,7 +221,7 @@ static uint16_t prepareDshotPacket(const uint16_t value, bool requestTelemetry)
         csum_data >>= 4;
     }
 #ifdef USE_DSHOT_BIDIR
-    if (useDshotTelemetry) {
+    if (dshotTelemetryIsActive()) {
         csum = ~csum;
     }
 #endif
@@ -317,16 +332,16 @@ static uint16_t dshotDecodeTelemetryPacket(const uint32_t buffer[], uint32_t cou
         int len;
         if (i < count) {
             const int diff = buffer[i] - oldValue;
-            if (bits >= 21) {
+            if (bits >= DSHOT_TELEMETRY_GCR_BITS) {
                 break;
             }
-            len = (diff + 8) / 16;
-            if (len < 1 || len > 21) {
+            len = (diff + DSHOT_TELEMETRY_BIT_TICKS / 2) / DSHOT_TELEMETRY_BIT_TICKS;
+            if (len < 1 || len > DSHOT_TELEMETRY_GCR_BITS) {
                 // Edges closer than half a GCR bit or further apart than a whole frame
                 return DSHOT_TELEMETRY_INVALID;
             }
         } else {
-            len = 21 - bits;
+            len = DSHOT_TELEMETRY_GCR_BITS - bits;
             if (len < 1) {
                 // All bits accounted for, no trailing run left to infer
                 break;
@@ -341,7 +356,7 @@ static uint16_t dshotDecodeTelemetryPacket(const uint32_t buffer[], uint32_t cou
         bits += len;
     }
 
-    if (bits != 21) {
+    if (bits != DSHOT_TELEMETRY_GCR_BITS) {
         return DSHOT_TELEMETRY_INVALID;
     }
 
@@ -352,7 +367,7 @@ static void dshotSetDirectionOutput(dshotMotor_t *motor)
 {
     // Bidirectional DSHOT is carried on inverted (idle-high) signalling - flip the
     // channel's normal polarity whenever telemetry is active, matching Betaflight.
-    const bool inverted = ((motor->tch->timHw->output & TIMER_OUTPUT_INVERTED) != 0) ^ useDshotTelemetry;
+    const bool inverted = ((motor->tch->timHw->output & TIMER_OUTPUT_INVERTED) != 0) ^ dshotTelemetryIsActive();
 
     // Telemetry input capture widens ARR to 0xffff (see dshotSetDirectionInput);
     // restore the DSHOT bit period now, bypassing the ARR preload shadow so it
@@ -384,7 +399,7 @@ static void dshotSetDirectionOutput(dshotMotor_t *motor)
     // cleared EN), so wait for EN to read 0 before touching CR, then clear all five event
     // flags: EN=1 is ignored while any of them is set (RM0433).
     DMA_Stream_TypeDef *stream = motor->tch->dma->ref;
-    for (uint32_t timeout = 10000; timeout && (stream->CR & DMA_SxCR_EN); timeout--) { }
+    for (uint32_t timeout = DSHOT_DMA_STOP_SPIN_LIMIT; timeout && (stream->CR & DMA_SxCR_EN); timeout--) { }
     DMA_CLEAR_FLAG(motor->tch->dma, DMA_IT_TCIF | DMA_IT_HTIF | DMA_IT_TEIF | DMA_IT_DMEIF | DMA_IT_FEIF);
     stream->CR = (stream->CR & ~(DMA_SxCR_DIR | DMA_SxCR_EN)) | DMA_SxCR_DIR_0;
     motor->telemetryInputActive = false;
@@ -401,7 +416,7 @@ FAST_CODE static void dshotSetDirectionInput(dshotMotor_t *motor)
     const dshotChannelRegs_t regs = dshotChannelRegs(motor);
 
     // Widen ARR so the free-running counter doesn't wrap every DSHOT bit period
-    // (20 ticks) while timing GCR edges, which span ~21 bits per telemetry frame.
+    // while timing the GCR edges, which span the whole reply.
     // ARPE is set, so this lands at the next update event, within one bit period.
     tim->ARR = 0xffff;
 
@@ -428,7 +443,7 @@ FAST_CODE static void dshotSetDirectionInput(dshotMotor_t *motor)
     // Stream to peripheral-to-memory: addresses, FIFO and request stay from the output frame.
     // Clear all five event flags first, EN=1 is ignored while any of them is set (RM0433).
     DMA_Stream_TypeDef *stream = tch->dma->ref;
-    for (uint32_t timeout = 1000; timeout && (stream->CR & DMA_SxCR_EN); timeout--) { }
+    for (uint32_t timeout = DSHOT_DMA_STOP_SPIN_LIMIT_ISR; timeout && (stream->CR & DMA_SxCR_EN); timeout--) { }
     DMA_CLEAR_FLAG(tch->dma, DMA_IT_TCIF | DMA_IT_HTIF | DMA_IT_TEIF | DMA_IT_DMEIF | DMA_IT_FEIF);
     const uint32_t cr = (stream->CR & ~(DMA_SxCR_DIR | DMA_SxCR_EN)) | DMA_SxCR_TCIE;
     stream->CR = cr;
@@ -491,7 +506,7 @@ FAST_CODE static void dshotDmaIrqHandler(DMA_t descriptor)
         dshotTelemetryPending = true;
 
         // DEBUG_ESC: debug[motor] = cycles from the frame start to this capture being armed
-        // (H7: /480 = us, F7: /216)
+        // (H7: /480 = us, F4: /168)
         if (debugMode == DEBUG_ESC && descriptor->userParam < DEBUG32_VALUE_COUNT) {
             debug[descriptor->userParam] = ticks() - dshotFrameStartCycles;
         }
@@ -501,7 +516,7 @@ FAST_CODE static void dshotDmaIrqHandler(DMA_t descriptor)
 }
 
 // DMA has already captured the telemetry waveform before this runs. Keep the
-// decode path out of the fast motor-update caller on constrained F7 targets.
+// decode path out of the fast motor-update caller, which is inlined into ITCM.
 static bool NOINLINE dshotDecodeTelemetry(void)
 {
     if (!dshotTelemetryPending) {
@@ -525,8 +540,7 @@ static bool NOINLINE dshotDecodeTelemetry(void)
             continue;
         }
 
-        uint32_t edges = 0;
-        edges = GCR_TELEMETRY_INPUT_LEN - motor->tch->dma->ref->NDTR;
+        const uint32_t edges = GCR_TELEMETRY_INPUT_LEN - motor->tch->dma->ref->NDTR;
         dshotDmaReqDisable(motor->tch->timHw->tim, dshotDmaSource(motor));
         CLEAR_BIT(motor->tch->dma->ref->CR, DMA_SxCR_EN);
 
@@ -537,16 +551,7 @@ static bool NOINLINE dshotDecodeTelemetry(void)
             rawValue = dshotDecodeTelemetryPacket((const uint32_t *)motor->dmaBuffer, edges);
         }
 
-        const uint16_t processed = dshotProcessPacket(rawValue, motorIndex);
-        if (processed != DSHOT_TELEMETRY_INVALID && processed != DSHOT_TELEMETRY_NOEDGE) {
-#ifdef USE_ESC_SENSOR
-            // Nothing to publish without a fresh eRPM value (an EDT frame may come first, or outlive it)
-            escSensorData_t data;
-            if (getDshotEscSensorData(&data, motorIndex)) {
-                escSensorSetDshotData(motorIndex, data.rpm, data.temperature, data.voltage, data.current);
-            }
-#endif
-        }
+        dshotProcessPacket(rawValue, motorIndex);
 
         dshotSetDirectionOutput(motor);
     }
@@ -589,7 +594,7 @@ static bool dshotTimerMotorConfig(const timerHardware_t *timerHardware, uint8_t 
     }
 
 #ifdef USE_DSHOT_BIDIR_TIMER
-    if (enableOutput && useDshotTelemetry) {
+    if (enableOutput && dshotTelemetryIsActive()) {
         // Bidir signalling idles high, but holding the line high with no edges
         // during ESC boot triggers the BLHeli/Bluejay bootloader-entry check
         // (~150ms of continuous high right after the ESC's startup melody). The
@@ -626,10 +631,9 @@ static bool dshotTimerMotorConfig(const timerHardware_t *timerHardware, uint8_t 
         ZERO_FARRAY(motor->dmaBuffer);
         motor->configured = true;
 #ifdef USE_DSHOT_BIDIR_TIMER
-        if (useDshotTelemetry) {
+        if (dshotTelemetryIsActive()) {
             // Inverted signalling and per-frame direction switching; the motor takes the
             // stream's completion interrupt over from the timer driver
-            dshotTelemetryDeadtimeUs = DSHOT_TELEMETRY_DEADTIME_US + 1000000 * (DSHOT_TELEMETRY_WINDOW_SLOTS * DSHOT_MOTOR_BITLENGTH) / dshotHz;
 #if defined(USE_HAL_DRIVER)
             // FIFO threshold 1/4 for both directions (the F7/H7 timer driver set FULL), so
             // captured edges reach memory one word at a time and the decode never finds a
@@ -659,12 +663,15 @@ void dshotInit(motorPwmProtocolTypes_e protocol, uint32_t updateRateHz)
     dshotLastUpdateUs = 0;
 
 #ifdef USE_DSHOT_BIDIR
-    useDshotTelemetry = motorConfig()->useDshotTelemetry;
+    dshotTelemetrySetActive(motorConfig()->useDshotTelemetry);
+#endif
+#ifdef USE_DSHOT_BIDIR_TIMER
+    dshotTelemetryDeadtimeUs = DSHOT_TELEMETRY_DEADTIME_US + 1000000 * (DSHOT_TELEMETRY_WINDOW_SLOTS * DSHOT_MOTOR_BITLENGTH) / dshotHz;
 #endif
 #ifdef USE_DSHOT_BITBANG
     // Bidirectional DSHOT is bitbanged on this MCU (dshot_bitbang.c); plain DSHOT
     // stays on the timers
-    if (useDshotTelemetry) {
+    if (dshotTelemetryIsActive()) {
         dshotBitbangInit(dshotHz / DSHOT_MOTOR_BITLENGTH);
     }
 #endif
@@ -690,11 +697,8 @@ static bool isMotorOutputConfigured(int index)
 
 void dshotRequestTelemetry(uint8_t motorIndex)
 {
-    const int motorCount = getMotorCount();
-    for (int index = 0; index < motorCount; index++) {
-        if (isMotorOutputConfigured(index) && index == motorIndex) {
-            motors[index].requestTelemetry = true;
-        }
+    if (motorIndex < getMotorCount() && isMotorOutputConfigured(motorIndex)) {
+        motors[motorIndex].requestTelemetry = true;
     }
 }
 
@@ -765,24 +769,100 @@ static bool NOINLINE executeDShotCommands(void)
     }
 }
 
-void dshotCompleteMotorUpdate(bool motorsEnabled)
+#ifdef USE_DSHOT_BITBANG
+static void dshotSendFramesBitbang(void)
+{
+    const int motorCount = getMotorCount();
+
+    for (int index = 0; index < motorCount; index++) {
+        if (dshotBitbangMotorIsConfigured(index)) {
+            dshotBitbangWrite(index, prepareDshotPacket(motors[index].value, motors[index].requestTelemetry));
+            motors[index].requestTelemetry = false;
+        }
+    }
+    dshotBitbangUpdateComplete();
+}
+#endif
+
+#ifdef USE_DSHOT_DMAR
+// One burst stream per timer carries the frames of all its channels
+static void dshotSendFramesTimer(void)
+{
+    const int motorCount = getMotorCount();
+
+    for (int index = 0; index < motorCount; index++) {
+        if (motors[index].configured) {
+            uint16_t packet = prepareDshotPacket(motors[index].value, motors[index].requestTelemetry);
+            loadDmaBufferDshotStride(&motors[index].dmaBurstBuffer[motors[index].tch->timHw->channelIndex], 4, packet);
+            motors[index].requestTelemetry = false;
+        }
+    }
+
+    for (int burstDmaTimerIndex = 0; burstDmaTimerIndex < burstDmaTimersCount; burstDmaTimerIndex++) {
+        burstDmaTimer_t *burstDmaTimer = &burstDmaTimers[burstDmaTimerIndex];
+        pwmBurstDMAStart(burstDmaTimer, DSHOT_DMA_BUFFER_SIZE * 4);
+    }
+}
+#else
+// One stream per motor: every buffer is loaded first, so the frames start together
+static void dshotSendFramesTimer(void)
+{
+    const int motorCount = getMotorCount();
+
+    for (int index = 0; index < motorCount; index++) {
+        if (motors[index].configured) {
+            uint16_t packet = prepareDshotPacket(motors[index].value, motors[index].requestTelemetry);
+            loadDmaBufferDshot(motors[index].dmaBuffer, packet);
+            timerPWMPrepareDMA(motors[index].tch, DSHOT_DMA_BUFFER_SIZE);
+            motors[index].requestTelemetry = false;
+        }
+    }
+
+#ifdef USE_DSHOT_BIDIR_TIMER
+    if (dshotTelemetryIsActive()) {
+        // Reference for the reply window; the completion ISRs don't read the clock
+        dshotTelemetryFrameStampUs = micros();
+        dshotTelemetryPending = true;
+        if (debugMode == DEBUG_ESC) {
+            dshotFrameStartCycles = ticks();
+        }
+    }
+#endif
+
+    for (int index = 0; index < motorCount; index++) {
+        if (motors[index].configured) {
+            timerPWMStartDMA(motors[index].tch);
+        }
+    }
+}
+#endif
+
+// The replies to the last frame are in and decoded; false while its reply window is still open
+static bool dshotTelemetryDone(void)
 {
 #ifdef USE_DSHOT_BIDIR_TIMER
-    if (useDshotTelemetry && !dshotDecodeTelemetry()) {
-        return;
+    if (dshotTelemetryIsActive() && !dshotDecodeTelemetry()) {
+        return false;
     }
 #endif
 #ifdef USE_DSHOT_BITBANG
     if (dshotBitbangIsActive() && !dshotBitbangDecodeTelemetry()) {
-        return;
+        return false;
     }
 #endif
+    return true;
+}
 
-    const int motorCount = getMotorCount();
+void dshotCompleteMotorUpdate(bool motorsEnabled)
+{
+    if (!dshotTelemetryDone()) {
+        return;
+    }
+
     const timeUs_t currentTimeUs = micros();
 
 #ifdef USE_DSHOT_BIDIR
-    if (useDshotTelemetry) {
+    if (dshotTelemetryIsActive()) {
         escSensorFrameWindowUpdate(currentTimeUs / 1000);
     }
 #endif
@@ -797,16 +877,9 @@ void dshotCompleteMotorUpdate(bool motorsEnabled)
 #ifdef USE_DSHOT_BITBANG
     if (dshotBitbangIsActive()) {
         // No frames while the motors are disabled: the 4-way interface owns the pins then
-        if (!motorsEnabled || !executeDShotCommands()) {
-            return;
+        if (motorsEnabled && executeDShotCommands()) {
+            dshotSendFramesBitbang();
         }
-        for (int index = 0; index < motorCount; index++) {
-            if (dshotBitbangMotorIsConfigured(index)) {
-                dshotBitbangWrite(index, prepareDshotPacket(motors[index].value, motors[index].requestTelemetry));
-                motors[index].requestTelemetry = false;
-            }
-        }
-        dshotBitbangUpdateComplete();
         return;
     }
 #else
@@ -820,51 +893,9 @@ void dshotCompleteMotorUpdate(bool motorsEnabled)
     }
 #endif
 
-    if (!executeDShotCommands()) {
-        return;
+    if (executeDShotCommands()) {
+        dshotSendFramesTimer();
     }
-
-#ifdef USE_DSHOT_DMAR
-    for (int index = 0; index < motorCount; index++) {
-        if (motors[index].configured) {
-            uint16_t packet = prepareDshotPacket(motors[index].value, motors[index].requestTelemetry);
-            loadDmaBufferDshotStride(&motors[index].dmaBurstBuffer[motors[index].tch->timHw->channelIndex], 4, packet);
-            motors[index].requestTelemetry = false;
-        }
-    }
-
-    for (int burstDmaTimerIndex = 0; burstDmaTimerIndex < burstDmaTimersCount; burstDmaTimerIndex++) {
-        burstDmaTimer_t *burstDmaTimer = &burstDmaTimers[burstDmaTimerIndex];
-        pwmBurstDMAStart(burstDmaTimer, DSHOT_DMA_BUFFER_SIZE * 4);
-    }
-#else
-    // Generate DMA buffers
-    for (int index = 0; index < motorCount; index++) {
-        if (motors[index].configured) {
-            uint16_t packet = prepareDshotPacket(motors[index].value, motors[index].requestTelemetry);
-            loadDmaBufferDshot(motors[index].dmaBuffer, packet);
-            timerPWMPrepareDMA(motors[index].tch, DSHOT_DMA_BUFFER_SIZE);
-            motors[index].requestTelemetry = false;
-        }
-    }
-
-#ifdef USE_DSHOT_BIDIR_TIMER
-    if (useDshotTelemetry) {
-        // Reference for the reply window; the completion ISRs don't read the clock
-        dshotTelemetryFrameStampUs = micros();
-        if (debugMode == DEBUG_ESC) {
-            dshotFrameStartCycles = ticks();
-        }
-    }
-#endif
-
-    // Start DMA on all timers
-    for (int index = 0; index < motorCount; index++) {
-        if (motors[index].configured) {
-            timerPWMStartDMA(motors[index].tch);
-        }
-    }
-#endif
 }
 
 bool dshotMotorConfig(const timerHardware_t *timerHardware, uint8_t motorIndex, bool enableOutput)
@@ -889,7 +920,7 @@ bool dshotMotorPostInit(void)
     if (dshotBitbangIsActive() && !dshotBitbangPostInit()) {
         LOG_ERROR(PWM, "Bitbang DSHOT unavailable (status %d), bidirectional DSHOT off", dshotBitbangGetStatus());
         dshotBitbangRelease();
-        useDshotTelemetry = false;
+        dshotTelemetrySetActive(false);
 
         for (int index = 0; index < getMotorCount(); index++) {
             const timerHardware_t *timHw;
@@ -906,13 +937,11 @@ bool dshotMotorPostInit(void)
     return true;
 }
 
-/*
- * Wait (bounded) until the keep-alive stream of this motor is sending its idle padding.
- * CCR holds the slot last written by DMA: a bit length while a data bit is in flight,
- * 0 in the padding. Waiting for the data -> padding transition leaves a full
- * DSHOT_KEEPALIVE_GAP_US before the DMA wraps to the next frame, so the stream can be
- * stopped with the last frame complete and the line low.
- */
+// Wait (bounded) until the keep-alive stream of this motor is sending its idle padding.
+// CCR holds the slot last written by DMA: a bit length while a data bit is in flight,
+// 0 in the padding. Waiting for the data -> padding transition leaves a full
+// DSHOT_KEEPALIVE_GAP_US before the DMA wraps to the next frame, so the stream can be
+// stopped with the last frame complete and the line low.
 static void dshotWaitForKeepalivePadding(const dshotMotor_t *motor)
 {
     const timeUs_t start = micros();
@@ -920,73 +949,63 @@ static void dshotWaitForKeepalivePadding(const dshotMotor_t *motor)
     while (*motor->ccr != 0 && (micros() - start) < DSHOT_KEEPALIVE_WAIT_TIMEOUT_US);
 }
 
-void dshotSetDMACircular(bool circular)
+// A frame started by dshotCompleteMotorUpdate() may still be in flight for this long
+static uint32_t dshotFrameDurationUs(void)
+{
+    return DSHOT_DMA_BUFFER_SIZE * DSHOT_MOTOR_BITLENGTH * 1000000UL / dshotHz;
+}
+
+#ifdef USE_DSHOT_BIDIR_TIMER
+// Before a flash write: complete the exchange in flight, then leave the lines to their pulls
+static void dshotDisconnectOutputs(void)
+{
+    // Let a frame in flight finish, with the deadtime as margin for its completion IRQ, then
+    // wait out and decode the reply, which turns every motor back to output
+    delayMicroseconds(dshotFrameDurationUs() + DSHOT_TELEMETRY_DEADTIME_US);
+    while (!dshotDecodeTelemetry()) { }
+
+    // Disconnect the pins from the timers so nothing drives the line during the write; the
+    // next frame after it reconnects them
+    for (int i = 0; i < getMotorCount(); i++) {
+        const dshotMotor_t *motor = &motors[i];
+        if (motor->configured) {
+            const bool baseInverted = motor->tch->timHw->output & TIMER_OUTPUT_INVERTED;
+            IOConfigGPIO(IOGetByTag(motor->tch->timHw->tag), baseInverted ? IOCFG_IPD : IOCFG_IPU);
+        }
+    }
+    dshotPinsDisconnected = true;
+}
+#endif
+
+static void dshotKeepaliveLoad(void)
+{
+    // Let a frame in flight finish and keep the line low for one full gap before the
+    // keep-alive stream starts
+    delayMicroseconds(dshotFrameDurationUs() + DSHOT_KEEPALIVE_GAP_US);
+
+    // Load a zero-throttle packet into the shared keep-alive buffer. The padding slots
+    // must be zero (line low between frames); DMA_RAM is NOLOAD and not cleared at
+    // startup, so clear it explicitly.
+    uint16_t packet = prepareDshotPacket(0, false);
+    ZERO_FARRAY(dshotKeepaliveBuffer);
+#ifdef USE_DSHOT_DMAR
+    for (int i = 0; i < getMotorCount(); i++) {
+        if (motors[i].configured) {
+            loadDmaBufferDshotStride(&dshotKeepaliveBuffer[motors[i].tch->timHw->channelIndex], 4, packet);
+        }
+    }
+#else
+    loadDmaBufferDshot(dshotKeepaliveBuffer, packet);
+#endif
+}
+
+#ifdef USE_DSHOT_DMAR
+// Burst DMA: one DMA stream per timer, shared across channels
+static void dshotKeepaliveSetCircular(bool circular)
 {
     const int motorCount = getMotorCount();
     const uint32_t keepaliveSlots = DSHOT_KEEPALIVE_SLOTS(dshotHz);
-    // A frame started by dshotCompleteMotorUpdate() may still be in flight for this long
-    const uint32_t frameUs = DSHOT_DMA_BUFFER_SIZE * DSHOT_MOTOR_BITLENGTH * 1000000UL / dshotHz;
 
-#ifdef USE_DSHOT_BITBANG
-    if (dshotBitbangIsActive()) {
-        // Bitbang pins idle as plain GPIO: before the write finish the exchange in flight
-        // and leave the lines to their pulls; the next frame takes the pins back
-        if (circular) {
-            dshotBitbangDisconnect();
-        }
-        return;
-    }
-#endif
-
-#ifdef USE_DSHOT_BIDIR_TIMER
-    // No keep-alive frames for bidir: the ESC sees a frame gap for the flash write, as in
-    // Betaflight, with the line held at its idle level only by the pull.
-    if (useDshotTelemetry) {
-        if (circular && !dshotPinsDisconnected) {
-            // Complete the DSHOT exchange before the write: let a frame in flight finish,
-            // with the deadtime as margin for its completion IRQ, then wait out and decode
-            // the reply, which turns every motor back to output
-            delayMicroseconds(frameUs + DSHOT_TELEMETRY_DEADTIME_US);
-            while (!dshotDecodeTelemetry()) { }
-
-            // Disconnect the pins from the timers so nothing drives the line during the
-            // write; the next frame after it reconnects them
-            for (int i = 0; i < motorCount; i++) {
-                const dshotMotor_t *motor = &motors[i];
-                if (motor->configured) {
-                    const bool baseInverted = motor->tch->timHw->output & TIMER_OUTPUT_INVERTED;
-                    IOConfigGPIO(IOGetByTag(motor->tch->timHw->tag), baseInverted ? IOCFG_IPD : IOCFG_IPU);
-                }
-            }
-            dshotPinsDisconnected = true;
-        }
-        return;
-    }
-#endif
-
-    if (circular) {
-        // A frame started by dshotCompleteMotorUpdate() may still be in flight: let it finish
-        // and keep the line low for one full gap before the keep-alive stream starts
-        delayMicroseconds(frameUs + DSHOT_KEEPALIVE_GAP_US);
-
-        // Load a zero-throttle packet into the shared keep-alive buffer. The padding slots
-        // must be zero (line low between frames); DMA_RAM is NOLOAD and not cleared at
-        // startup, so clear it explicitly.
-        uint16_t packet = prepareDshotPacket(0, false);
-        ZERO_FARRAY(dshotKeepaliveBuffer);
-#ifdef USE_DSHOT_DMAR
-        for (int i = 0; i < motorCount; i++) {
-            if (motors[i].configured) {
-                loadDmaBufferDshotStride(&dshotKeepaliveBuffer[motors[i].tch->timHw->channelIndex], 4, packet);
-            }
-        }
-#else
-        loadDmaBufferDshot(dshotKeepaliveBuffer, packet);
-#endif
-    }
-
-#ifdef USE_DSHOT_DMAR
-    // Burst DMA: one DMA stream per timer, shared across channels
     for (int i = 0; i < burstDmaTimersCount; i++) {
         burstDmaTimer_t *burstDmaTimer = &burstDmaTimers[i];
         // Find the first motor using this timer to get the TCH for DMA state
@@ -1005,8 +1024,14 @@ void dshotSetDMACircular(bool circular)
             }
         }
     }
+}
 #else
-    // Per-channel DMA: one DMA stream per motor
+// Per-channel DMA: one DMA stream per motor
+static void dshotKeepaliveSetCircular(bool circular)
+{
+    const int motorCount = getMotorCount();
+    const uint32_t keepaliveSlots = DSHOT_KEEPALIVE_SLOTS(dshotHz);
+
     for (int i = 0; i < motorCount; i++) {
         if (motors[i].configured) {
             if (circular) {
@@ -1020,13 +1045,44 @@ void dshotSetDMACircular(bool circular)
             }
         }
     }
+}
 #endif
+
+void dshotSetDMACircular(bool circular)
+{
+#ifdef USE_DSHOT_BITBANG
+    if (dshotBitbangIsActive()) {
+        // Bitbang pins idle as plain GPIO: before the write finish the exchange in flight
+        // and leave the lines to their pulls; the next frame takes the pins back
+        if (circular) {
+            dshotBitbangDisconnect();
+        }
+        return;
+    }
+#endif
+
+#ifdef USE_DSHOT_BIDIR_TIMER
+    // No keep-alive frames for bidir: the ESC sees a frame gap for the flash write, as in
+    // Betaflight, with the line held at its idle level only by the pull.
+    if (dshotTelemetryIsActive()) {
+        if (circular && !dshotPinsDisconnected) {
+            dshotDisconnectOutputs();
+        }
+        return;
+    }
+#endif
+
+    if (circular) {
+        dshotKeepaliveLoad();
+    }
+
+    dshotKeepaliveSetCircular(circular);
 
     if (!circular) {
         // The streams were stopped while sending padding, so CCR is already 0 and the lines
         // stay low until dshotCompleteMotorUpdate() sends the next frame. Enforce it in case a
         // wait above timed out; the timer would otherwise keep repeating the last bit.
-        for (int i = 0; i < motorCount; i++) {
+        for (int i = 0; i < getMotorCount(); i++) {
             if (motors[i].configured) {
                 *motors[i].ccr = 0;
             }

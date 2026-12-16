@@ -31,27 +31,31 @@
 #include "drivers/dshot/dshot_bitbang_decode.h"
 #include "drivers/time.h"
 
-// A reply is 21 GCR bits; allow two bits of timing slack either way
-#define MIN_VALID_BBSAMPLES ((21 - 2) * DSHOT_BITBANG_TELEMETRY_OVERSAMPLE)
-#define MAX_VALID_BBSAMPLES ((21 + 2) * DSHOT_BITBANG_TELEMETRY_OVERSAMPLE)
+// Two bits of timing slack either way on the length of a reply
+#define BB_MIN_VALID_SAMPLES ((DSHOT_TELEMETRY_GCR_BITS - 2) * DSHOT_BITBANG_TELEMETRY_OVERSAMPLE)
+#define BB_MAX_VALID_SAMPLES ((DSHOT_TELEMETRY_GCR_BITS + 2) * DSHOT_BITBANG_TELEMETRY_OVERSAMPLE)
 
-// How often the leading idle run is re-measured to update preambleSkip
-#define MARGIN_CHECK_INTERVAL_US 500000
+// GCR symbols never put more than two 0 bits in a row, so the line holds a level for at
+// most three bits
+#define BB_MAX_GCR_RUN_BITS 3
+
+// How often the leading idle run is re-measured to update bbPreambleSkip
+#define BB_MARGIN_CHECK_INTERVAL_US 500000
 
 // Samples of idle to keep ahead of the first edge when skipping the preamble
-#define DSHOT_TELEMETRY_START_MARGIN 5
+#define BB_START_MARGIN_SAMPLES 5
 
 /*
  * The ESC answers about 30 us after the frame, so the capture starts with a run of idle
- * samples. Their count is measured over MARGIN_CHECK_INTERVAL_US and the decoder then
+ * samples. Their count is measured over BB_MARGIN_CHECK_INTERVAL_US and the decoder then
  * jumps most of that run on later replies instead of scanning it. Shared by every motor:
  * all ESCs on a board answer with about the same delay.
  */
-static uint32_t minMargin = UINT32_MAX;
-static timeUs_t nextMarginCheckUs = 0;
-static uint32_t preambleSkip = 0;
+static uint32_t bbMinMargin = UINT32_MAX;
+static timeUs_t bbNextMarginCheckUs = 0;
+static uint32_t bbPreambleSkip = 0;
 
-uint32_t dshotBitbangDecode(const uint16_t *buffer, uint32_t count, uint32_t bit, bool idleHigh)
+uint16_t dshotBitbangDecode(const uint16_t *buffer, uint32_t count, uint32_t bit, bool idleHigh)
 {
     const timeUs_t now = micros();
     const uint16_t mask = 1 << bit;
@@ -63,10 +67,10 @@ uint32_t dshotBitbangDecode(const uint16_t *buffer, uint32_t count, uint32_t bit
     uint32_t value = 0;
 
     const uint16_t *p = buffer;
-    const uint16_t *endP = p + count - MIN_VALID_BBSAMPLES;
+    const uint16_t *endP = p + count - BB_MIN_VALID_SAMPLES;
 
     // Jump forward in the buffer to just before where the first low sample is expected
-    p += preambleSkip;
+    p += bbPreambleSkip;
 
     // Eliminate the leading idle level by looking for the first low sample.
     // Manual loop unrolling and branch hinting to produce faster code.
@@ -84,13 +88,13 @@ uint32_t dshotBitbangDecode(const uint16_t *buffer, uint32_t count, uint32_t bit
     if (p >= endP) {
         // No reply is fine: a busy ESC may skip one. Caller sees DSHOT_TELEMETRY_NOEDGE.
         // Widen the start margin in case the preamble skip went past a late reply.
-        if (preambleSkip > 0) {
-            preambleSkip--;
+        if (bbPreambleSkip > 0) {
+            bbPreambleSkip--;
         }
         return DSHOT_TELEMETRY_NOEDGE;
     }
 
-    const int remaining = MIN((int)(count - startMargin), MAX_VALID_BBSAMPLES);
+    const int remaining = MIN((int)(count - startMargin), BB_MAX_VALID_SAMPLES);
     const uint16_t *oldP = p;
     uint32_t bits = 0;
     endP = p + remaining;
@@ -116,36 +120,37 @@ uint32_t dshotBitbangDecode(const uint16_t *buffer, uint32_t count, uint32_t bit
     }
 
     // The last run has no closing edge, the line just stays at its final level: its length
-    // is whatever is left of the 21 bits
-    if (bits < 18) {
+    // is whatever is left of the reply
+    if (bits < DSHOT_TELEMETRY_GCR_BITS - BB_MAX_GCR_RUN_BITS) {
         return DSHOT_TELEMETRY_NOEDGE;
     }
 
-    const int nlen = 21 - bits;
+    const int nlen = DSHOT_TELEMETRY_GCR_BITS - bits;
     if (nlen < 0) {
         return DSHOT_TELEMETRY_NOEDGE;
     }
 
     // Data appears valid: track how early the reply came
-    if (startMargin < minMargin) {
-        minMargin = startMargin;
+    if (startMargin < bbMinMargin) {
+        bbMinMargin = startMargin;
     }
 
-    if (cmpTimeUs(now, nextMarginCheckUs) >= 0) {
-        nextMarginCheckUs += MARGIN_CHECK_INTERVAL_US;
+    if (cmpTimeUs(now, bbNextMarginCheckUs) >= 0) {
+        bbNextMarginCheckUs += BB_MARGIN_CHECK_INTERVAL_US;
 
-        // Handle a skipped check
-        if (nextMarginCheckUs < now) {
-            nextMarginCheckUs = now + DSHOT_TELEMETRY_START_MARGIN;
+        // Checks were skipped (no valid reply for a while, or boot): this one saw a single
+        // reply, so measure again with the next reply before settling into the interval
+        if (cmpTimeUs(now, bbNextMarginCheckUs) >= 0) {
+            bbNextMarginCheckUs = now;
         }
 
-        if (minMargin > DSHOT_TELEMETRY_START_MARGIN) {
-            preambleSkip = minMargin - DSHOT_TELEMETRY_START_MARGIN;
+        if (bbMinMargin > BB_START_MARGIN_SAMPLES) {
+            bbPreambleSkip = bbMinMargin - BB_START_MARGIN_SAMPLES;
         } else {
-            preambleSkip = 0;
+            bbPreambleSkip = 0;
         }
 
-        minMargin = UINT32_MAX;
+        bbMinMargin = UINT32_MAX;
     }
 
     if (nlen > 0) {

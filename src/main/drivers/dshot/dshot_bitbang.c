@@ -32,9 +32,9 @@
  * dshotBitbangDecode() walks per motor pin once the window has closed.
  *
  * This is the only bidirectional DSHOT on AT32F43x: timer channel 4 cannot capture both
- * edges there (see AT32_BIDIR_DSHOT.md in the repository root). Plain DSHOT keeps using the
- * timer driver in dshot.c, which also owns the frame contents, the DSHOT commands and
- * the update rate; this module only drives the pins and reads the replies.
+ * edges there. Plain DSHOT keeps using the timer driver in dshot.c, which also owns the
+ * frame contents, the DSHOT commands and the update rate; this module only drives the pins
+ * and reads the replies.
  *
  * DEBUG_ESC: debug[0] replies decoded, debug[1] windows without a reply, debug[2] replies
  * that failed to decode, debug[3] windows cut short, debug[4] port groups, debug[5] status
@@ -97,9 +97,12 @@
 // only clears it once the transfer in flight is done, a handful of bus cycles
 #define BB_DMA_STOP_SPIN_LIMIT      100
 
+// Global flag of a channel (GFx in the DMA status register); the AT32 block of dma.h names
+// only the three event flags
+#define BB_DMA_IT_GIF               ((uint32_t)0x00000001)
 // Every status flag of a channel: global, full transfer, half transfer, transfer error.
 // Writing the global flag clears the other three with it, the rest are named for clarity.
-#define BB_DMA_FLAGS                (0x1 | DMA_IT_TCIF | DMA_IT_HTIF | DMA_IT_DMEIF)
+#define BB_DMA_FLAGS                (BB_DMA_IT_GIF | DMA_IT_TCIF | DMA_IT_HTIF | DMA_IT_DMEIF)
 
 // The AT32 headers have no MODIFY_REG
 #define BB_MODIFY_REG(reg, mask, value) ((reg) = ((reg) & ~(mask)) | (value))
@@ -150,7 +153,7 @@ typedef struct {
     uint32_t *outputBuffer;
     uint16_t *inputBuffer;
 
-    volatile uint8_t direction;         // bbDirection_e, where the pins and the DMA point
+    volatile bbDirection_e direction;   // where the pins and the DMA point
     volatile bool telemetryPending;     // reply window of the last frame still open
     bool telemetryAborted;              // the window was cut short, the samples are not a whole reply
 } bbPort_t;
@@ -158,7 +161,6 @@ typedef struct {
 typedef struct {
     IO_t io;                    // set once the motor has been handed to this driver
     const timerHardware_t *timHw;   // the output as the target defines it, for the fallback to the timers
-    ioTag_t tag;
     uint8_t pinIndex;
     bool enabled;               // outputs enabled at all (FEATURE_PWM_OUTPUT_ENABLE)
     bool inverted;              // the line idles high (bidirectional signalling on non-inverting hardware)
@@ -604,7 +606,6 @@ bool dshotBitbangMotorConfig(const timerHardware_t *timHw, uint8_t motorIndex, b
     bbMotor_t *motor = &bbMotors[motorIndex];
     motor->io = io;
     motor->timHw = timHw;
-    motor->tag = timHw->tag;
     motor->pinIndex = IO_GPIOPinIdx(io);
     motor->enabled = enableOutput;
     IOInit(io, OWNER_MOTOR, RESOURCE_OUTPUT, RESOURCE_INDEX(motorIndex));
@@ -618,7 +619,7 @@ bool dshotBitbangMotorConfig(const timerHardware_t *timHw, uint8_t motorIndex, b
 
     // Bidirectional signalling idles high; hardware with an inverter on the output flips it
     const bool hardwareInverted = (timHw->output & TIMER_OUTPUT_INVERTED) != 0;
-    motor->inverted = hardwareInverted != useDshotTelemetry;
+    motor->inverted = hardwareInverted != dshotTelemetryIsActive();
     // The pull holds the line at idle while the port listens for the reply
     motor->iocfg = IO_CONFIG(GPIO_MODE_OUTPUT, GPIO_DRIVE_STRENGTH_STRONGER, GPIO_OUTPUT_PUSH_PULL, motor->inverted ? GPIO_PULL_UP : GPIO_PULL_DOWN);
 
@@ -807,16 +808,7 @@ bool dshotBitbangDecodeTelemetry(void)
             bbStatDecoded++;
         }
 
-        const uint16_t processed = dshotProcessPacket(rawValue, motorIndex);
-        if (processed != DSHOT_TELEMETRY_INVALID && processed != DSHOT_TELEMETRY_NOEDGE) {
-#ifdef USE_ESC_SENSOR
-            // Nothing to publish without a fresh eRPM value (an EDT frame may come first, or outlive it)
-            escSensorData_t data;
-            if (getDshotEscSensorData(&data, motorIndex)) {
-                escSensorSetDshotData(motorIndex, data.rpm, data.temperature, data.voltage, data.current);
-            }
-#endif
-        }
+        dshotProcessPacket(rawValue, motorIndex);
     }
 
     if (debugMode == DEBUG_ESC) {
@@ -874,7 +866,7 @@ ioTag_t dshotBitbangGetMotorPinTag(uint8_t motorIndex)
     if (motorIndex >= MAX_MOTORS || bbMotors[motorIndex].io == NULL) {
         return IOTAG_NONE;
     }
-    return bbMotors[motorIndex].tag;
+    return bbMotors[motorIndex].timHw->tag;
 }
 
 void dshotBitbangRestoreMotorPin(uint8_t motorIndex)

@@ -1968,8 +1968,8 @@ static bool mspFcProcessOutCommand(uint16_t cmdMSP, sbuf_t *dst, mspPostProcessF
             for (uint8_t i = 0; i < motorCount; i++){
                 uint32_t rpm;
 #ifdef USE_DSHOT_BIDIR
-                if (isDshotTelemetryActive()) {
-                    rpm = lrintf(getDshotRpm(i));
+                if (dshotTelemetryIsActive()) {
+                    rpm = lrintf(dshotTelemetryGetRpm(i));
                 } else
 #endif
                 {

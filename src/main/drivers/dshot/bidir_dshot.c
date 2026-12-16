@@ -23,6 +23,7 @@
 
 #include "platform.h"
 #include "drivers/dshot/bidir_dshot.h"
+#include "drivers/time.h"
 
 // Bidirectional DSHOT telemetry only: GCR symbol decoding shared by the timer and bitbang
 // capture paths, eRPM / EDT decoding, RPM state for the RPM filter and the ESC sensor. Frame
@@ -51,27 +52,32 @@ typedef struct {
     timeMs_t lastErpmMs;        // millis(), not micros(): a dead ESC must not turn fresh on wrap
 } dshotTelemetryMotorState_t;
 
-bool useDshotTelemetry = false;
+// Runtime state; the setting is motorConfig()->useDshotTelemetry
+static bool dshotTelemetryActive = false;
 
 static dshotTelemetryMotorState_t motorTelemetry[MAX_SUPPORTED_MOTORS];
 static float erpmToHz;
 
+// 5-bit GCR symbol to its nibble. An invalid quintet must fail the frame by itself (as in
+// Betaflight's bitbang decoder, its timer decoder maps them to 0): with 0 a frame with two
+// damaged quintets passes whenever the nibbles happen to XOR to 0xf, and the checksum alone
+// misses one in sixteen
+#define GCR_INVALID 0xffffffff
+static const uint32_t gcrDecode[32] = {
+    GCR_INVALID, GCR_INVALID, GCR_INVALID, GCR_INVALID, GCR_INVALID, GCR_INVALID, GCR_INVALID, GCR_INVALID,
+    GCR_INVALID, 9, 10, 11, GCR_INVALID, 13, 14, 15,
+    GCR_INVALID, GCR_INVALID, 2, 3, GCR_INVALID, 5, 6, 7,
+    GCR_INVALID, 0, 8, 1, GCR_INVALID, 4, 12, GCR_INVALID
+};
+
 uint16_t dshotDecodeGcr(uint32_t value)
 {
-    // An invalid quintet must fail the frame by itself (as in Betaflight's bitbang decoder,
-    // its timer decoder maps them to 0): with 0 a frame with two damaged quintets passes
-    // whenever the nibbles happen to XOR to 0xf, and the checksum alone misses one in sixteen
-#define iv 0xffffffff
     value &= 0xfffff;
-    static const uint32_t decode[32] = {
-        iv, iv, iv, iv, iv, iv, iv, iv, iv, 9, 10, 11, iv, 13, 14, 15,
-        iv, iv, 2, 3, iv, 5, 6, 7, iv, 0, 8, 1, iv, 4, 12, iv };
-#undef iv
 
-    uint32_t decodedValue = decode[value & 0x1f];
-    decodedValue |= decode[(value >> 5) & 0x1f] << 4;
-    decodedValue |= decode[(value >> 10) & 0x1f] << 8;
-    decodedValue |= decode[(value >> 15) & 0x1f] << 12;
+    uint32_t decodedValue = gcrDecode[value & 0x1f];
+    decodedValue |= gcrDecode[(value >> 5) & 0x1f] << 4;
+    decodedValue |= gcrDecode[(value >> 10) & 0x1f] << 8;
+    decodedValue |= gcrDecode[(value >> 15) & 0x1f] << 12;
 
     uint32_t csum = decodedValue;
     csum = csum ^ (csum >> 8); // xor bytes
@@ -114,46 +120,49 @@ static void dshotDecodeTelemetryValue(uint16_t value, uint8_t motorIndex, uint32
     }
 }
 
-bool isDshotTelemetryActive(void)
+bool dshotTelemetryIsActive(void)
 {
-    return useDshotTelemetry;
+    return dshotTelemetryActive;
 }
 
-// useDshotTelemetry itself is set by the DSHOT driver (dshotInit()), which
-// knows whether the outputs were configured for DSHOT at all
-void initDshotTelemetry(void)
+void dshotTelemetrySetActive(bool active)
 {
-    if (!useDshotTelemetry) {
+    dshotTelemetryActive = active;
+}
+
+void dshotTelemetryInit(void)
+{
+    if (!dshotTelemetryActive) {
         return;
     }
 
     erpmToHz = ERPM_PER_LSB / 60.0f / (motorConfig()->motorPoleCount / 2.0f);
 }
 
-uint16_t dshotProcessPacket(uint16_t rawValue, uint8_t motorIndex)
+void dshotProcessPacket(uint16_t rawValue, uint8_t motorIndex)
 {
-    if (!useDshotTelemetry || motorIndex >= MAX_SUPPORTED_MOTORS) {
-        return rawValue;
+    if (!dshotTelemetryActive || motorIndex >= MAX_SUPPORTED_MOTORS) {
+        return;
     }
 
     // As in Betaflight, a window without a reply is not counted: an ESC may skip replies
     // when busy, so only replies that were at least partly captured count
     if (rawValue == DSHOT_TELEMETRY_NOEDGE) {
-        return rawValue;
+        return;
     }
 
     escFrameCounter_t *frames = escSensorFrameCounter(motorIndex);
     frames->total++;
 
     if (rawValue == DSHOT_TELEMETRY_INVALID) {
-        return rawValue;
+        return;
     }
 
     dshotTelemetryType_e type;
     uint32_t decoded;
     dshotDecodeTelemetryValue(rawValue, motorIndex, &decoded, &type);
     if (decoded == DSHOT_TELEMETRY_INVALID) {
-        return DSHOT_TELEMETRY_INVALID;
+        return;
     }
 
     frames->valid++;
@@ -166,39 +175,45 @@ uint16_t dshotProcessPacket(uint16_t rawValue, uint8_t motorIndex)
         motorTelemetry[motorIndex].lastErpmMs = millis();
     }
 
-    return rawValue;
+#ifdef USE_ESC_SENSOR
+    // Nothing to publish without a fresh eRPM value (an EDT frame may come first, or outlive it)
+    escSensorData_t data;
+    if (dshotTelemetryGetEscSensorData(&data, motorIndex)) {
+        escSensorSetDshotData(motorIndex, data.rpm, data.temperature, data.voltage, data.current);
+    }
+#endif
 }
 
 // lastErpmMs starts at 0, so this is also false before the first eRPM frame (an EDT frame may
 // come first); the first DSHOT frame goes out long after the first DSHOT_ERPM_TIMEOUT_MS of boot
-bool isDshotMotorTelemetryFresh(uint8_t motorIndex)
+bool dshotTelemetryIsFresh(uint8_t motorIndex)
 {
     return millis() - motorTelemetry[motorIndex].lastErpmMs <= DSHOT_ERPM_TIMEOUT_MS;
 }
 
-float getMotorFrequencyHz(uint8_t motorIndex)
+float dshotTelemetryGetFrequencyHz(uint8_t motorIndex)
 {
-    if (!isDshotMotorTelemetryFresh(motorIndex)) {
+    if (!dshotTelemetryIsFresh(motorIndex)) {
         return 0.0f;
     }
 
     return motorTelemetry[motorIndex].telemetryData[DSHOT_TELEMETRY_TYPE_ERPM] * erpmToHz;
 }
 
-float getDshotRpm(uint8_t motorIndex)
+float dshotTelemetryGetRpm(uint8_t motorIndex)
 {
-    return getMotorFrequencyHz(motorIndex) * 60.0f;
+    return dshotTelemetryGetFrequencyHz(motorIndex) * 60.0f;
 }
 
-bool getDshotEscSensorData(escSensorData_t *data, uint8_t motorIndex)
+bool dshotTelemetryGetEscSensorData(escSensorData_t *data, uint8_t motorIndex)
 {
-    if (!useDshotTelemetry || motorIndex >= MAX_SUPPORTED_MOTORS) {
+    if (!dshotTelemetryActive || motorIndex >= MAX_SUPPORTED_MOTORS) {
         return false;
     }
 
     // Not the sticky ERPM bit of telemetryTypes: once eRPM has timed out, an EDT frame must not
     // hand the ESC sensor a timed-out RPM and the old values as fresh data
-    if (!isDshotMotorTelemetryFresh(motorIndex)) {
+    if (!dshotTelemetryIsFresh(motorIndex)) {
         return false;
     }
 
@@ -206,7 +221,7 @@ bool getDshotEscSensorData(escSensorData_t *data, uint8_t motorIndex)
 
     // escSensorData_t units: rpm (mechanical), degrees C, 0.01 V, 0.01 A. EDT reports
     // the temperature in degrees C, the voltage in 0.25 V and the current in 1 A steps.
-    data->rpm = lrintf(getDshotRpm(motorIndex));
+    data->rpm = lrintf(dshotTelemetryGetRpm(motorIndex));
     data->temperature = (state->telemetryTypes & (1 << DSHOT_TELEMETRY_TYPE_TEMPERATURE)) ? state->telemetryData[DSHOT_TELEMETRY_TYPE_TEMPERATURE] : 0;
     data->voltage = (state->telemetryTypes & (1 << DSHOT_TELEMETRY_TYPE_VOLTAGE)) ? state->telemetryData[DSHOT_TELEMETRY_TYPE_VOLTAGE] * 25 : 0;
     data->current = (state->telemetryTypes & (1 << DSHOT_TELEMETRY_TYPE_CURRENT)) ? state->telemetryData[DSHOT_TELEMETRY_TYPE_CURRENT] * 100 : 0;

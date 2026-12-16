@@ -24,6 +24,11 @@
 
 #pragma once
 
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "common/time.h"
+
 typedef struct {
     uint8_t dataAge;
     int16_t temperature;

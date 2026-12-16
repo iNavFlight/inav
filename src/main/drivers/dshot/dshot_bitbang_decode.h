@@ -36,4 +36,4 @@
  * for a reply that did not decode or failed its checksum, or DSHOT_TELEMETRY_NOEDGE when
  * the line never left idle (the ESC did not reply).
  */
-uint32_t dshotBitbangDecode(const uint16_t *buffer, uint32_t count, uint32_t bit, bool idleHigh);
+uint16_t dshotBitbangDecode(const uint16_t *buffer, uint32_t count, uint32_t bit, bool idleHigh);
