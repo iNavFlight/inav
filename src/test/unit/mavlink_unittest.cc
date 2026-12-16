@@ -182,6 +182,8 @@ static uint16_t testBatteryVoltage;
 static uint8_t testBatteryPercentage;
 static uint8_t testBatteryCellCount;
 static uint16_t testBatteryAverageCellVoltage;
+static bool testAmperageConfigured;
+static int32_t testMWhDrawn;
 
 static void resetSerialBuffers(void)
 {
@@ -420,6 +422,8 @@ static void initMavlinkTestState(bool secondPort = false)
     testBatteryPercentage = 0;
     testBatteryCellCount = 0;
     testBatteryAverageCellVoltage = 0;
+    testAmperageConfigured = false;
+    testMWhDrawn = 0;
     armingFlags = 0;
     stateFlags = 0;
     flightModeFlags = 0;
@@ -3110,7 +3114,79 @@ TEST(MavlinkTelemetryTest, BatteryPresentReportsMeasuredValues)
     testBatteryAverageCellVoltage = 378;
     testBatteryPercentage = 57;
 
-    expectBatteryFields(15120, 3780, 4, 57);
+    expectBatteryFields(15120, 15120, 1, 57);
+}
+
+static bool sendAndDecodeBatteryStatus(mavlink_battery_status_t *batteryStatus)
+{
+    mavlink_message_t msg;
+
+    serialTxLen = 0;
+    mavlinkSendBatteryStatus();
+    if (!findTxMessageById(MAVLINK_MSG_ID_BATTERY_STATUS, &msg)) {
+        return false;
+    }
+    mavlink_msg_battery_status_decode(&msg, batteryStatus);
+    return true;
+}
+
+TEST(MavlinkTelemetryTest, BatteryPackAbove65534MvSpillsIntoTheSecondCell)
+{
+    initMavlinkTestState();
+    testFeatureMask = FEATURE_VBAT;
+    testBatteryVoltage = 7000;
+
+    mavlink_battery_status_t batteryStatus;
+    ASSERT_TRUE(sendAndDecodeBatteryStatus(&batteryStatus));
+    EXPECT_EQ(batteryStatus.voltages[0], UINT16_MAX - 1);
+    EXPECT_EQ(batteryStatus.voltages[1], 70000 - (UINT16_MAX - 1));
+    for (int cell = 2; cell < MAVLINK_MSG_BATTERY_STATUS_FIELD_VOLTAGES_LEN; cell++) {
+        EXPECT_EQ(batteryStatus.voltages[cell], UINT16_MAX);
+    }
+}
+
+TEST(MavlinkTelemetryTest, BatteryPackAbove131068MvSpillsIntoTheThirdCell)
+{
+    initMavlinkTestState();
+    testFeatureMask = FEATURE_VBAT;
+    testBatteryVoltage = 14000;
+
+    mavlink_battery_status_t batteryStatus;
+    ASSERT_TRUE(sendAndDecodeBatteryStatus(&batteryStatus));
+    EXPECT_EQ(batteryStatus.voltages[0], UINT16_MAX - 1);
+    EXPECT_EQ(batteryStatus.voltages[1], UINT16_MAX - 1);
+    EXPECT_EQ(batteryStatus.voltages[2], 140000 - 2 * (UINT16_MAX - 1));
+    for (int cell = 3; cell < MAVLINK_MSG_BATTERY_STATUS_FIELD_VOLTAGES_LEN; cell++) {
+        EXPECT_EQ(batteryStatus.voltages[cell], UINT16_MAX);
+    }
+}
+
+TEST(MavlinkTelemetryTest, BatteryEnergyIsReportedInHectojoules)
+{
+    initMavlinkTestState();
+    testFeatureMask = FEATURE_VBAT;
+    testBatteryVoltage = 1512;
+    testAmperageConfigured = true;
+    testMWhDrawn = 10000;
+
+    mavlink_battery_status_t batteryStatus;
+    ASSERT_TRUE(sendAndDecodeBatteryStatus(&batteryStatus));
+    EXPECT_EQ(batteryStatus.energy_consumed, 360);
+
+    testMWhDrawn = 60000000;    // mWh * 36 would overflow 32 bits here
+    ASSERT_TRUE(sendAndDecodeBatteryStatus(&batteryStatus));
+    EXPECT_EQ(batteryStatus.energy_consumed, 2160000);
+}
+
+TEST(MavlinkTelemetryTest, BatteryEnergyIsUnknownWithoutVbat)
+{
+    initMavlinkTestState();
+    testAmperageConfigured = true;
+    testMWhDrawn = 10000;
+
+    mavlink_battery_status_t batteryStatus;
+    ASSERT_TRUE(sendAndDecodeBatteryStatus(&batteryStatus));
+    EXPECT_EQ(batteryStatus.energy_consumed, -1);
 }
 
 TEST(MavlinkTelemetryTest, StatusTextSuppressesUnchangedOsdNoticeUntilRepeatInterval)
@@ -4238,7 +4314,7 @@ bool sensors(uint32_t mask)
 
 bool isAmperageConfigured(void)
 {
-    return false;
+    return testAmperageConfigured;
 }
 
 bool isBlackboxDeviceFull(void)
@@ -4263,7 +4339,7 @@ int32_t getMAhDrawn(void)
 
 int32_t getMWhDrawn(void)
 {
-    return 0;
+    return testMWhDrawn;
 }
 
 uint8_t getBatteryCellCount(void)
