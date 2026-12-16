@@ -3,7 +3,21 @@
 #include <limits>
 
 extern "C" {
+#include "navigation/navigation_vtol_heading_logic.h"
 #include "navigation/navigation_vtol_weathervane_control.h"
+}
+
+TEST(VtolWvCapture, OnlyEnabledWindAlignmentCapsThePostSwitchHeadingStep)
+{
+    for (bool enabled : {false, true}) {
+        for (bool windAlignment : {false, true}) {
+            const auto rate = vtolWvCaptureRateLimit(enabled, windAlignment, 5, 60);
+            EXPECT_EQ(navVtolHeadingStep(35900, 9000, 35900, 100, rate),
+                enabled && windAlignment ? 35950 : 50);
+        }
+    }
+    EXPECT_EQ(vtolWvCaptureRateLimit(true, true, 10, 3), 3);
+    EXPECT_EQ(vtolWvCaptureRateLimit(true, true, 10, 0), 0);
 }
 
 class VtolWvControl : public ::testing::Test {

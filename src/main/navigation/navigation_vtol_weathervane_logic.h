@@ -63,8 +63,8 @@ typedef struct {
     bool initialized;
     bool pilotCancelled;
     bool eligible;
-    float filtered[2];
     bool forceInitialized;
+    float filtered[2];
     float filteredForce;
 } vtolWeathervaneState_t;
 
@@ -127,8 +127,8 @@ static inline vtolWeathervaneOutput_t vtolWeathervaneUpdate(
         .forceValid = false, .rawForce = 0, .filteredForce = 0 };
     if (!state->initialized || state->session != input->session || !input->session) {
         *state = (vtolWeathervaneState_t){ .lastUpdateMs = nowMs, .activeMs = 0, .session = input->session,
-            .initialized = true, .pilotCancelled = false, .eligible = false, .filtered = {0, 0},
-            .forceInitialized = false, .filteredForce = 0 };
+            .initialized = true, .pilotCancelled = false, .eligible = false, .forceInitialized = false,
+            .filtered = {0, 0}, .filteredForce = 0 };
     }
     const uint32_t elapsedMs = nowMs - state->lastUpdateMs;
     state->lastUpdateMs = nowMs;

@@ -2827,6 +2827,14 @@ static bool beginRthFwToMcLandingTransitionIfDue(const fpVector3_t *homePos)
     return true;
 }
 
+static void stepPostSwitchHeading(int32_t target, uint8_t rateLimit)
+{
+    const timeMs_t now = millis();
+    navPostSwitchHeading.command = navVtolHeadingStep(navPostSwitchHeading.command, target,
+        posControl.actualState.yaw, now - navPostSwitchHeading.lastUpdateMs, rateLimit);
+    navPostSwitchHeading.lastUpdateMs = now;
+}
+
 static bool updateVTOLTransitionCapture(void)
 {
     const fpVector3_t actualPos = navGetCurrentActualPositionAndVelocity()->pos;
@@ -2893,13 +2901,9 @@ static bool updateVTOLTransitionCapture(void)
         navPostSwitchHeading.lastUpdateMs = millis();
     }
 
-    const timeMs_t now = millis();
-    navPostSwitchHeading.command = navVtolHeadingStep(navPostSwitchHeading.command,
-        navPostSwitchHeading.target, posControl.actualState.yaw,
-        now - navPostSwitchHeading.lastUpdateMs,
-        weathervaneEnabled() && navPostSwitchHeading.windAlignment ?
-            MIN(vtolWeathervaneConfig()->rate, pidProfile()->heading_hold_rate_limit) : pidProfile()->heading_hold_rate_limit);
-    navPostSwitchHeading.lastUpdateMs = now;
+    stepPostSwitchHeading(navPostSwitchHeading.target, vtolWvCaptureRateLimit(
+        weathervaneEnabled(), navPostSwitchHeading.windAlignment,
+        vtolWeathervaneConfig()->rate, pidProfile()->heading_hold_rate_limit));
     setDesiredPosition(&navMixerATRthCapture.holdPos,
         navPostSwitchHeading.command,
         NAV_POS_UPDATE_XY | NAV_POS_UPDATE_HEADING);
@@ -2993,10 +2997,7 @@ static bool updatePostSwitchHeadingRecovery(const fpVector3_t *destination)
     }
 
     if (navPostSwitchHeading.followTarget && allowed) {
-        const timeMs_t now = millis();
-        navPostSwitchHeading.command = navVtolHeadingStep(navPostSwitchHeading.command, bearing,
-            posControl.actualState.yaw, now - navPostSwitchHeading.lastUpdateMs, pidProfile()->heading_hold_rate_limit);
-        navPostSwitchHeading.lastUpdateMs = now;
+        stepPostSwitchHeading(bearing, pidProfile()->heading_hold_rate_limit);
     }
     setDesiredPosition(NULL, navPostSwitchHeading.command, NAV_POS_UPDATE_HEADING);
     return false;
@@ -6576,6 +6577,9 @@ void navigationUpdateVtolWeathervane(void)
     }
 }
 
+// Prefer compact code for this optional observer, not for the normal navigation loop.
+static void publishVtolWeathervaneDiagnostic(vtolWeathervaneState_t *diagnostic) __attribute__((cold));
+
 static void updateVtolWeathervaneDiagnostic(void)
 {
     static vtolWeathervaneState_t diagnostic;
@@ -6586,6 +6590,11 @@ static void updateVtolWeathervaneDiagnostic(void)
         return;
     }
 
+    publishVtolWeathervaneDiagnostic(&diagnostic);
+}
+
+static void publishVtolWeathervaneDiagnostic(vtolWeathervaneState_t *diagnostic)
+{
     const navigationFSMStateFlags_t flags = navGetStateFlags(posControl.navState);
     vtolWeathervaneInput_t input = {0};
     uint32_t observationStatus = 0;
@@ -6657,7 +6666,7 @@ static void updateVtolWeathervaneDiagnostic(void)
     const bool windValid = getEstimatedWindSnapshot(&windNorth, &windEast);
     observationStatus |= vtolWeathervaneWindStatus(true, windValid, windNorth, windEast);
 #endif
-    const vtolWeathervaneOutput_t output = vtolWeathervaneUpdate(&diagnostic, &input, millis());
+    const vtolWeathervaneOutput_t output = vtolWeathervaneUpdate(diagnostic, &input, millis());
     // Deliberately no writes to navigation targets, PID state, RC commands or wind estimates.
     DEBUG_SET(DEBUG_VTOL_WEATHERVANE, 0, vtolWeathervaneDebugFlags(&output, observationStatus));
     DEBUG_SET(DEBUG_VTOL_WEATHERVANE, 1, posControl.rcAdjustment[ROLL]);
