@@ -44,10 +44,13 @@ enum {
     UBLOX_GNSS10_GAL_E5A = 12,
     UBLOX_GNSS10_BDS_B2A = 13,
     UBLOX_GNSS10_QZSS_L5 = 14,
-    UBLOX_GNSS10_KEY_COUNT = 15
+    UBLOX_GNSS10_GPS_L5 = 15,
+    UBLOX_GNSS10_KEY_COUNT = 16
 };
+STATIC_ASSERT(UBLOX_GNSS10_KEY_COUNT <= 16, gnss10_keys_fit_in_uint16);
 #define UBLOX_GNSS10_ALL_KEYS       ((1 << UBLOX_GNSS10_KEY_COUNT) - 1)
-#define UBLOX_GNSS10_L5_KEYS        ((1 << UBLOX_GNSS10_GAL_E5A) | (1 << UBLOX_GNSS10_BDS_B2A) | (1 << UBLOX_GNSS10_QZSS_L5))
+#define UBLOX_GNSS10_L5_KEYS        ((1 << UBLOX_GNSS10_GAL_E5A) | (1 << UBLOX_GNSS10_BDS_B2A) | (1 << UBLOX_GNSS10_QZSS_L5) | \
+                                     (1 << UBLOX_GNSS10_GPS_L5))
 uint16_t ubloxGnss10KeysFromValget(const uint8_t *payload, uint16_t length);
 int ubloxGnss10Pairs(ubx_config_data8_payload_t *pairs, uint8_t gnss, bool sbas, uint16_t known, bool enablesOnly);
 

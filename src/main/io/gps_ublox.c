@@ -536,6 +536,18 @@ static void configureGNSS10(bool enablesOnly)
     ubloxSendSetCfgBytes(pairs, count);
 }
 
+static bool ubloxHasGpsL5(void)
+{
+    return ubxGnss10KeysRead ? (ubxGnss10Keys & (1 << UBLOX_GNSS10_GPS_L5)) : ubxDualBand;
+}
+
+// GPS L5 is broadcast unhealthy while pre-operational; the key is only in app note UBX-21038688, so it goes alone
+static void configureGpsL5Health(void)
+{
+    ubx_config_data8_payload_t pair = { UBLOX_CFG_SIGNAL_L5_HEALTH_OVERRIDE, 1 };
+    ubloxSendSetCfgBytes(&pair, 1);
+}
+
 static void configureGNSS(void)
 {
     int blocksUsed = 0;
@@ -1236,6 +1248,13 @@ STATIC_PROTOTHREAD(gpsConfigure)
         if ( use_VALSET && (gpsState.hwVersion >= UBX_HW_VERSION_UBLOX10) ) {
             pollGnss10Keys();
             ptWaitTimeout((ubxGnss10KeysRead || _ack_state == UBX_ACK_GOT_NAK), GPS_CFG_CMD_TIMEOUT_MS);
+
+            // Before the signals, whose change restarts the receiver's GNSS
+            if (ubloxHasGpsL5()) {
+                gpsSetProtocolTimeout(GPS_SHORT_TIMEOUT);
+                configureGpsL5Health();
+                ptWaitTimeout((_ack_state == UBX_ACK_GOT_ACK || _ack_state == UBX_ACK_GOT_NAK), GPS_CFG_CMD_TIMEOUT_MS);
+            }
 
             gpsSetProtocolTimeout(GPS_SHORT_TIMEOUT);
             configureGNSS10(false);

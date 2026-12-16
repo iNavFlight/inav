@@ -121,9 +121,10 @@ TEST(GPSUbloxTest, ValgetGnss10Keys)
     appendPair(payload, 0x40520001, 4);     // another group, four bytes: skipped
     appendPair(payload, UBLOX_CFG_QZSS_L1CA_ENA, 1);
     appendPair(payload, UBLOX_CFG_SIGNAL_GAL_E5A_ENA, 1);
+    appendPair(payload, UBLOX_CFG_SIGNAL_GPS_L5_ENA, 1);
 
-    // Their places in INAV's key table: SBAS_ENA, GAL_ENA, BDS_B1_ENA, QZSS_L1CA_ENA, GAL_E5A_ENA
-    const uint16_t expected = (1 << 0) | (1 << 1) | (1 << 7) | (1 << 9) | (1 << 12);
+    // Their places in INAV's key table: SBAS_ENA, GAL_ENA, BDS_B1_ENA, QZSS_L1CA_ENA, GAL_E5A_ENA, GPS_L5_ENA
+    const uint16_t expected = (1 << 0) | (1 << 1) | (1 << 7) | (1 << 9) | (1 << 12) | (1 << 15);
     EXPECT_EQ(expected, ubloxGnss10KeysFromValget(payload.data(), payload.size()));
 
     // A pair cut short is left out
@@ -153,6 +154,7 @@ TEST(GPSUbloxTest, Gnss10PairsM10)
 
     EXPECT_EQ(12, count);
     EXPECT_EQ(-1, pairValue(pairs, count, UBLOX_CFG_SIGNAL_GAL_E5A_ENA));
+    EXPECT_EQ(-1, pairValue(pairs, count, UBLOX_CFG_SIGNAL_GPS_L5_ENA));
     EXPECT_EQ(1, pairValue(pairs, count, UBLOX_CFG_SIGNAL_BDS_B1C_ENA));     // next to Glonass
     EXPECT_EQ(0, pairValue(pairs, count, UBLOX_CFG_SIGNAL_BDS_B1_ENA));
     EXPECT_EQ(1, pairValue(pairs, count, UBLOX_CFG_QZSS_L1S_ENA));
@@ -188,7 +190,7 @@ TEST(GPSUbloxTest, Gnss10PairsF10)
     ubx_config_data8_payload_t pairs[UBLOX_GNSS10_KEY_COUNT];
     const int count = ubloxGnss10Pairs(pairs, gnss, false, f10Keys, false);
 
-    EXPECT_EQ(13, count);
+    EXPECT_EQ(14, count);
     EXPECT_EQ(-1, pairValue(pairs, count, UBLOX_CFG_GLO_ENA));
     EXPECT_EQ(1, pairValue(pairs, count, UBLOX_CFG_SIGNAL_BDS_B1C_ENA));
     EXPECT_EQ(0, pairValue(pairs, count, UBLOX_CFG_SIGNAL_BDS_B1_ENA));
@@ -196,6 +198,7 @@ TEST(GPSUbloxTest, Gnss10PairsF10)
     EXPECT_EQ(1, pairValue(pairs, count, UBLOX_CFG_SIGNAL_GAL_E5A_ENA));
     EXPECT_EQ(1, pairValue(pairs, count, UBLOX_CFG_SIGNAL_BDS_B2A_ENA));
     EXPECT_EQ(1, pairValue(pairs, count, UBLOX_CFG_QZSS_L5_ENA));
+    EXPECT_EQ(1, pairValue(pairs, count, UBLOX_CFG_SIGNAL_GPS_L5_ENA));
 }
 
 TEST(GPSUbloxTest, Gnss10PairsF10BandsTogether)
@@ -204,13 +207,14 @@ TEST(GPSUbloxTest, Gnss10PairsF10BandsTogether)
     ubx_config_data8_payload_t pairs[UBLOX_GNSS10_KEY_COUNT];
     const int count = ubloxGnss10Pairs(pairs, UBX_MON_GNSS_GPS_MASK, false, f10Keys, false);
 
-    EXPECT_EQ(13, count);
+    EXPECT_EQ(14, count);
     EXPECT_EQ(0, pairValue(pairs, count, UBLOX_CFG_SIGNAL_GAL_E1_ENA));
     EXPECT_EQ(0, pairValue(pairs, count, UBLOX_CFG_SIGNAL_GAL_E5A_ENA));
     EXPECT_EQ(0, pairValue(pairs, count, UBLOX_CFG_SIGNAL_BDS_B1C_ENA));
     EXPECT_EQ(0, pairValue(pairs, count, UBLOX_CFG_SIGNAL_BDS_B2A_ENA));
     EXPECT_EQ(1, pairValue(pairs, count, UBLOX_CFG_QZSS_L1CA_ENA));
     EXPECT_EQ(1, pairValue(pairs, count, UBLOX_CFG_QZSS_L5_ENA));
+    EXPECT_EQ(1, pairValue(pairs, count, UBLOX_CFG_SIGNAL_GPS_L5_ENA));
 }
 
 TEST(GPSUbloxTest, Gnss10PairsConstellationsOnly)

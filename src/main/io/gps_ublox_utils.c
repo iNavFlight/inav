@@ -120,7 +120,7 @@ static const uint32_t ubloxGnss10Keys[UBLOX_GNSS10_KEY_COUNT] = {
     UBLOX_CFG_SIGNAL_SBAS_L1CA_ENA, UBLOX_CFG_SIGNAL_GAL_E1_ENA, UBLOX_CFG_SIGNAL_BDS_B1_ENA, UBLOX_CFG_SIGNAL_BDS_B1C_ENA,
     UBLOX_CFG_QZSS_L1CA_ENA, UBLOX_CFG_QZSS_L1S_ENA, UBLOX_CFG_GLO_L1_ENA,
     // A dual band receiver refuses a constellation turned on with one of its bands off
-    UBLOX_CFG_SIGNAL_GAL_E5A_ENA, UBLOX_CFG_SIGNAL_BDS_B2A_ENA, UBLOX_CFG_QZSS_L5_ENA
+    UBLOX_CFG_SIGNAL_GAL_E5A_ENA, UBLOX_CFG_SIGNAL_BDS_B2A_ENA, UBLOX_CFG_QZSS_L5_ENA, UBLOX_CFG_SIGNAL_GPS_L5_ENA
 };
 
 uint16_t ubloxGnss10KeysFromValget(const uint8_t *payload, uint16_t length)
@@ -162,7 +162,7 @@ int ubloxGnss10Pairs(ubx_config_data8_payload_t *pairs, uint8_t gnss, bool sbas,
     const uint8_t values[UBLOX_GNSS10_KEY_COUNT] = {
         sbas, galileo, beidou, 1, glonass,
         sbas, galileo, beidou && !b1c, beidou && b1c, 1, 1, glonass,
-        galileo, beidou, 1
+        galileo, beidou, 1, 1
     };
     int count = 0;
 
