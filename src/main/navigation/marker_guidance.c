@@ -96,10 +96,16 @@ typedef struct {
     int32_t targetHeadingCd;
     uint16_t markerAglCm;
     uint32_t horizontalOffsetSquaredCm;
-    timeMs_t lastUpdateMs;
+    timeMs_t capturedMs;
     uint32_t sequence;
     bool valid;
 } markerGuidanceTargetCache_t;
+
+typedef struct {
+    timeMs_t releasedMs;
+    bool blocked;
+    bool checkAge;
+} markerGuidanceRelease_t;
 
 typedef struct {
     markerGuidanceState_e state;
@@ -112,12 +118,16 @@ typedef struct {
     int32_t latchedHeadingCd;
     uint32_t rejectedHeadingTargetSequence;
     uint32_t rejectedPositionTargetSequence;
+    markerGuidanceRelease_t positionRelease;
+    markerGuidanceRelease_t headingRelease;
     bool lastFreshMarkerWasLow;
     uint32_t lastLandExitTargetSequence;
     markerGuidanceRetrySettleState_t retrySettle;
     markerGuidanceRetrySettleState_t prelandingSettle;
     markerGuidanceAltitudeHoldState_t altitudeHold;
     markerGuidanceTargetConfirmationState_t targetConfirmation;
+    timeMs_t confirmationHoldStartMs;
+    bool confirmationHoldStarted;
     markerGuidanceCorrectionDirectionState_t correctionDirection;
     float retryStartAltitudeCm;
     float lostHoldPositionNorthCm;
@@ -225,6 +235,44 @@ static bool markerGuidanceNavigationCaptureActive(navigationFSMStateFlags_t navS
         (!markerGuidance.targetAcquiredInContext && navigationVtolMcProtectionPositionCapturePending(navStateFlags));
 }
 
+// Only the reported frame age is in the FC time domain, not the camera clock.
+// Keep the release boundary until even the oldest acceptable packet is newer.
+static void updateMarkerRelease(markerGuidanceRelease_t *release, bool blocked, timeMs_t nowMs)
+{
+    if (release->blocked && !blocked) {
+        release->releasedMs = nowMs;
+        release->checkAge = true;
+    }
+    release->blocked = blocked;
+    if (release->checkAge && nowMs - release->releasedMs > navConfig()->general.marker_guidance_max_target_age_ms) {
+        release->checkAge = false;
+    }
+}
+
+static void updateMarkerReleases(timeMs_t nowMs, bool blockBoth)
+{
+    if (!markerGuidanceIsPlMode()) {
+        return;
+    }
+    const bool bothWereBlocked = markerGuidance.positionRelease.blocked && markerGuidance.headingRelease.blocked;
+    updateMarkerRelease(&markerGuidance.positionRelease, blockBoth || markerGuidancePositionTakeoverActiveNow(), nowMs);
+    updateMarkerRelease(&markerGuidance.headingRelease, blockBoth || posControl.flags.isAdjustingHeading, nowMs);
+    if (bothWereBlocked && (!markerGuidance.positionRelease.blocked || !markerGuidance.headingRelease.blocked)) {
+        // Do not average poses from capture/recovery into a new reference.
+        markerGuidanceResetTargetConfirmation(&markerGuidance.targetConfirmation);
+    }
+    if (markerGuidance.positionRelease.blocked) {
+        // Never differentiate a post-release pose against a pre-takeover pose.
+        markerGuidance.observedPreviousSampleValid = false;
+        markerGuidance.observedVelocityValid = false;
+    }
+}
+
+static bool markerFrameBlocked(const markerGuidanceRelease_t *release, timeMs_t nowMs, uint32_t ageMs)
+{
+    return release->blocked || (release->checkAge && ageMs > nowMs - release->releasedMs);
+}
+
 static markerGuidanceContext_e markerGuidanceSelectContext(navigationFSMStateFlags_t navStateFlags)
 {
     if (!isMcHoverCapableProfileActive()) {
@@ -270,7 +318,7 @@ static void clearTargetCache(void)
     markerGuidance.target.targetHeadingCd = 0;
     markerGuidance.target.markerAglCm = 0;
     markerGuidance.target.horizontalOffsetSquaredCm = 0;
-    markerGuidance.target.lastUpdateMs = 0;
+    markerGuidance.target.capturedMs = 0;
     markerGuidance.target.sequence = 0;
     markerGuidance.target.valid = false;
 }
@@ -288,6 +336,9 @@ static void clearContextRuntime(void)
     markerGuidance.latchedHeadingCd = 0;
     markerGuidance.rejectedHeadingTargetSequence = 0;
     markerGuidance.rejectedPositionTargetSequence = 0;
+    markerGuidance.positionRelease = (markerGuidanceRelease_t){0};
+    markerGuidance.headingRelease = (markerGuidanceRelease_t){0};
+    markerGuidance.confirmationHoldStarted = false;
     markerGuidance.lastFreshMarkerWasLow = false;
     markerGuidance.lastLandExitTargetSequence = markerGuidance.target.sequence;
     markerGuidanceResetRetrySettle(&markerGuidance.retrySettle);
@@ -333,6 +384,7 @@ static void updateContextRuntime(markerGuidanceContext_e newContext)
     }
 
     markerGuidance.activeContext = newContext;
+    markerGuidance.confirmationHoldStarted = false;
     markerGuidance.stateDeadlineMs = 0;
     markerGuidance.retryCount = 0;
     markerGuidance.targetAcquiredInContext = false;
@@ -380,7 +432,7 @@ static bool markerGuidanceTargetIsFresh(timeMs_t nowMs, markerGuidanceReason_e *
     if (!markerGuidanceSampleIsFresh(
             true,
             nowMs,
-            markerGuidance.target.lastUpdateMs,
+            markerGuidance.target.capturedMs,
             navConfig()->general.marker_guidance_max_target_age_ms)) {
         if (reasonOut) {
             *reasonOut = MARKER_GUIDANCE_REASON_STALE;
@@ -710,6 +762,20 @@ static bool markerGuidanceTargetConfirmationPending(timeMs_t nowMs)
     return true;
 }
 
+static bool markerConfirmationBlocksDescent(timeMs_t nowMs)
+{
+    if (!markerGuidanceTargetConfirmationPending(nowMs)) {
+        return false;
+    }
+    // A stream of inconsistent candidates must not renew the pause on every
+    // frame. Keep checking candidates even after this landing's budget expires.
+    if (!markerGuidance.confirmationHoldStarted) {
+        markerGuidance.confirmationHoldStarted = true;
+        markerGuidance.confirmationHoldStartMs = nowMs;
+    }
+    return nowMs - markerGuidance.confirmationHoldStartMs < navConfig()->general.marker_guidance_lost_hold_time_ms;
+}
+
 static bool markerGuidanceRthPrelandingXyReady(timeMs_t nowMs)
 {
     if (!markerGuidanceIsRthPrelandingContext()) {
@@ -725,7 +791,7 @@ static bool markerGuidanceRthPrelandingXyReady(timeMs_t nowMs)
         const float eastErrorCm = markerGuidance.lostHoldPositionEastCm - actualPosition->y;
         return markerGuidancePrelandingHeldTargetReady(
             markerGuidanceDeadlineReached(nowMs, markerGuidance.stateDeadlineMs),
-            markerGuidanceTargetConfirmationPending(nowMs),
+            markerConfirmationBlocksDescent(nowMs),
             posControl.flags.estPosStatus >= EST_USABLE,
             posControl.flags.estVelStatus == EST_TRUSTED,
             posControl.actualState.velXY,
@@ -739,7 +805,7 @@ static bool markerGuidanceRthPrelandingXyReady(timeMs_t nowMs)
         markerGuidanceTargetIsFresh(nowMs, NULL),
         markerGuidance.targetAcquiredInContext,
         markerGuidance.positionTargetOwned,
-        markerGuidanceTargetConfirmationPending(nowMs),
+        markerConfirmationBlocksDescent(nowMs),
         posControl.flags.estVelStatus == EST_TRUSTED,
         posControl.actualState.velXY,
         markerGuidanceRetrySettleSpeedLimit(navConfig()->mc.braking_disengage_speed),
@@ -755,10 +821,11 @@ static bool markerGuidanceUpdateRthPrelandingSettle(timeMs_t nowMs)
         return true;
     }
 
-    const bool confirmationPending = markerGuidanceTargetConfirmationPending(nowMs);
-    const bool targetFresh = markerGuidanceTargetIsFresh(nowMs, NULL);
+    const bool confirmationPending = markerConfirmationBlocksDescent(nowMs);
+    const bool targetFresh = markerGuidanceTargetIsFresh(nowMs, NULL) &&
+        markerGuidanceHeadingSampleAllowed(markerGuidance.target.sequence, markerGuidance.rejectedPositionTargetSequence);
 
-    // A partially confirmed target delays descent only while packets continue.
+    // Unconfirmed observations can only delay descent for a bounded time.
     // Without a visible target, RTH retains its original landing behavior.
     if (!targetFresh && !confirmationPending && !markerGuidance.prelandingHeldTargetLoss) {
         markerGuidanceResetRetrySettle(&markerGuidance.prelandingSettle);
@@ -925,6 +992,7 @@ void markerGuidanceUpdate(navigationFSMStateFlags_t navStateFlags)
     if (!isMcHoverCapableProfileActive()) {
         releaseGuidancePositionTarget();
         clearContextRuntime();
+        updateMarkerReleases(nowMs, true);
         // A pose observed in FW must not become an MC guidance
         // target after a profile switch without a new post-switch observation.
         markerGuidance.rejectedPositionTargetSequence = markerGuidance.target.sequence;
@@ -954,6 +1022,10 @@ void markerGuidanceUpdate(navigationFSMStateFlags_t navStateFlags)
 
     updateContextRuntime(selectedContext);
 
+    const bool captureActive = markerGuidanceNavigationCaptureActive(navStateFlags);
+    const bool vtolRecoveryRequested = navigationVtolMcProtectionGuidanceRecoveryActive();
+    updateMarkerReleases(nowMs, captureActive || vtolRecoveryRequested || !positionEstimateUsable);
+
     if (posControl.flags.isAdjustingHeading) {
         // Do not restore a cached marker heading when the pilot releases yaw.
         // A subsequent marker packet explicitly returns heading ownership to PL.
@@ -967,7 +1039,7 @@ void markerGuidanceUpdate(navigationFSMStateFlags_t navStateFlags)
         return;
     }
 
-    if (markerGuidanceNavigationCaptureActive(navStateFlags)) {
+    if (captureActive) {
         // Braking/capture owns XY and yaw, including post-transition mission LAND.
         // A pose from this phase must not be replayed as soon as capture ends.
         suspendPositionAcquisitionUntilNewSample();
@@ -988,7 +1060,6 @@ void markerGuidanceUpdate(navigationFSMStateFlags_t navStateFlags)
     }
 
     const bool recoveryWasPaused = markerGuidance.vtolRecoveryPaused;
-    const bool vtolRecoveryRequested = navigationVtolMcProtectionGuidanceRecoveryActive();
     const bool targetBelongsToContext = selectedContext != MARKER_GUIDANCE_CONTEXT_LAND ||
         markerGuidanceLandSampleIsNewForContext(
             markerGuidance.target.sequence,
@@ -1404,8 +1475,7 @@ void markerGuidanceSetEstimatorDebug(const markerGuidanceEstimatorDebug_t *diagn
 
 bool markerGuidanceGetVelocityObservation(markerGuidanceVelocityObservation_t *observation)
 {
-    const uint64_t ageMs = (uint64_t)markerGuidance.captureAgeMs +
-        (uint32_t)(millis() - markerGuidance.captureClock.receivedMs);
+    const uint32_t ageMs = millis() - markerGuidance.target.capturedMs;
     if (!observation || !markerGuidanceUsesLocalVelocity() ||
         !markerGuidance.observedVelocityValid || markerGuidance.targetConfirmation.active ||
         markerGuidance.captureStatus != MARKER_CAPTURE_CONTINUOUS ||
@@ -1616,7 +1686,7 @@ void markerGuidanceUpdateDebug(void)
         (((uint32_t)debugReason & 0xFFU) << 8) |
         (((uint32_t)markerGuidance.retryCount & 0xFFU) << 16) |
         (((uint32_t)markerGuidance.lastMspReason & 0xFFU) << 24);
-    const uint32_t targetAgeMs = markerGuidance.target.valid ? nowMs - markerGuidance.target.lastUpdateMs : 0;
+    const uint32_t targetAgeMs = markerGuidance.target.valid ? nowMs - markerGuidance.target.capturedMs : 0;
     const int32_t targetAgeDebug = markerGuidance.target.valid
         ? (targetAgeMs <= INT32_MAX ? (int32_t)targetAgeMs : INT32_MAX)
         : -1;
@@ -1724,7 +1794,7 @@ static void calculateMarkerGuidanceLandControl(markerGuidanceLandControl_t *cont
         return;
     }
 
-    if (markerGuidanceTargetConfirmationPending(millis())) {
+    if (markerConfirmationBlocksDescent(millis())) {
         // Do not continue a mission/RTH descent while a substantially moved
         // marker target is still being checked.
         controlOut->mode = MARKER_GUIDANCE_LAND_CTRL_HOLD;
@@ -1886,6 +1956,16 @@ bool markerGuidanceHandleMspTargetUpdate(
 
     const fpVector3_t *actualPosition = &navGetCurrentActualPositionAndVelocity()->pos;
     const timeMs_t nowMs = millis();
+    const navigationFSMStateFlags_t navStateFlags = navGetCurrentStateFlags();
+    const bool mcProfileActive = isMcHoverCapableProfileActive();
+    const bool vtolRecoveryActive = navigationVtolMcProtectionGuidanceRecoveryActive();
+    const bool captureActive = markerGuidanceNavigationCaptureActive(navStateFlags);
+    // MSP may run on either side of the NAV update that ends a takeover.
+    updateMarkerReleases(nowMs, !mcProfileActive || captureActive || vtolRecoveryActive);
+    const bool blockPosition = markerGuidanceIsPlMode() &&
+        markerFrameBlocked(&markerGuidance.positionRelease, nowMs, update->captureAgeMs);
+    const bool blockHeading = markerGuidanceIsPlMode() &&
+        markerFrameBlocked(&markerGuidance.headingRelease, nowMs, update->captureAgeMs);
     const markerGuidanceCaptureStatus_e captureStatus = markerGuidanceCheckCaptureTime(
         &markerGuidance.captureClock, update, nowMs, navConfig()->general.marker_guidance_max_target_age_ms);
     markerGuidance.captureStatus = captureStatus;
@@ -1894,6 +1974,13 @@ bool markerGuidanceHandleMspTargetUpdate(
         markerGuidance.observedPreviousSampleValid = false;
         responseOut->reason = captureStatus == MARKER_CAPTURE_INVALID_TIME ?
             MARKER_GUIDANCE_REASON_INVALID_TARGET : MARKER_GUIDANCE_REASON_STALE;
+        markerGuidance.lastMspReason = responseOut->reason;
+        return true;
+    }
+    if (blockPosition && blockHeading && !markerGuidance.positionRelease.blocked &&
+        !markerGuidance.headingRelease.blocked) {
+        // A queued pre-release frame cannot replace the confirmed reference.
+        responseOut->reason = MARKER_GUIDANCE_REASON_STALE;
         markerGuidance.lastMspReason = responseOut->reason;
         return true;
     }
@@ -1956,7 +2043,7 @@ bool markerGuidanceHandleMspTargetUpdate(
         // differentiates to NEGATIVE vehicle velocity, independent of GPS.
         // Exposure intervals remove transport jitter, but this remains an
         // interval-average observation, NOT an instantaneous control input.
-        markerGuidance.observedVelocityValid = markerGuidanceIsPlMode() &&
+        markerGuidance.observedVelocityValid = markerGuidanceIsPlMode() && !blockPosition &&
             markerGuidance.observedPreviousSampleValid && markerGuidance.target.valid &&
             !targetReferenceChanged && captureStatus == MARKER_CAPTURE_CONTINUOUS;
         if (markerGuidance.observedVelocityValid) {
@@ -1976,12 +2063,20 @@ bool markerGuidanceHandleMspTargetUpdate(
             .targetHeadingCd = resolved.targetHeadingCd,
             .markerAglCm = resolved.markerAglCm,
             .horizontalOffsetSquaredCm = markerGuidanceHorizontalOffsetSquaredCm(update),
-            .lastUpdateMs = nowMs,
+            .capturedMs = markerGuidanceIsPlMode() ? nowMs - update->captureAgeMs : nowMs,
             .sequence = markerGuidanceNextSampleSequence(markerGuidance.target.sequence),
             .valid = true,
         };
         markerGuidance.target = newTarget;
-        markerGuidance.observedPreviousSampleValid = markerGuidanceIsPlMode();
+        if (blockPosition) {
+            markerGuidance.rejectedPositionTargetSequence = newTarget.sequence;
+        } else {
+            markerGuidance.confirmationHoldStarted = false;
+        }
+        if (blockHeading) {
+            markerGuidance.rejectedHeadingTargetSequence = newTarget.sequence;
+        }
+        markerGuidance.observedPreviousSampleValid = markerGuidanceIsPlMode() && !blockPosition;
         if (targetReferenceChanged) {
             markerGuidance.captureStatus = MARKER_CAPTURE_REFERENCE_RESET;
         }
@@ -2001,8 +2096,6 @@ bool markerGuidanceHandleMspTargetUpdate(
         markerGuidance.captureStatus = MARKER_CAPTURE_REFERENCE_RESET;
     }
 
-    const bool mcProfileActive = isMcHoverCapableProfileActive();
-    const navigationFSMStateFlags_t navStateFlags = navGetCurrentStateFlags();
     const markerGuidanceContext_e selectedContext = markerGuidanceSelectContext(navStateFlags);
     const bool positionTakeover = markerGuidancePositionTakeoverActiveNow();
 
@@ -2018,19 +2111,15 @@ bool markerGuidanceHandleMspTargetUpdate(
         // The navigation loop resets guidance in these states, so the accepted sample is cached but not in use.
         responseOut->reason = MARKER_GUIDANCE_REASON_OK;
     } else {
-        const bool vtolRecoveryActive = navigationVtolMcProtectionGuidanceRecoveryActive();
-        const bool vtolCaptureBlocksAcquisition = navigationVtolMcProtectionPositionCaptureActive() ||
-            (!markerGuidance.targetAcquiredInContext &&
-             navigationVtolMcProtectionPositionCapturePending(navStateFlags));
-        const bool horizontalCorrectionUsed = !vtolRecoveryActive && markerGuidancePositionTargetAllowed(
+        const bool horizontalCorrectionUsed = !vtolRecoveryActive && !blockPosition && markerGuidancePositionTargetAllowed(
             navStateFlags & NAV_CTL_POS,
             posControl.flags.estPosStatus >= EST_USABLE,
             STATE(NAV_CRUISE_BRAKING),
-            vtolCaptureBlocksAcquisition,
+            captureActive,
             positionTakeover);
 
         int32_t headingCd = posControl.desiredState.yaw;
-        const bool headingUsed = (navStateFlags & NAV_CTL_YAW) && markerGuidanceSelectHeadingOverride(
+        const bool headingUsed = !blockHeading && (navStateFlags & NAV_CTL_YAW) && markerGuidanceSelectHeadingOverride(
             markerGuidanceIsPlMode(),
             selectedContext,
             true,

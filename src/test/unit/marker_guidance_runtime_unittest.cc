@@ -140,7 +140,8 @@ protected:
         tick(100);
     }
 
-    markerGuidanceMspResponse_t timedSample(uint64_t captureUs, unsigned ageMs = 0, int north = 100, int east = 100)
+    markerGuidanceMspResponse_t timedSample(uint64_t captureUs, unsigned ageMs = 0, int north = 100, int east = 100,
+        int yawErrorDeciDeg = 0)
     {
         markerGuidanceTargetUpdate_t pose = {};
         pose.offsetNorthCm = north;
@@ -148,6 +149,7 @@ protected:
         pose.markerAglCm = 100;
         pose.captureTimeUs = captureUs;
         pose.captureAgeMs = ageMs;
+        pose.yawErrorDeciDeg = yawErrorDeciDeg;
         markerGuidanceMspResponse_t response = {};
         EXPECT_TRUE(markerGuidanceHandleMspTargetUpdate(&pose, &response));
         return response;
@@ -1123,6 +1125,250 @@ TEST_F(MarkerGuidanceRuntimeTest, LocalVelocityResumesWithFreshPoseAfterCapture)
             EXPECT_TRUE(markerGuidanceOwnsHeading());
         }
     }
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, InconsistentCandidatesCannotKeepBlockingRthOrMissionLanding)
+{
+    for (unsigned context = 0; context < 3; context++) {
+        SetUp();
+        selectLanding(context == 2);
+        if (!context) {
+            posControl.navState = NAV_STATE_RTH_LOITER_PRIOR_TO_LANDING;
+            currentFlags = static_cast<navigationFSMStateFlags_t>(currentFlags & ~NAV_CTL_LAND);
+        }
+        nowMs = UINT32_MAX - 500;
+        unsigned holds = 0;
+        for (int i = 0; i < 600; i++) {
+            sample(i % 2 ? 100 : -100, 0);
+            markerGuidanceLandControl_t control = {};
+            markerGuidanceGetLandControl(&control, 50);
+            const bool held = context ? control.mode == MARKER_GUIDANCE_LAND_CTRL_HOLD :
+                !markerGuidanceRthPrelandingReady();
+            if (i == 0) {
+                ASSERT_TRUE(held);
+            }
+            holds += held;
+        }
+        EXPECT_LE(holds, 15U);
+        EXPECT_FALSE(markerGuidanceOwnsPositionTarget());
+        acquire();
+        EXPECT_TRUE(markerGuidanceOwnsPositionTarget());
+    }
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, DelayedPoseAfterCaptureCannotTakeXyYawOrCancelWind)
+{
+    for (unsigned context = 0; context < 3; context++) {
+        SetUp();
+        if (context) selectLanding(context == 2);
+        startActiveWind();
+        transitionCaptureActive = true;
+        for (unsigned i = 0; i < 4; i++) {
+            timedSample(1000000 + i * 100000, 200);
+            tick(100);
+            controlHeading();
+        }
+        transitionCaptureActive = false;
+        tick(10);
+        const auto delayed = timedSample(1400000, 210, 100, 100, 500);
+        EXPECT_FALSE(delayed.accepted);
+        EXPECT_EQ(MARKER_GUIDANCE_REASON_STALE, delayed.reason);
+        EXPECT_FALSE(delayed.usedNow);
+        tick(10);
+        controlHeading();
+        EXPECT_FALSE(markerGuidanceOwnsPositionTarget());
+        EXPECT_FALSE(markerGuidanceOwnsHeading());
+        EXPECT_FALSE(activeWind.cancelled);
+        tick(200);
+        timedSample(1700000, 120, 100, 100, 300);
+        tick();
+        EXPECT_FALSE(controlHeading().ownsHeading);
+        EXPECT_TRUE(markerGuidanceOwnsPositionTarget());
+        EXPECT_TRUE(markerGuidanceOwnsHeading());
+        EXPECT_EQ(3000, posControl.desiredState.yaw);
+    }
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, PartialConfirmationCannotSpanCaptureOrRecovery)
+{
+    for (bool recovery : {false, true}) {
+        SetUp();
+        transitionCaptureActive = !recovery;
+        recoveryActive = recovery;
+        sample(105, 100);
+        sample(105, 100);
+        transitionCaptureActive = recoveryActive = false;
+        sample();
+        EXPECT_FALSE(markerGuidanceOwnsPositionTarget());
+        sample();
+        EXPECT_FALSE(markerGuidanceOwnsPositionTarget());
+        sample();
+        EXPECT_TRUE(markerGuidanceOwnsPositionTarget());
+    }
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, MspBeforeNavCannotResumeCaptureOrBridgeVelocityAcrossIt)
+{
+    acquire();
+    sample();
+    markerGuidanceVelocityObservation_t observation = {};
+    ASSERT_TRUE(markerGuidanceGetVelocityObservation(&observation));
+    outputsSettling = true;
+    tick(20);
+    outputsSettling = false;
+    EXPECT_EQ(MARKER_GUIDANCE_REASON_STALE, timedSample(1400000, 20).reason);
+    tick(100);
+    EXPECT_FALSE(markerGuidanceOwnsPositionTarget());
+    ASSERT_TRUE(timedSample(1500000, 20).accepted);
+    tick(100);
+    EXPECT_TRUE(markerGuidanceOwnsPositionTarget());
+    EXPECT_FALSE(markerGuidanceGetVelocityObservation(&observation));
+    ASSERT_TRUE(timedSample(1600000, 20).accepted);
+    tick();
+    EXPECT_TRUE(markerGuidanceGetVelocityObservation(&observation));
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, ConfirmationBudgetSurvivesPrelandingToLandAndRearmsOnConfirmation)
+{
+    flightModeFlags = NAV_RTH_MODE;
+    posControl.navState = NAV_STATE_RTH_LOITER_PRIOR_TO_LANDING;
+    navConfig_System.general.marker_guidance_lost_hold_time_ms = 300;
+    sample();
+    ASSERT_FALSE(markerGuidanceRthPrelandingReady());
+    sample(-100);
+    sample();
+    sample(-100);
+    ASSERT_TRUE(markerGuidanceRthPrelandingReady());
+    selectLanding();
+    sample();
+    markerGuidanceLandControl_t control = {};
+    markerGuidanceGetLandControl(&control, 50);
+    EXPECT_EQ(MARKER_GUIDANCE_LAND_CTRL_NONE, control.mode);
+    sample(0, 0);
+    sample(0, 0);
+    sample(0, 0);
+    ASSERT_TRUE(markerGuidanceOwnsPositionTarget());
+    sample(-100);
+    markerGuidanceGetLandControl(&control, 50);
+    EXPECT_EQ(MARKER_GUIDANCE_LAND_CTRL_HOLD, control.mode);
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, NoisyReplacementKeepsConfirmedTargetAndDoesNotBlockFallback)
+{
+    selectLanding(true);
+    acquire();
+    const auto confirmedPosition = posControl.desiredState.pos;
+    markerGuidanceLandControl_t control = {};
+    for (int i = 0; i < 80; ++i) {
+        sample(i % 2 ? 300 : -300, 0);
+        markerGuidanceGetLandControl(&control, 50);
+    }
+    EXPECT_EQ(MW_NAV_STATE_MARKER_GUIDANCE_FALLBACK_NORMAL_LAND, guidanceState());
+    EXPECT_NE(MARKER_GUIDANCE_LAND_CTRL_HOLD, control.mode);
+    EXPECT_FLOAT_EQ(1.0f, control.descentScale);
+    EXPECT_TRUE(markerGuidanceOwnsPositionTarget());
+    EXPECT_FLOAT_EQ(confirmedPosition.x, posControl.desiredState.pos.x);
+    EXPECT_FLOAT_EQ(confirmedPosition.y, posControl.desiredState.pos.y);
+    sample(0, 0);
+    sample(0, 0);
+    sample(0, 0);
+    EXPECT_FLOAT_EQ(0, posControl.desiredState.pos.x);
+    EXPECT_FLOAT_EQ(0, posControl.desiredState.pos.y);
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, ContainmentDoesNotReportUseDuringRecovery)
+{
+    navConfig_System.general.marker_guidance_mode = NAV_MARKER_GUIDANCE_MODE_CONTAINMENT;
+    recoveryActive = true;
+    const auto blocked = timedSample(1000000);
+    EXPECT_TRUE(blocked.accepted);
+    EXPECT_FALSE(blocked.usedNow);
+    recoveryActive = false;
+    tick(100);
+    EXPECT_TRUE(timedSample(1100000).usedNow);
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, ContainmentRetainsReceiptBasedLifetime)
+{
+    navConfig_System.general.marker_guidance_mode = NAV_MARKER_GUIDANCE_MODE_CONTAINMENT;
+    ASSERT_TRUE(timedSample(1000000, 450).accepted);
+    tick(100);
+    EXPECT_EQ(MW_NAV_STATE_MARKER_GUIDANCE_POSHOLD_CORRECTION, guidanceState());
+    EXPECT_FALSE(markerGuidanceOwnsHeading());
+    tick(401);
+    EXPECT_EQ(MW_NAV_STATE_MARKER_GUIDANCE_TARGET_LOST_HOLD, guidanceState());
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, DelayedPoseAfterPilotReleaseBlocksOnlyTheAffectedAxis)
+{
+    for (bool yaw : {false, true}) {
+        SetUp();
+        nowMs = UINT32_MAX - 350;
+        acquire();
+        posControl.flags.isAdjustingHeading = yaw;
+        posControl.flags.isAdjustingPosition = !yaw;
+        tick(60);
+        controlHeading();
+        posControl.flags.isAdjustingHeading = posControl.flags.isAdjustingPosition = false;
+        tick(20);
+        timedSample(1300000, 80, 100, 100, 400);
+        tick();
+        controlHeading();
+        EXPECT_EQ(yaw, markerGuidanceOwnsPositionTarget());
+        EXPECT_EQ(!yaw, markerGuidanceOwnsHeading());
+        tick(100);
+        timedSample(1450000, 50, 100, 100, 200);
+        tick();
+        controlHeading();
+        EXPECT_TRUE(markerGuidanceOwnsPositionTarget());
+        EXPECT_TRUE(markerGuidanceOwnsHeading());
+        EXPECT_EQ(2000, posControl.desiredState.yaw);
+    }
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, DelayedRecoveryFrameCannotRestartLandingCorrection)
+{
+    selectLanding();
+    acquire();
+    recoveryActive = true;
+    posControl.actualState.yaw = 4500;
+    tick(150);
+    recoveryActive = false;
+    tick(10);
+    timedSample(1300000, 150, 100, 100, 600);
+    tick();
+    controlHeading();
+    EXPECT_EQ(MW_NAV_STATE_MARKER_GUIDANCE_TARGET_LOST_HOLD, guidanceState());
+    EXPECT_EQ(4500, posControl.desiredState.yaw);
+    tick(200);
+    timedSample(1600000, 70, 100, 100, 300);
+    tick();
+    controlHeading();
+    EXPECT_EQ(MW_NAV_STATE_MARKER_GUIDANCE_LAND_CORRECTION, guidanceState());
+    EXPECT_EQ(7500, posControl.desiredState.yaw);
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, ConfirmedTargetAgeIncludesCaptureDelayNotNextCandidatesAge)
+{
+    selectLanding();
+    nowMs = 50;
+    for (int i = 0; i < 4; ++i) {
+        ASSERT_TRUE(timedSample(1000000 + 100000 * i, 450).accepted);
+        tick(50);
+        if (i < 3) tick(50);
+    }
+    markerGuidanceVelocityObservation_t observation = {};
+    EXPECT_TRUE(markerGuidanceGetVelocityObservation(&observation));
+    EXPECT_EQ(500U, observation.captureAgeMs);
+    EXPECT_EQ(MW_NAV_STATE_MARKER_GUIDANCE_LAND_CORRECTION, guidanceState());
+    tick(1);
+    EXPECT_FALSE(markerGuidanceGetVelocityObservation(&observation));
+    EXPECT_EQ(MW_NAV_STATE_MARKER_GUIDANCE_TARGET_LOST_HOLD, guidanceState());
+    timedSample(1750000, 51, -200, 200, 700);
+    tick();
+    EXPECT_EQ(MW_NAV_STATE_MARKER_GUIDANCE_TARGET_LOST_HOLD, guidanceState());
+    controlHeading();
+    EXPECT_EQ(0, posControl.desiredState.yaw);
 }
 
 TEST_F(MarkerGuidanceRuntimeTest, VelocityObservationRejectsOldRejectedAndUnconfirmedFrames)
