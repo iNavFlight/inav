@@ -44,10 +44,12 @@ The **Sensors** tab can show the incoming values and link statistics (frames rec
 
 * When a channel setting is changed while running, the first frame of the new channels is taken as the center.
 * Pan and roll are Euler angles, which are poorly defined when you look nearly straight up or down, and are reported mirrored by 180° when the goggles are turned past vertical. Head trackers such as the DJI Goggles 3 then flip pan and roll by about 180° in one frame, which swings the gimbal to an end stop. Turn on `headtracker_sbus_dji_g3_fix` (**DJI G3 Deviation Fix** in the Configurator) to prevent that:
-  * a pan or roll change of more than 45° between two frames is ignored, since no head turns that fast;
-  * pan and roll are held while tilt is more than 75° from center, or roll is more than 90° from center. When the head comes back, they carry on from where the goggles then point, so turning while looking up or down is not lost.
-  * a jump that lasts longer than 10 frames, as after the input was lost for a moment, is followed.
-* Frames that have the failsafe or signal-loss flag set, or an unknown end byte, are ignored. If no valid frame arrives for `MAX_HEADTRACKER_DATA_AGE_US` (40 ms), the head tracker is reported as invalid and the SBUS output goes back to the mixer servo values, with 1500 us on channels the mixer does not use.
+  * above 75° of pitch, the goggles may send the same head pose in its twin form: pan and roll half a turn on and pitch mirrored. Of the two forms, the one nearer the current output is used, so pan keeps following the head and does not swing round;
+  * tilt stays within 90° up or down: the camera never goes over the top;
+  * a pan or roll change of more than 45° between two samples is ignored, since no head turns that fast. A jump that lasts longer than 100 ms is real (the goggles were turned past vertical, or the input was lost for a moment) and is followed, with pan taken the short way from center;
+  * coming back down from near vertical, pan is also taken the short way from center.
+* Roll is always taken the short way from center: no head rolls further than half a turn.
+* Frames that have the failsafe or signal-loss flag set, or an unknown end byte, are ignored. If no valid frame arrives for 100 ms, the head tracker is reported as invalid and the SBUS output goes back to the mixer servo values, with 1500 us on channels the mixer does not use.
 
 ## HEADTRACKER CENTER mode
 
@@ -66,7 +68,7 @@ Each time this mode changes, when it is switched on and when it is switched off,
 | `headtracker_roll_ratio` | 1.0 | Scales roll movement around the center |
 | `headtracker_sbus_fast` | `OFF` | Read SBUS Fast (200000 baud). `SBUS` only |
 | `headtracker_sbus_inverted` | `ON` | Inverted (standard) SBUS on the head tracker UART. `SBUS` only |
-| `headtracker_sbus_dji_g3_fix` | `OFF` | Ignore pan/roll flips near straight up/down and hold pan/roll there |
+| `headtracker_sbus_dji_g3_fix` | `OFF` | Handle the twin pan/roll form near straight up/down, keep tilt within 90° and ignore short jumps |
 
 Example CLI setup with the head tracker on UART3:
 

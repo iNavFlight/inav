@@ -2336,7 +2336,7 @@ Head roll movement vs camera movement ratio. For the SBUS head tracker, 1 makes 
 
 ### headtracker_sbus_dji_g3_fix
 
-Ignore the 180 degree pan and roll flips that head trackers such as the DJI Goggles 3 report near straight up or down, and hold pan and roll while tilt is over 75 degrees from center or the goggles are upside down
+For head trackers such as the DJI Goggles 3 that report pan and roll flipped by 180 degrees near straight up or down: above 75 degrees of pitch, use whichever form of the head pose is nearer the current output, keep tilt within 90 degrees, and ignore a single jump too fast for a head for up to 100 ms
 
 | Default | Min | Max |
 | --- | --- | --- |
