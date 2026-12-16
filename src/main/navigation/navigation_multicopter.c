@@ -1221,6 +1221,9 @@ static void applyMulticopterHeadingController(void)
 void applyMulticopterNavigationController(navigationFSMStateFlags_t navStateFlags, timeUs_t currentTimeUs)
 {
     if (navStateFlags & NAV_CTL_EMERG) {
+#ifdef USE_AUTO_TRANSITION
+        navigationUpdateVtolWeathervane();
+#endif
         applyMulticopterEmergencyLandingController(currentTimeUs);
     }
     else {
@@ -1230,6 +1233,11 @@ void applyMulticopterNavigationController(navigationFSMStateFlags_t navStateFlag
         if (navStateFlags & NAV_CTL_POS)
             applyMulticopterPositionController(currentTimeUs);
 
+#ifdef USE_AUTO_TRANSITION
+        // Observe the limited tilt demand and protection state, and arbitrate
+        // heading only once after XY/altitude but before the heading controller.
+        navigationUpdateVtolWeathervane();
+#endif
         if (navStateFlags & NAV_CTL_YAW)
             applyMulticopterHeadingController();
     }

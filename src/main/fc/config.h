@@ -101,6 +101,16 @@ typedef struct systemConfig_s {
 
 PG_DECLARE(systemConfig_t, systemConfig);
 
+#ifdef USE_AUTO_TRANSITION
+typedef struct {
+    bool enabled;
+    uint8_t rate;
+    uint8_t deadband;
+} vtolWeathervaneConfig_t;
+
+PG_DECLARE(vtolWeathervaneConfig_t, vtolWeathervaneConfig);
+#endif
+
 typedef struct beeperConfig_s {
     uint32_t beeper_off_flags;
     uint32_t preferred_beeper_off_flags;
