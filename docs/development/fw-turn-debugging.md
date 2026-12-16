@@ -16,7 +16,7 @@ blackbox logging.
 | 3 | Remaining heading to the exit course | centideg | Arc coordinator, only while engaged |
 | 4 | Arc bank command | centideg | Arc coordinator, only while engaged; clamped to the effective bank ceiling |
 | 5 | WP-turn roll feed-forward | centideg | Feed-forward (0 when disabled, loitering, or inside the heading deadband) |
-| 6 | Energy-guard bank ceiling | deg | Energy bank guard (sits at `max_angle_inclination_rll` unless the guard is reducing it) |
+| 6 | Energy-guard bank ceiling | deg | Energy bank guard (sits at the bank ceiling, `nav_fw_bank_angle` plus a 40 % lateral-acceleration reserve capped by `max_angle_inclination_rll`, unless the guard is reducing it) |
 | 7 | Roll ease time | ms | Arc coordinator, only while engaged (sizes the entry/exit ramps and the turn-start lead) |
 
 Channels 2, 3, 4 and 7 hold their last value after the arc disengages; check channel 1 to know
@@ -54,6 +54,6 @@ rolling out of the S's second arc; `3` (idle) = S finished, coordinator handed b
 A healthy COORD_FLYBY corner shows: channel 1 stepping `10 → 20 → 30 → 0`, channel 4 ramping to
 the nominal bank, holding, then collapsing as channel 3 converges to 0 without overshoot. The
 hand-back happens aligned (|ch3| small) and nearly level (|ch4| < 10% of nominal). Channel 4
-pegged at channel 6 × 100 indicates the command is saturated at the flyable ceiling — expected
-briefly downwind, a problem if sustained. Channel 6 dropping below `max_angle_inclination_rll`
+pegged at about channel 6 × 100 (channel 6 is in whole degrees) indicates the command is saturated at the flyable ceiling — expected
+briefly downwind, a problem if sustained. Channel 6 dropping below that bank ceiling
 means the energy guard is trading bank for climb capability.
