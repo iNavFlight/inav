@@ -24,6 +24,9 @@
 
 #pragma once
 
-bool pcf8574Init(void);
-void pcf8574Write(uint8_t data);
-uint8_t pcf8574Read(void);
+#include <stdbool.h>
+#include <stdint.h>
+
+bool pcf8574Init(uint8_t port);
+bool pcf8574WriteStart(uint8_t data);
+bool pcf8574IsBusy(bool *error);

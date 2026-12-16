@@ -174,6 +174,35 @@ byte is read first; the six data bytes only when `DRDY` confirms a fresh
 sample, otherwise `read()` reports the miss as before. A sample costs three
 task runs about 1 ms apart, then the task sleeps for the rest of the period.
 
+## I/O expander (`drivers/io_port_expander.c`, `drivers/io_pcf8574.c`)
+
+The PCF8574 is detected at boot with one blocking write that sets all pins
+to OFF. The port is never read: the driver keeps the value it last wrote.
+
+`ioPortExpanderSet()` only keeps the wanted port value. `ioPortExpanderSync()`
+runs at the end of every logic condition pass, starts a `busWriteStart()`
+when that value differs from the last one written and picks up the outcome
+on the next pass. Changes that cancel out within a pass (two conditions
+flipping a pin there and back) cause no write. A value that changes while a write is on the bus
+goes out with the following write.
+
+A write takes a copy of the port value (`outState`). When its start is
+refused (bus busy) or the write fails, that same value is sent again on the
+next pass and the current state follows one pass later. Retrying with the
+current state instead would lose a state that lasts a single pass: by the
+retry the port is back at the value the chip still has, and the pulse never
+reaches the pin. Only one value is kept, further changes made while it waits
+merge into the latest state.
+
+The repeat is limited to `IO_PORT_EXPANDER_RETRY_MAX_AGE` passes after the
+value was taken. Once the bus stays blocked for longer, the old value is
+dropped and the current state is written instead, so a pulse that was
+commanded and withdrawn long ago does not show up on the pin when the bus
+comes back.
+
+The chip has no registers, so the device is registered with
+`DEVFLAGS_USE_RAW_REGISTERS` and every transfer is one raw byte.
+
 ## Converting a driver
 
 1. Replace the bus access in the periodic measurement path with a static
