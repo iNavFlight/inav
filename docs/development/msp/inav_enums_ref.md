@@ -51,6 +51,7 @@
 - [bootLogFlags_e](#enum-bootlogflags_e)
 - [boxId_e](#enum-boxid_e)
 - [busIndex_e](#enum-busindex_e)
+- [busReadStepResult_e](#enum-busreadstepresult_e)
 - [busSpeed_e](#enum-busspeed_e)
 - [busType_e](#enum-bustype_e)
 - [CanardRequestResponse](#enum-canardrequestresponse)
@@ -151,6 +152,8 @@
 - [gpsProvider_e](#enum-gpsprovider_e)
 - [gpsState_e](#enum-gpsstate_e)
 - [gyro_fsr_e](#enum-gyro_fsr_e)
+- [gyroDataReady_e](#enum-gyrodataready_e)
+- [gyroDevDataReady_e](#enum-gyrodevdataready_e)
 - [gyroFilterMode_e](#enum-gyrofiltermode_e)
 - [gyroHardwareLpf_e](#enum-gyrohardwarelpf_e)
 - [gyroSensor_e](#enum-gyrosensor_e)
@@ -166,8 +169,6 @@
 - [i2c_status_type](#enum-i2c_status_type)
 - [I2CDevice](#enum-i2cdevice)
 - [I2CSpeed](#enum-i2cspeed)
-- [i2cState_t](#enum-i2cstate_t)
-- [i2cTransferDirection_t](#enum-i2ctransferdirection_t)
 - [ibusCommand_e](#enum-ibuscommand_e)
 - [ibusSensorType1_e](#enum-ibussensortype1_e)
 - [ibusSensorType_e](#enum-ibussensortype_e)
@@ -254,6 +255,7 @@
 - [navMissionVtolTransitionStartValidation_e](#enum-navmissionvtoltransitionstartvalidation_e)
 - [navMixerATRetryScanResult_e](#enum-navmixeratretryscanresult_e)
 - [navMixerATRetryStage_e](#enum-navmixeratretrystage_e)
+- [navMixerATRthCaptureStage_e](#enum-navmixeratrthcapturestage_e)
 - [navOverridesMotorStop_e](#enum-navoverridesmotorstop_e)
 - [navPositionEstimationFlags_e](#enum-navpositionestimationflags_e)
 - [navRTHAllowLanding_e](#enum-navrthallowlanding_e)
@@ -263,6 +265,7 @@
 - [navSystemStatus_Flags_e](#enum-navsystemstatus_flags_e)
 - [navSystemStatus_Mode_e](#enum-navsystemstatus_mode_e)
 - [navSystemStatus_State_e](#enum-navsystemstatus_state_e)
+- [navVtolHeadingRecovery_e](#enum-navvtolheadingrecovery_e)
 - [navVtolMixerATMode_e](#enum-navvtolmixeratmode_e)
 - [navVtolTransitionFailActionFwToMc_e](#enum-navvtoltransitionfailactionfwtomc_e)
 - [navVtolTransitionFailActionMcToFw_e](#enum-navvtoltransitionfailactionmctofw_e)
@@ -293,6 +296,7 @@
 - [osdDriver_e](#enum-osddriver_e)
 - [osdSpeedSource_e](#enum-osdspeedsource_e)
 - [outputMode_e](#enum-outputmode_e)
+- [padUsage_e](#enum-padusage_e)
 - [pageId_e](#enum-pageid_e)
 - [parseState_e](#enum-parsestate_e)
 - [persistentObjectId_e](#enum-persistentobjectid_e)
@@ -351,6 +355,7 @@
 - [sensorIndex_e](#enum-sensorindex_e)
 - [sensors_e](#enum-sensors_e)
 - [sensorTempCalState_e](#enum-sensortempcalstate_e)
+- [serialPadDirection_e](#enum-serialpaddirection_e)
 - [serialPortFunction_e](#enum-serialportfunction_e)
 - [serialPortIdentifier_e](#enum-serialportidentifier_e)
 - [servoAutotrimState_e](#enum-servoautotrimstate_e)
@@ -414,6 +419,9 @@
 - [vs600Power_e](#enum-vs600power_e)
 - [vtolMcProtectionDebugFlags_e](#enum-vtolmcprotectiondebugflags_e)
 - [vtolMcProtectionMode_e](#enum-vtolmcprotectionmode_e)
+- [vtolWeathervaneBlock_e](#enum-vtolweathervaneblock_e)
+- [vtolWeathervaneStatus_e](#enum-vtolweathervanestatus_e)
+- [vtolWvControlStatus_e](#enum-vtolwvcontrolstatus_e)
 - [vtxDevType_e](#enum-vtxdevtype_e)
 - [vtxFrequencyGroups_e](#enum-vtxfrequencygroups_e)
 - [vtxLowerPowerDisarm_e](#enum-vtxlowerpowerdisarm_e)
@@ -589,7 +597,9 @@
 | `ADJUSTMENT_FW_LEVEL_TRIM` | 58 |  |
 | `ADJUSTMENT_NAV_WP_MULTI_MISSION_INDEX` | 59 |  |
 | `ADJUSTMENT_NAV_FW_ALT_CONTROL_RESPONSE` | 60 |  |
-| `ADJUSTMENT_FUNCTION_COUNT` | 61 |  |
+| `ADJUSTMENT_MZTC_ZOOM` | 61 | USE_MZTC |
+| `ADJUSTMENT_MZTC_PALETTE` | 62 | USE_MZTC |
+| `ADJUSTMENT_FUNCTION_COUNT` | 63 |  |
 
 ---
 ## <a id="enum-adjustmentmode_e"></a>`adjustmentMode_e`
@@ -902,8 +912,12 @@
 
 | Enumerator | Value | Condition |
 |---|---:|---|
-| `BAROMETER_NEEDS_SAMPLES` | 0 |  |
-| `BAROMETER_NEEDS_CALCULATION` | 1 |  |
+| `BARO_STATE_TEMPERATURE_START` | 0 |  |
+| `BARO_STATE_TEMPERATURE_READ` | 1 |  |
+| `BARO_STATE_TEMPERATURE_SAMPLE` | 2 |  |
+| `BARO_STATE_PRESSURE_START` | 3 |  |
+| `BARO_STATE_PRESSURE_READ` | 4 |  |
+| `BARO_STATE_PRESSURE_SAMPLE` | 5 |  |
 
 ---
 ## <a id="enum-barosensor_e"></a>`baroSensor_e`
@@ -1264,7 +1278,8 @@
 | `BOXTERRAINAGLHOLD` | 61 |  |
 | `BOXINFLIGHTMENU` | 62 |  |
 | `BOXTHRUSTREVERSE` | 63 |  |
-| `CHECKBOX_ITEM_COUNT` | 64 |  |
+| `BOXMZTCCALIBRATE` | 64 | USE_MZTC |
+| `CHECKBOX_ITEM_COUNT` | 65 |  |
 
 ---
 ## <a id="enum-busindex_e"></a>`busIndex_e`
@@ -1277,6 +1292,17 @@
 | `BUSINDEX_2` | 1 |  |
 | `BUSINDEX_3` | 2 |  |
 | `BUSINDEX_4` | 3 |  |
+
+---
+## <a id="enum-busreadstepresult_e"></a>`busReadStepResult_e`
+
+> Source: src/main/drivers/bus.h
+
+| Enumerator | Value | Condition |
+|---|---:|---|
+| `BUS_READ_STEP_BUSY` | 0 |  |
+| `BUS_READ_STEP_NEXT` | 1 |  |
+| `BUS_READ_STEP_LAST` | 2 |  |
 
 ---
 ## <a id="enum-busspeed_e"></a>`busSpeed_e`
@@ -1448,6 +1474,7 @@
 | `CRSF_FRAMETYPE_AIRSPEED_SENSOR` | 10 |  |
 | `CRSF_FRAMETYPE_RPM` | 12 |  |
 | `CRSF_FRAMETYPE_TEMP` | 13 |  |
+| `CRSF_FRAMETYPE_VOLTAGE` | 14 |  |
 | `CRSF_FRAMETYPE_LINK_STATISTICS` | 20 |  |
 | `CRSF_FRAMETYPE_RC_CHANNELS_PACKED` | 22 |  |
 | `CRSF_FRAMETYPE_ATTITUDE` | 30 |  |
@@ -1479,6 +1506,7 @@
 | `CRSF_FRAME_TEMP_INDEX` |  |  |
 | `CRSF_FRAME_RPM_INDEX` |  |  |
 | `CRSF_FRAME_AIRSPEED_INDEX` |  |  |
+| `CRSF_FRAME_SMART_BATTERY_INDEX` |  | USE_MOTOR_SRXL2 |
 | `CRSF_SCHEDULE_COUNT_MAX` |  |  |
 
 ---
@@ -2818,6 +2846,28 @@
 | `NUM_GYRO_FSR` | 4 |  |
 
 ---
+## <a id="enum-gyrodataready_e"></a>`gyroDataReady_e`
+
+> Source: src/main/sensors/gyro.h
+
+| Enumerator | Value | Condition |
+|---|---:|---|
+| `GYRO_DATA_READY_AUTO` | 0 |  |
+| `GYRO_DATA_READY_ON` | 1 |  |
+| `GYRO_DATA_READY_OFF` | 2 |  |
+
+---
+## <a id="enum-gyrodevdataready_e"></a>`gyroDevDataReady_e`
+
+> Source: src/main/drivers/accgyro/accgyro.h
+
+| Enumerator | Value | Condition |
+|---|---:|---|
+| `GYRO_DEV_DATA_READY_OFF` | 0 |  |
+| `GYRO_DEV_DATA_READY_WHERE_TESTED` | 1 |  |
+| `GYRO_DEV_DATA_READY_ON` | 2 |  |
+
+---
 ## <a id="enum-gyrofiltermode_e"></a>`gyroFilterMode_e`
 
 > Source: src/main/sensors/gyro.h
@@ -3037,46 +3087,6 @@
 | `I2C_SPEED_200KHZ` | 3 |  |
 | `I2C_SPEED_400KHZ` | 0 |  |
 | `I2C_SPEED_800KHZ` | 1 |  |
-
----
-## <a id="enum-i2cstate_t"></a>`i2cState_t`
-
-> Source: src/main/drivers/bus_i2c_stm32f40x.c
-
-| Enumerator | Value | Condition |
-|---|---:|---|
-| `I2C_STATE_STOPPED` | 0 |  |
-| `I2C_STATE_STOPPING` | 1 |  |
-| `I2C_STATE_STARTING` | 2 |  |
-| `I2C_STATE_STARTING_WAIT` | 3 |  |
-| `I2C_STATE_R_ADDR` | 4 |  |
-| `I2C_STATE_R_ADDR_WAIT` | 5 |  |
-| `I2C_STATE_R_REGISTER` | 6 |  |
-| `I2C_STATE_R_REGISTER_WAIT` | 7 |  |
-| `I2C_STATE_R_RESTARTING` | 8 |  |
-| `I2C_STATE_R_RESTARTING_WAIT` | 9 |  |
-| `I2C_STATE_R_RESTART_ADDR` | 10 |  |
-| `I2C_STATE_R_RESTART_ADDR_WAIT` | 11 |  |
-| `I2C_STATE_R_TRANSFER_EQ1` | 12 |  |
-| `I2C_STATE_R_TRANSFER_EQ2` | 13 |  |
-| `I2C_STATE_R_TRANSFER_GE2` | 14 |  |
-| `I2C_STATE_W_ADDR` | 15 |  |
-| `I2C_STATE_W_ADDR_WAIT` | 16 |  |
-| `I2C_STATE_W_REGISTER` | 17 |  |
-| `I2C_STATE_W_TRANSFER_WAIT` | 18 |  |
-| `I2C_STATE_W_TRANSFER` | 19 |  |
-| `I2C_STATE_NACK` | 20 |  |
-| `I2C_STATE_BUS_ERROR` | 21 |  |
-
----
-## <a id="enum-i2ctransferdirection_t"></a>`i2cTransferDirection_t`
-
-> Source: src/main/drivers/bus_i2c_stm32f40x.c
-
-| Enumerator | Value | Condition |
-|---|---:|---|
-| `I2C_TXN_READ` | 0 |  |
-| `I2C_TXN_WRITE` | 1 |  |
 
 ---
 ## <a id="enum-ibuscommand_e"></a>`ibusCommand_e`
@@ -4753,6 +4763,17 @@
 | `NAV_MIXERAT_RETRY_STAGE_ALIGN` | 2 |  |
 
 ---
+## <a id="enum-navmixeratrthcapturestage_e"></a>`navMixerATRthCaptureStage_e`
+
+> Source: src/main/navigation/navigation.c
+
+| Enumerator | Value | Condition |
+|---|---:|---|
+| `NAV_MIXERAT_RTH_CAPTURE_IDLE` | 0 |  |
+| `NAV_MIXERAT_RTH_CAPTURE_STOP` | 1 |  |
+| `NAV_MIXERAT_RTH_CAPTURE_ALIGN` | 2 |  |
+
+---
 ## <a id="enum-navoverridesmotorstop_e"></a>`navOverridesMotorStop_e`
 
 > Source: src/main/navigation/navigation.h
@@ -4887,6 +4908,17 @@
 | `MW_NAV_STATE_MARKER_GUIDANCE_TARGET_LOST_HOLD` | (19) | USE_MARKER_GUIDANCE |
 | `MW_NAV_STATE_MARKER_GUIDANCE_CLIMB_AND_RETRY` | (20) | USE_MARKER_GUIDANCE |
 | `MW_NAV_STATE_MARKER_GUIDANCE_FALLBACK_NORMAL_LAND` | (21) | USE_MARKER_GUIDANCE |
+
+---
+## <a id="enum-navvtolheadingrecovery_e"></a>`navVtolHeadingRecovery_e`
+
+> Source: src/main/navigation/navigation_vtol_heading_logic.h
+
+| Enumerator | Value | Condition |
+|---|---:|---|
+| `NAV_VTOL_HEADING_RECOVERY_NONE` | 0 |  |
+| `NAV_VTOL_HEADING_RECOVERY_ALIGN` | 1 |  |
+| `NAV_VTOL_HEADING_RECOVERY_HOLD` | 2 |  |
 
 ---
 ## <a id="enum-navvtolmixeratmode_e"></a>`navVtolMixerATMode_e`
@@ -5267,7 +5299,8 @@
 | `OSD_GPS_EXTRA_STATS` | 169 |  |
 | `OSD_AUTO_SPEED` | 170 |  |
 | `OSD_TERRAIN_AGL` | 171 |  |
-| `OSD_ITEM_COUNT` | 172 |  |
+| `OSD_MZTC_STATUS` | (172) | USE_MZTC |
+| `OSD_ITEM_COUNT` | 173 |  |
 
 ---
 ## <a id="enum-osd_sidebar_arrow_e"></a>`osd_sidebar_arrow_e`
@@ -5495,6 +5528,18 @@
 | `OUTPUT_MODE_BEEPER` | 5 |  |
 
 ---
+## <a id="enum-padusage_e"></a>`padUsage_e`
+
+> Source: src/main/io/serial_pads.c
+
+| Enumerator | Value | Condition |
+|---|---:|---|
+| `PAD_USAGE_NONE` | 0 |  |
+| `PAD_USAGE_MOTOR` | 1 |  |
+| `PAD_USAGE_SERVO` | 2 |  |
+| `PAD_USAGE_LED` | 3 |  |
+
+---
 ## <a id="enum-pageid_e"></a>`pageId_e`
 
 > Source: src/main/io/dashboard.h
@@ -5684,6 +5729,7 @@
 | `PWM_INIT_ERROR_NOT_ENOUGH_MOTOR_OUTPUTS` | 3 |  |
 | `PWM_INIT_ERROR_NOT_ENOUGH_SERVO_OUTPUTS` | 4 |  |
 | `PWM_INIT_ERROR_TIMER_INIT_FAILED` | 5 |  |
+| `PWM_INIT_ERROR_OUTPUT_ROUTED_TO_UART` | 6 |  |
 
 ---
 ## <a id="enum-quadrant_e"></a>`quadrant_e`
@@ -6395,6 +6441,17 @@
 | `SENSOR_TEMP_CAL_COMPLETE` | 2 |  |
 
 ---
+## <a id="enum-serialpaddirection_e"></a>`serialPadDirection_e`
+
+> Source: src/main/io/serial_pads.h
+
+| Enumerator | Value | Condition |
+|---|---:|---|
+| `SERIAL_PAD_TX` | 0 |  |
+| `SERIAL_PAD_RX` | 1 |  |
+| `SERIAL_PAD_DIRECTION_COUNT` | 2 |  |
+
+---
 ## <a id="enum-serialportfunction_e"></a>`serialPortFunction_e`
 
 > Source: src/main/io/serial.h
@@ -6430,6 +6487,7 @@
 | `FUNCTION_MSP_OSD` | (1 << 25) |  |
 | `FUNCTION_GIMBAL` | (1 << 26) |  |
 | `FUNCTION_GIMBAL_HEADTRACKER` | (1 << 27) |  |
+| `FUNCTION_MZTC_CAMERA` | (1 << 28) | USE_MZTC |
 | `FUNCTION_ESC_SRXL2` | (1 << 29) |  |
 
 ---
@@ -7311,6 +7369,58 @@
 | `VTOL_MC_PROTECTION_OFF` | 0 |  |
 | `VTOL_MC_PROTECTION_NAV` | 1 |  |
 | `VTOL_MC_PROTECTION_NAV_AND_STABILIZED` | 2 |  |
+
+---
+## <a id="enum-vtolweathervaneblock_e"></a>`vtolWeathervaneBlock_e`
+
+> Source: src/main/navigation/navigation_vtol_weathervane_logic.h
+
+| Enumerator | Value | Condition |
+|---|---:|---|
+| `VTOL_WV_BLOCK_CONTEXT` | 1 << 0 |  |
+| `VTOL_WV_BLOCK_TRANSITION` | 1 << 1 |  |
+| `VTOL_WV_BLOCK_CAPTURE` | 1 << 2 |  |
+| `VTOL_WV_BLOCK_RECOVERY` | 1 << 3 |  |
+| `VTOL_WV_BLOCK_HEADING_OWNER` | 1 << 4 |  |
+| `VTOL_WV_BLOCK_LANDING` | 1 << 5 |  |
+| `VTOL_WV_BLOCK_PILOT` | 1 << 6 |  |
+| `VTOL_WV_BLOCK_ESTIMATE` | 1 << 7 |  |
+| `VTOL_WV_BLOCK_MOVEMENT` | 1 << 8 |  |
+| `VTOL_WV_BLOCK_ACTIVATION` | 1 << 10 |  |
+| `VTOL_WV_BLOCK_GAP` | 1 << 11 |  |
+
+---
+## <a id="enum-vtolweathervanestatus_e"></a>`vtolWeathervaneStatus_e`
+
+> Source: src/main/navigation/navigation_vtol_weathervane_logic.h
+
+| Enumerator | Value | Condition |
+|---|---:|---|
+| `VTOL_WV_STATUS_FORCE_UNAVAILABLE` | 1U << 12 |  |
+| `VTOL_WV_STATUS_WIND_VALID` | 1U << 13 |  |
+| `VTOL_WV_STATUS_IMU_NOT_READY` | 1U << 14 |  |
+| `VTOL_WV_STATUS_ACC_CLIPPED` | 1U << 15 |  |
+| `VTOL_WV_STATUS_ACC_NONFINITE` | 1U << 16 |  |
+| `VTOL_WV_STATUS_FORCE_RANGE` | 1U << 17 |  |
+| `VTOL_WV_STATUS_RTH_CAPTURE` | 1U << 18 |  |
+| `VTOL_WV_STATUS_MISSION_CAPTURE` | 1U << 19 |  |
+| `VTOL_WV_STATUS_PROTECTION_CAPTURE` | 1U << 20 |  |
+| `VTOL_WV_STATUS_WIND_AVAILABLE` | 1U << 21 |  |
+| `VTOL_WV_STATUS_MARKER_HEADING` | 1U << 22 |  |
+
+---
+## <a id="enum-vtolwvcontrolstatus_e"></a>`vtolWvControlStatus_e`
+
+> Source: src/main/navigation/navigation_vtol_weathervane_control.h
+
+| Enumerator | Value | Condition |
+|---|---:|---|
+| `VTOL_WV_CONTROL_INACTIVE` | 0 |  |
+| `VTOL_WV_CONTROL_OBSERVING` | 1 |  |
+| `VTOL_WV_CONTROL_HOLD` | 2 |  |
+| `VTOL_WV_CONTROL_TURN` | 3 |  |
+| `VTOL_WV_CONTROL_CANCELLED` | 4 |  |
+| `VTOL_WV_CONTROL_RECOVERY` | 5 |  |
 
 ---
 ## <a id="enum-vtxdevtype_e"></a>`vtxDevType_e`

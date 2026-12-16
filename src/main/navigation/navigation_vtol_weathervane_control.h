@@ -61,6 +61,12 @@ static inline float vtolWvBound(float value, float limit)
     return fmaxf(-limit, fminf(value, limit));
 }
 
+// Route-facing recovery uses the profile rate, even with weathervaning enabled.
+static inline uint8_t vtolWvCaptureRateLimit(bool enabled, bool windAlignment, uint8_t windRate, uint8_t profileRate)
+{
+    return enabled && windAlignment && windRate < profileRate ? windRate : profileRate;
+}
+
 // Used only by the existing FW-wind capture alignment. MC Z is the tailsitter's
 // physical nose, so the wing plane MC Y-Z is 90 degrees from this heading axis.
 static inline float vtolWvHeadingForWind(float windFromCd, float referenceCd, bool tailsitter)
