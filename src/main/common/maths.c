@@ -46,7 +46,7 @@
 #define sinPolyCoef9  2.600054768e-6f                                          // Double:  2.600054767890361277123254766503271638682e-6
 #endif
 
-float sin_approx(float x)
+RP2350_FAST_CODE float sin_approx(float x)
 {
     int32_t xint = x;
     if (xint < -32 || xint > 32) return 0.0f;                               // Stop here on error input (5 * 360 Deg)
@@ -58,7 +58,7 @@ float sin_approx(float x)
     return x + x * x2 * (sinPolyCoef3 + x2 * (sinPolyCoef5 + x2 * (sinPolyCoef7 + x2 * sinPolyCoef9)));
 }
 
-float cos_approx(float x)
+RP2350_FAST_CODE float cos_approx(float x)
 {
     return sin_approx(x + (0.5f * M_PIf));
 }

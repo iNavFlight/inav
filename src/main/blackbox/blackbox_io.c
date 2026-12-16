@@ -128,12 +128,12 @@ void blackboxOpen(void)
 static uint16_t blackboxIterationBytes;
 uint16_t blackboxLargestIteration;
 
-void blackboxIterationBegin(void)
+RP2350_FAST_CODE void blackboxIterationBegin(void)
 {
     blackboxIterationBytes = 0;
 }
 
-void blackboxIterationEnd(void)
+RP2350_FAST_CODE void blackboxIterationEnd(void)
 {
     if (blackboxIterationBytes > blackboxLargestIteration) {
         blackboxLargestIteration = blackboxIterationBytes;
@@ -147,7 +147,7 @@ void blackboxIterationEnd(void)
 static FASTRAM uint8_t blackboxWriteBlock[BLACKBOX_WRITE_BLOCK_SIZE];
 static uint16_t blackboxWriteBlockCount;
 
-void blackboxWriteFlush(void)
+RP2350_FAST_CODE void blackboxWriteFlush(void)
 {
     const uint16_t count = blackboxWriteBlockCount;
     if (count == 0) {
@@ -191,7 +191,7 @@ void blackboxWriteFlush(void)
     }
 }
 
-void blackboxWrite(uint8_t value)
+RP2350_FAST_CODE void blackboxWrite(uint8_t value)
 {
     blackboxIterationBytes++;
 
@@ -306,7 +306,7 @@ bool blackboxDeviceBufferRecovered(void)
  *
  * Intended to be called regularly for the blackbox device to perform housekeeping.
  */
-void blackboxDeviceFlush(void)
+RP2350_FAST_CODE void blackboxDeviceFlush(void)
 {
     blackboxWriteFlush();
 
