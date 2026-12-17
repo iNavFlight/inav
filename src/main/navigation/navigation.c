@@ -5019,29 +5019,43 @@ bool navCalculatePathToDestination(navDestinationPath_t *result, const fpVector3
     return true;
 }
 
+// SET_POI and SET_HEAD change where the nose or camera points, not the track flown.
+// Returns the index of the first mission entry from 'index' on that is neither, or -1 if none is left.
+static int skipHeadingOnlyWaypoints(int index)
+{
+    const int lastWpIndex = posControl.startWpIndex + posControl.waypointCount - 1;
+    while (index >= 0 && index <= lastWpIndex) {
+        const navWaypointActions_e action = posControl.waypointList[index].action;
+        if (action != NAV_WP_ACTION_SET_POI && action != NAV_WP_ACTION_SET_HEAD) {
+            return index;
+        }
+        index++;
+    }
+    return -1;
+}
+
 static bool getLocalPosNextWaypoint(fpVector3_t * nextWpPos)
 {
-    // Only for WP Mode not Trackback. Ignore non geo waypoints except RTH and JUMP.
+    // Only for WP Mode not Trackback. SET_POI and SET_HEAD are stepped over, a JUMP is followed.
     if (navGetStateFlags(posControl.navState) & NAV_AUTO_WP && !isLastMissionWaypoint()) {
-        navWaypointActions_e nextWpAction = posControl.waypointList[posControl.activeWaypointIndex + 1].action;
-
-        if (!(nextWpAction == NAV_WP_ACTION_SET_POI || nextWpAction == NAV_WP_ACTION_SET_HEAD)) {
-            uint8_t nextWpIndex = posControl.activeWaypointIndex + 1;
-            if (nextWpAction == NAV_WP_ACTION_JUMP) {
-                if (posControl.waypointList[posControl.activeWaypointIndex + 1].p3 != 0 ||
-                    posControl.waypointList[posControl.activeWaypointIndex + 1].p2 == -1) {
-                    nextWpIndex = posControl.waypointList[posControl.activeWaypointIndex + 1].p1 + posControl.startWpIndex;
-                } else if (posControl.activeWaypointIndex + 2 <= posControl.startWpIndex + posControl.waypointCount - 1) {
-                    if (posControl.waypointList[posControl.activeWaypointIndex + 2].action != NAV_WP_ACTION_JUMP) {
-                        nextWpIndex++;
-                    } else {
-                        return false;   // give up - too complicated
-                    }
-                }
-            }
-            mapWaypointToLocalPosition(nextWpPos, &posControl.waypointList[nextWpIndex], 0);
-            return true;
+        int nextWpIndex = skipHeadingOnlyWaypoints(posControl.activeWaypointIndex + 1);
+        if (nextWpIndex < 0) {
+            return false;   // only SET_POI or SET_HEAD left
         }
+
+        const navWaypoint_t *nextWp = &posControl.waypointList[nextWpIndex];
+        if (nextWp->action == NAV_WP_ACTION_JUMP) {
+            if (nextWp->p3 != 0 || nextWp->p2 == -1) {
+                nextWpIndex = skipHeadingOnlyWaypoints(nextWp->p1 + posControl.startWpIndex);
+            } else {
+                nextWpIndex = skipHeadingOnlyWaypoints(nextWpIndex + 1);
+            }
+            if (nextWpIndex < 0 || posControl.waypointList[nextWpIndex].action == NAV_WP_ACTION_JUMP) {
+                return false;   // give up - too complicated
+            }
+        }
+        mapWaypointToLocalPosition(nextWpPos, &posControl.waypointList[nextWpIndex], 0);
+        return true;
     }
 
     return false;   // no position available
