@@ -300,6 +300,18 @@ static bool i2cTransferStuck(i2cState_t * state)
     return state->stuckUs >= I2C_TIMEOUT;
 }
 
+// Reset a transfer that made no progress for I2C_TIMEOUT. A refused start counts as a look too, so the clients waiting
+// for the bus time a stuck transfer out even when its owner looks at it seldom
+static void i2cServiceStuck(I2CDevice device)
+{
+    i2cState_t * state = &(i2cState[device]);
+
+    if (state->busy && i2cTransferStuck(state)) {
+        // No progress within the timeout, the transfer is stuck - reset the peripheral
+        i2cRecoverStuckTransfer(device);
+    }
+}
+
 // The bus is held when starts keep being refused as busy for I2C_TIMEOUT with no transfer of ours in flight: a slave
 // holding a line, or a BUSY flag that stayed set. Measured like a stuck transfer, a long gap between two refused starts
 // counts as I2C_STUCK_LOOK_GAP_US only
@@ -340,6 +352,8 @@ static bool i2cStartTransfer(I2CDevice device, uint8_t addr_, uint8_t reg_, bool
         return false;
 
     i2cState_t * state = &(i2cState[device]);
+
+    i2cServiceStuck(device);
 
     if (!state->initialised || state->busy)
         return false;
@@ -422,7 +436,12 @@ bool i2cWriteBufferStart(I2CDevice device, uint8_t addr_, uint8_t reg_, uint8_t 
 
 bool i2cWriteStart(I2CDevice device, uint8_t addr_, uint8_t reg_, uint8_t data, bool allowRawAccess)
 {
-    if (device == I2CINVALID || device >= I2CDEV_COUNT || i2cState[device].busy)
+    if (device == I2CINVALID || device >= I2CDEV_COUNT)
+        return false;
+
+    i2cServiceStuck(device);
+
+    if (i2cState[device].busy)
         return false;   // don't touch txByte while it may still be going out
 
     i2cState[device].txByte = data;
@@ -440,10 +459,7 @@ bool i2cBusy(I2CDevice device, uint8_t addr_, bool *error)
 
     i2cState_t * state = &(i2cState[device]);
 
-    if (state->busy && i2cTransferStuck(state)) {
-        // No progress within the timeout, the transfer is stuck - reset the peripheral
-        i2cRecoverStuckTransfer(device);
-    }
+    i2cServiceStuck(device);
 
     // Only the owner of the transfer on the bus is pending, everybody else gets the outcome of their own last transfer
     const bool pending = state->busy && state->addr == addr_;
