@@ -79,6 +79,7 @@
 
 // Secondary IMU options
 #define IMU_2_CS_PIN     PB1
+#define IMU_2_IRQ_PIN    PB2
 #define IMU_2_SPI_BUS    BUS_SPI1
 #define IMU_2_ALIGN      CW180_DEG
 
