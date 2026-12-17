@@ -187,9 +187,11 @@ static bbPort_t bbPorts[BB_MAX_PORTS];
 static int bbPortCount = 0;
 static bbMotor_t bbMotors[MAX_MOTORS];
 
-// Plain RAM: the ADC's DMA buffer lives there too, and the CPU has no cache to keep coherent
-static uint32_t bbOutputBuffers[BB_MAX_PORTS][BB_OUTPUT_BUFFER_LENGTH];
-static uint16_t bbInputBuffers[BB_MAX_PORTS][BB_INPUT_BUFFER_LENGTH];
+// DMA_RAM is SRAM1 on the AT32F43x, which the DMA controllers reach like SRAM2; it keeps
+// these out of the main RAM region, which is nearly full on the 1 MB targets. The section
+// is not cleared at startup, dshotBitbangPostInit() does
+static DMA_RAM uint32_t bbOutputBuffers[BB_MAX_PORTS][BB_OUTPUT_BUFFER_LENGTH];
+static DMA_RAM uint16_t bbInputBuffers[BB_MAX_PORTS][BB_INPUT_BUFFER_LENGTH];
 
 static bool bbActive = false;           // selected for this boot
 static bool bbReady = false;            // port groups set up, frames may go out
