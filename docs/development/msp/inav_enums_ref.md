@@ -1246,9 +1246,7 @@
 | `BOXAUTOSPEED` | 60 |  |
 | `BOXTERRAINAGLHOLD` | 61 |  |
 | `BOXINFLIGHTMENU` | 62 |  |
-| `BOXTHRUSTREVERSE` | 63 |  |
-| `BOXHEADTRACKERRECENTER` | 65 |  |
-| `CHECKBOX_ITEM_COUNT` | 66 |  |
+| `CHECKBOX_ITEM_COUNT` | 63 |  |
 
 ---
 ## <a id="enum-busindex_e"></a>`busIndex_e`
@@ -2880,8 +2878,6 @@
 | `HEADTRACKER_NONE` | 0 |  |
 | `HEADTRACKER_SERIAL` | 1 |  |
 | `HEADTRACKER_MSP` | 2 |  |
-| `HEADTRACKER_DJI_RC` | 3 |  |
-| `HEADTRACKER_SBUS` | 4 |  |
 | `HEADTRACKER_UNKNOWN` | 255 |  |
 
 ---
@@ -6182,8 +6178,6 @@
 | `FUNCTION_MSP_OSD` | (1 << 25) |  |
 | `FUNCTION_GIMBAL` | (1 << 26) |  |
 | `FUNCTION_GIMBAL_HEADTRACKER` | (1 << 27) |  |
-| `FUNCTION_ESC_SRXL2` | (1 << 29) |  |
-| `FUNCTION_HEADTRACKER_SBUS` | (1 << 30) |  |
 
 ---
 ## <a id="enum-serialportidentifier_e"></a>`serialPortIdentifier_e`

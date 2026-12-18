@@ -80,6 +80,7 @@ static const box_t boxes[CHECKBOX_ITEM_COUNT + 1] = {
     { .boxId = BOXAIRMODE,          .boxName = "AIR MODE",          .permanentId = 29 },
     { .boxId = BOXHOMERESET,        .boxName = "HOME RESET",        .permanentId = 30 },
     { .boxId = BOXGCSNAV,           .boxName = "GCS NAV",           .permanentId = 31 },
+    { .boxId = BOXHEADTRACKERRECENTER, .boxName = "HEADTRACKER RECENTER",   .permanentId = 74 },
     { .boxId = BOXFPVANGLEMIX,      .boxName = "FPV ANGLE MIX",     .permanentId = 32 },
     { .boxId = BOXSURFACE,          .boxName = "SURFACE",           .permanentId = 33 },
     { .boxId = BOXFLAPERON,         .boxName = "FLAPERON",          .permanentId = 34 },
@@ -120,7 +121,6 @@ static const box_t boxes[CHECKBOX_ITEM_COUNT + 1] = {
     { .boxId = BOXTERRAINAGLHOLD,   .boxName = "TERRAIN AGL HOLD",  .permanentId = 70 },
     { .boxId = BOXINFLIGHTMENU,     .boxName = "IN FLIGHT MENU",    .permanentId = 71 },
     { .boxId = BOXTHRUSTREVERSE,    .boxName = "THRUST REVERSE",    .permanentId = 72 },
-    { .boxId = BOXHEADTRACKERRECENTER, .boxName = "HEADTRACKER RECENTER",   .permanentId = 74 },
     { .boxId = CHECKBOX_ITEM_COUNT, .boxName = NULL,                .permanentId = 0xFF }
 };
 
@@ -131,8 +131,6 @@ uint8_t activeBoxIdCount = 0;
 
 #define RESET_BOX_ID_COUNT activeBoxIdCount = 0
 #define ADD_ACTIVE_BOX(box) activeBoxIds[activeBoxIdCount++] = box
-
-STATIC_ASSERT(sizeof(boxBitmask_t) * 8 >= MSP_BOX_MODE_FLAGS_WIRE_BITS, msp_box_mode_flags_wire_fits);
 
 const box_t *findBoxByActiveBoxId(uint8_t activeBoxId)
 {
@@ -395,10 +393,8 @@ void initActiveBoxIds(void)
     if(headTrackerConfig()->devType != HEADTRACKER_NONE) {
         ADD_ACTIVE_BOX(BOXGIMBALHTRK);
     }
-    // Only DJI_RC and SBUS recenter. Keep the packed MSP mode list inside the
-    // 64 bits that maintenance-10.x clients read.
-    if ((headTrackerConfig()->devType == HEADTRACKER_DJI_RC || headTrackerConfig()->devType == HEADTRACKER_SBUS)
-        && activeBoxIdCount < MSP_BOX_MODE_FLAGS_WIRE_BITS) {
+    // Only DJI_RC and SBUS recenter
+    if (headTrackerConfig()->devType == HEADTRACKER_DJI_RC || headTrackerConfig()->devType == HEADTRACKER_SBUS) {
         ADD_ACTIVE_BOX(BOXHEADTRACKERRECENTER);
     }
 #endif

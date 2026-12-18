@@ -137,7 +137,7 @@
 #define PG_TERRAIN_NAV_CONFIG 1046
 #define PG_HEADTRACKER_CHANNEL_CONFIG 1049  // Headtracker channels. Own PG so PG_HEADTRACKER_CONFIG and existing settings stay unchanged
 #define PG_DRONECAN_DNA_SERVER 1047     // Separate PG so we don't wipe user settings if the allocation table changes
-#define PG_INAV_END PG_HEADTRACKER_CHANNEL_CONFIG
+#define PG_INAV_END PG_DRONECAN_DNA_SERVER
 
 // OSD configuration (subject to change)
 //#define PG_OSD_FONT_CONFIG 2047

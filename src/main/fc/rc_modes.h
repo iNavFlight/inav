@@ -49,6 +49,7 @@ typedef enum {
     BOXAIRMODE       = 20,
     BOXHOMERESET     = 21,
     BOXGCSNAV        = 22,
+    BOXHEADTRACKERRECENTER = 23,   // HT Recenter (any edge). Free slot, was KILLSWITCH
     BOXSURFACE       = 24,
     BOXFLAPERON      = 25,
     BOXTURNASSIST    = 26,
@@ -89,7 +90,6 @@ typedef enum {
     BOXTERRAINAGLHOLD = 61,
     BOXINFLIGHTMENU  = 62,
     BOXTHRUSTREVERSE = 63,
-    BOXHEADTRACKERRECENTER = 65,   // HT Recenter (any edge). 64 is left free
     CHECKBOX_ITEM_COUNT
 } boxId_e;
 

@@ -4778,38 +4778,6 @@ groups:
       type: bool
       default_value: OFF
       field: singleUart
-  - name: PG_HEADTRACKER_CONFIG
-    type: headTrackerConfig_t
-    headers: ["drivers/headtracker_common.h"]
-    condition: USE_HEADTRACKER
-    members:
-    - name: headtracker_type
-      description: "Type of headtrackr dervice"
-      default_value: "NONE"
-      field: devType
-      type: uint8_t
-      table: headtracker_dev_type
-    - name: headtracker_pan_ratio
-      description: "Head pan movement vs camera movement ratio"
-      type: float
-      default_value: 1
-      field: pan_ratio
-      min: 0
-      max: 5
-    - name: headtracker_tilt_ratio
-      description: "Head tilt movement vs camera movement ratio"
-      type: float
-      default_value: 1
-      field: tilt_ratio
-      min: 0
-      max: 5
-    - name: headtracker_roll_ratio
-      description: "Head roll movement vs camera movement ratio"
-      type: float
-      default_value: 1
-      field: roll_ratio
-      min: 0
-      max: 5
   - name: PG_HEADTRACKER_CHANNEL_CONFIG
     type: headTrackerChannelConfig_t
     headers: ["io/headtracker_channel.h"]
@@ -4848,6 +4816,38 @@ groups:
       field: reverse
       table: headtracker_reverse
       type: uint8_t
+  - name: PG_HEADTRACKER_CONFIG
+    type: headTrackerConfig_t
+    headers: ["drivers/headtracker_common.h"]
+    condition: USE_HEADTRACKER
+    members:
+    - name: headtracker_type
+      description: "Type of headtrackr dervice"
+      default_value: "NONE"
+      field: devType
+      type: uint8_t
+      table: headtracker_dev_type
+    - name: headtracker_pan_ratio
+      description: "Head pan movement vs camera movement ratio"
+      type: float
+      default_value: 1
+      field: pan_ratio
+      min: 0
+      max: 5
+    - name: headtracker_tilt_ratio
+      description: "Head tilt movement vs camera movement ratio"
+      type: float
+      default_value: 1
+      field: tilt_ratio
+      min: 0
+      max: 5
+    - name: headtracker_roll_ratio
+      description: "Head roll movement vs camera movement ratio"
+      type: float
+      default_value: 1
+      field: roll_ratio
+      min: 0
+      max: 5
   - name: PG_GEOZONE_CONFIG
     type: geozone_config_t
     headers: ["navigation/navigation.h"]
