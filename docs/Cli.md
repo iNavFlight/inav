@@ -155,7 +155,7 @@ A shorter form is also supported to enable and disable a single function using `
 | RCDEVICE              | 10            | 1024 |
 | VTX_SMARTAUDIO        | 11            | 2048 |
 | VTX_TRAMP             | 12            | 4096 |
-| UAV_INTERCONNECT      | 13            | 8192 |
+| HEADTRACKER_SBUS      | 13            | 8192 |
 | OPTICAL_FLOW          | 14            | 16384 |
 | LOG                   | 15            | 32768 |
 | RANGEFINDER           | 16            | 65536 |
