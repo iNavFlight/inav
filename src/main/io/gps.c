@@ -91,6 +91,13 @@ gpsStatistics_t   gpsStats;
 gpsSolutionData_t gpsSolDRV;  //filled by driver
 gpsSolutionData_t gpsSol;     //used in the rest of the code
 
+#ifdef USE_GPS_PROTO_UBLOX
+// Covers 230400; at 460800 and above a NAV-PVT plus a large NAV-SIG can still overflow it
+#define GPS_RX_BUFFER_SIZE  512
+STATIC_ASSERT((GPS_RX_BUFFER_SIZE & (GPS_RX_BUFFER_SIZE - 1)) == 0, gps_rx_buffer_size_not_power_of_2);
+STATIC_FASTRAM volatile uint8_t gpsRxBuffer[GPS_RX_BUFFER_SIZE];
+#endif
+
 // Map gpsBaudRate_e index to baudRate_e
 baudRate_e gpsToSerialBaudRate[GPS_BAUDRATE_COUNT] = { BAUD_115200, BAUD_57600, BAUD_38400, BAUD_19200, BAUD_9600, BAUD_230400, BAUD_460800, BAUD_921600 };
 
@@ -103,8 +110,17 @@ static gpsProviderDescriptor_t gpsProviders[GPS_PROVIDER_COUNT] = {
 #endif
 
     /* MSP GPS */
-#ifdef USE_GPS_PROTO_MSP
+    // GPS_NULL_PORT_UNIT_TEST's minimal build links only io/gps.c, so optional
+    // protocols/features that pull in other production globals are excluded here.
+#if defined(USE_GPS_PROTO_MSP) && !defined(GPS_NULL_PORT_UNIT_TEST)
     { true, 0, &gpsRestartMSP, &gpsHandleMSP },
+#else
+    { false, 0, NULL, NULL },
+#endif
+
+    /* CRSF GPS */
+#ifdef USE_GPS_PROTO_CRSF
+    { true, 0, &gpsRestartCRSF, &gpsHandleCRSF },
 #else
     { false, 0, NULL, NULL },
 #endif
@@ -115,9 +131,16 @@ static gpsProviderDescriptor_t gpsProviders[GPS_PROVIDER_COUNT] = {
     { false, 0, NULL, NULL },
 #endif
 
+    /* DRONECAN GPS */
+#if defined(USE_DRONECAN) && !defined(GPS_NULL_PORT_UNIT_TEST)
+    {true, 0, &gpsRestartDronecan, &gpsHandleDronecan },
+#else
+    {false, 0, NULL, NULL },
+#endif
+
 };
 
-PG_REGISTER_WITH_RESET_TEMPLATE(gpsConfig_t, gpsConfig, PG_GPS_CONFIG, 5);
+PG_REGISTER_WITH_RESET_TEMPLATE(gpsConfig_t, gpsConfig, PG_GPS_CONFIG, 6);
 
 PG_RESET_TEMPLATE(gpsConfig_t, gpsConfig,
     .provider = SETTING_GPS_PROVIDER_DEFAULT,
@@ -214,7 +237,7 @@ void gpsSetProtocolTimeout(timeMs_t timeoutMs)
     gpsState.timeoutMs = timeoutMs;
 }
 
-#ifdef USE_GPS_FIX_ESTIMATION
+#if defined(USE_GPS_FIX_ESTIMATION) && !defined(GPS_NULL_PORT_UNIT_TEST)
 bool canEstimateGPSFix(void)
 {
 #if defined(USE_GPS) && defined(USE_BARO)
@@ -222,18 +245,18 @@ bool canEstimateGPSFix(void)
     //we do not check neither sensors(SENSOR_GPS) nor FEATURE(FEATURE_GPS) because:
     //1) checking STATE(GPS_FIX_HOME) is enough to ensure that GPS sensor was initialized once
     //2) sensors(SENSOR_GPS) is false on GPS timeout. We also want to support GPS timeouts, not just lost fix
-    return positionEstimationConfig()->allow_gps_fix_estimation && STATE(AIRPLANE) && 
+    return positionEstimationConfig()->allow_gps_fix_estimation && STATE(AIRPLANE) &&
         sensors(SENSOR_BARO) && baroIsHealthy() &&
         ARMING_FLAG(WAS_EVER_ARMED) && STATE(GPS_FIX_HOME);
-        
+
 #else
     return false;
 #endif
 }
 #endif
 
-#ifdef USE_GPS_FIX_ESTIMATION
-void processDisableGPSFix(void) 
+#if defined(USE_GPS_FIX_ESTIMATION) && !defined(GPS_NULL_PORT_UNIT_TEST)
+void processDisableGPSFix(void)
 {
     static int32_t last_lat = 0;
     static int32_t last_lon = 0;
@@ -245,9 +268,12 @@ void processDisableGPSFix(void)
         gpsSol.numSat = 0;
 
         gpsSol.flags.validVelNE = false;
-        gpsSol.flags.validVelD = false;  
+        gpsSol.flags.validVelD = false;
         gpsSol.flags.validEPE = false;
         gpsSol.flags.validTime = false;
+        gpsSol.flags.validEllipsoidAltitude = false;
+        gpsSol.flags.validSpeedAccuracy = false;
+        gpsSol.flags.validHeadingAccuracy = false;
 
         //freeze coordinates
         gpsSol.llh.lat = last_lat;
@@ -261,9 +287,9 @@ void processDisableGPSFix(void)
 }
 #endif
 
-#ifdef USE_GPS_FIX_ESTIMATION
+#if defined(USE_GPS_FIX_ESTIMATION) && !defined(GPS_NULL_PORT_UNIT_TEST)
 //called after gpsSolDRV is copied to gpsSol and processed by "Disable GPS Fix logical condition"
-void updateEstimatedGPSFix(void) 
+void updateEstimatedGPSFix(void)
 {
     static uint32_t lastUpdateMs = 0;
     static int32_t estimated_lat = 0;
@@ -298,7 +324,7 @@ void updateEstimatedGPSFix(void)
     float speed = pidProfile()->fixedWingReferenceAirspeed;
 
 #ifdef USE_PITOT
-    if (sensors(SENSOR_PITOT) && pitotIsHealthy()) {
+    if (pitotIsValidForAirspeed(false)) {
         speed = getAirspeedEstimate();
     }
 #endif
@@ -306,13 +332,13 @@ void updateEstimatedGPSFix(void)
     float velX = rMat[0][0] * speed;
     float velY = -rMat[1][0] * speed;
     // here (velX, velY) is estimated horizontal speed without wind influence = airspeed, cm/sec in NEU frame
-
+#ifdef USE_WIND_ESTIMATOR
     if (isEstimatedWindSpeedValid()) {
         velX += getEstimatedWindSpeed(X);
         velY += getEstimatedWindSpeed(Y);
     }
     // here (velX, velY) is estimated horizontal speed with wind influence = ground speed
-
+#endif
     if (STATE(LANDING_DETECTED) || ((posControl.navState == NAV_STATE_RTH_LANDING) && (getThrottlePercent(false) == 0))) {
         velX = 0;
         velY = 0;
@@ -348,20 +374,20 @@ void gpsProcessNewDriverData(void)
     gpsSol = gpsSolDRV;
     gpsSol.flags.gpsHeartbeat = gpsHeartbeat;
 
-#ifdef USE_GPS_FIX_ESTIMATION
+#if defined(USE_GPS_FIX_ESTIMATION) && !defined(GPS_NULL_PORT_UNIT_TEST)
     processDisableGPSFix();
     updateEstimatedGPSFix();
 #endif
 }
 
-//called after: 
+//called after:
 //1)driver copies gpsSolDRV to gpsSol
 //2)gpsSol is processed by "Disable GPS logical switch"
 //3)gpsSol is processed by GPS Fix estimator - updateEstimatedGPSFix()
 //On GPS sensor timeout - called after updateEstimatedGPSFix()
 void gpsProcessNewSolutionData(bool timeout)
 {
-#ifdef USE_GPS_FIX_ESTIMATION
+#if defined(USE_GPS_FIX_ESTIMATION) && !defined(GPS_NULL_PORT_UNIT_TEST)
     if ( gpsSol.numSat == 99 ) {
         ENABLE_STATE(GPS_ESTIMATED_FIX);
         DISABLE_STATE(GPS_FIX);
@@ -380,7 +406,7 @@ void gpsProcessNewSolutionData(bool timeout)
             gpsSol.flags.validEPE = false;
             DISABLE_STATE(GPS_FIX);
         }
-#ifdef USE_GPS_FIX_ESTIMATION
+#if defined(USE_GPS_FIX_ESTIMATION) && !defined(GPS_NULL_PORT_UNIT_TEST)
     }
 #endif
 
@@ -421,6 +447,9 @@ static void gpsResetSolution(gpsSolutionData_t* gpsSol)
     gpsSol->flags.validVelD = false;
     gpsSol->flags.validEPE = false;
     gpsSol->flags.validTime = false;
+    gpsSol->flags.validEllipsoidAltitude = false;
+    gpsSol->flags.validSpeedAccuracy = false;
+    gpsSol->flags.validHeadingAccuracy = false;
 }
 
 void gpsTryEstimateOnTimeout(void)
@@ -428,7 +457,7 @@ void gpsTryEstimateOnTimeout(void)
     gpsResetSolution(&gpsSol);
     DISABLE_STATE(GPS_FIX);
 
-#ifdef USE_GPS_FIX_ESTIMATION
+#if defined(USE_GPS_FIX_ESTIMATION) && !defined(GPS_NULL_PORT_UNIT_TEST)
     if ( canEstimateGPSFix() ) {
         updateEstimatedGPSFix();
 
@@ -504,6 +533,10 @@ void gpsInit(void)
         return;
     }
 
+#ifdef USE_GPS_PROTO_UBLOX
+    serialSetRxBuffer(gpsState.gpsPort, gpsRxBuffer, sizeof(gpsRxBuffer));
+#endif
+
     gpsSetState(GPS_INITIALIZING);
 }
 
@@ -533,7 +566,7 @@ bool gpsUpdate(void)
         return false;
     }
 
-#ifdef USE_SIMULATOR
+#if defined(USE_SIMULATOR) && !defined(GPS_NULL_PORT_UNIT_TEST)
     if (ARMING_FLAG(SIMULATOR_MODE_HITL)) {
         if ( SIMULATOR_HAS_OPTION(HITL_GPS_TIMEOUT)) {
             gpsSetState(GPS_LOST_COMMUNICATION);
@@ -581,8 +614,8 @@ bool gpsUpdate(void)
         // Call GPS protocol thread
         gpsProviders[gpsState.gpsConfig->provider].protocol();
 
-        // Check for GPS timeout
-        if ((millis() - gpsState.lastMessageMs) > gpsState.baseTimeoutMs) {
+        // Check for GPS timeout: the protocol may ask for longer, never for less than the base
+        if ((millis() - gpsState.lastMessageMs) > MAX(gpsState.timeoutMs, gpsState.baseTimeoutMs)) {
             sensorsClear(SENSOR_GPS);
             DISABLE_STATE(GPS_FIX);
             gpsSol.fixType = GPS_NO_FIX;
@@ -653,10 +686,10 @@ bool isGPSHealthy(void)
 
 bool isGPSHeadingValid(void)
 {
-    return ((STATE(GPS_FIX) && gpsSol.numSat >= 6) 
+    return ((STATE(GPS_FIX) && gpsSol.numSat >= 6)
 #ifdef USE_GPS_FIX_ESTIMATION
         || STATE(GPS_ESTIMATED_FIX)
-#endif        
+#endif
         ) && gpsSol.groundSpeed >= 300;
 }
 

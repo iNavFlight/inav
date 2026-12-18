@@ -38,13 +38,32 @@
     #define ONLY_EXPOSE_FOR_TESTING static
 #endif
 
+// Room for the log while the card holds one write (up to 250 ms): 16 sectors cover about
+// 85 kB/s, 24 twice that
+#ifndef AFATFS_NUM_CACHE_SECTORS
+#if defined(STM32H7)
+#define AFATFS_NUM_CACHE_SECTORS 32
+#elif defined(STM32F7)
+#define AFATFS_NUM_CACHE_SECTORS 24
+#elif defined(STM32F4) && !defined(USE_SDCARD_SDIO)
+#define AFATFS_NUM_CACHE_SECTORS 24
+#else
 #define AFATFS_NUM_CACHE_SECTORS 8
+#endif
+#endif
+
+// RAM is short on F4, CCM is not, and a card on SPI is written by the CPU, never by DMA
+#if defined(STM32F4) && !defined(USE_SDCARD_SDIO)
+#define AFATFS_CACHE_IN_FASTRAM
+#endif
 
 // FAT filesystems are allowed to differ from these parameters, but we choose not to support those weird filesystems:
 #define AFATFS_SECTOR_SIZE  512
 #define AFATFS_NUM_FATS     2
 
-#define AFATFS_MAX_OPEN_FILES 3
+// One handle is held long-term by the terrain module (kept-open .DAT tile file) in addition to the
+// blackbox log file and transient directory/open operations
+#define AFATFS_MAX_OPEN_FILES 4
 
 #define AFATFS_DEFAULT_FILE_DATE FAT_MAKE_DATE(2015, 12, 01)
 #define AFATFS_DEFAULT_FILE_TIME FAT_MAKE_TIME(00, 00, 00)
@@ -435,11 +454,7 @@ typedef struct afatfs_t {
     } initState;
 #endif
 
-#ifdef STM32H7
     uint8_t *cache;
-#else
-    uint8_t cache[AFATFS_SECTOR_SIZE * AFATFS_NUM_CACHE_SECTORS];
-#endif
     afatfsCacheBlockDescriptor_t cacheDescriptor[AFATFS_NUM_CACHE_SECTORS];
     uint32_t cacheTimer;
 
@@ -485,7 +500,9 @@ typedef struct afatfs_t {
     uint32_t rootDirectorySectors; // Zero on FAT32, for FAT16 the number of sectors that the root directory occupies
 } afatfs_t;
 
-#ifdef STM32H7
+#ifdef AFATFS_CACHE_IN_FASTRAM
+static FASTRAM uint8_t afatfs_cache[AFATFS_SECTOR_SIZE * AFATFS_NUM_CACHE_SECTORS] __attribute__((aligned(32)));
+#else
 static uint8_t afatfs_cache[AFATFS_SECTOR_SIZE * AFATFS_NUM_CACHE_SECTORS] __attribute__((aligned(32)));
 #endif
 
@@ -494,6 +511,50 @@ static afatfs_t afatfs;
 static void afatfs_fileOperationContinue(afatfsFile_t *file);
 static uint8_t* afatfs_fileLockCursorSectorForWrite(afatfsFilePtr_t file);
 static uint8_t* afatfs_fileRetainCursorSectorForRead(afatfsFilePtr_t file);
+
+bool afatfs_isIdle(void)
+{
+    // 1. Check if any sector is being actively flushed or read at the hardware level
+    if (afatfs.cacheFlushInProgress) {
+        return false;
+    }
+
+    // 2. Check all cache descriptors for active I/O states (waiting for SD card)
+    for (int i = 0; i < AFATFS_NUM_CACHE_SECTORS; i++) {
+        if (afatfs.cacheDescriptor[i].state == AFATFS_CACHE_STATE_READING ||
+            afatfs.cacheDescriptor[i].state == AFATFS_CACHE_STATE_WRITING) {
+            return false;
+        }
+    }
+
+    // 3. Check if current directory state machine is performing an async task (like chdir or findNext)
+    if (afatfs.currentDirectory.operation.operation != AFATFS_FILE_OPERATION_NONE) {
+        return false;
+    }
+
+#ifdef AFATFS_USE_FREEFILE
+    // 4. Check freeFile state (ignore LOCKED as it's a static permission marker, not an operation)
+    if (afatfs.freeFile.operation.operation != AFATFS_FILE_OPERATION_NONE &&
+        afatfs.freeFile.operation.operation != AFATFS_FILE_OPERATION_LOCKED) {
+        return false;
+    }
+#endif
+
+    // 5. Check all potentially open file handles for pending background operations
+    for (int i = 0; i < AFATFS_MAX_OPEN_FILES; i++) {
+        if (afatfs.openFiles[i].type != AFATFS_FILE_TYPE_NONE &&
+            afatfs.openFiles[i].operation.operation != AFATFS_FILE_OPERATION_NONE) {
+            return false;
+        }
+    }
+
+    // 6. During initialization, we are never "idle" in the operational sense
+    if (afatfs.filesystemState == AFATFS_FILESYSTEM_STATE_INITIALIZATION) {
+        return false;
+    }
+
+    return true;
+}
 
 static uint32_t roundUpTo(uint32_t value, uint32_t rounding)
 {
@@ -3592,8 +3653,10 @@ static void afatfs_initContinue(void)
 /**
  * Check to see if there are any pending operations on the filesystem and perform a little work (without waiting on the
  * sdcard). You must call this periodically.
+ *
+ * NOINLINE keeps this out of the FAST_CODE scheduler(), where it would otherwise take ITCM_RAM on F7/H7.
  */
-void afatfs_poll(void)
+NOINLINE void afatfs_poll(void)
 {
     // Only attempt to continue FS operations if the card is present & ready, otherwise we would just be wasting time
     if (sdcard_poll()) {
@@ -3622,11 +3685,14 @@ afatfsError_e afatfs_getLastError(void)
     return afatfs.lastError;
 }
 
+bool afatfs_isCurrentDirRoot(void)
+{
+    return afatfs.currentDirectory.directoryEntryPos.sectorNumberPhysical == 0;
+}
+
 void afatfs_init(void)
 {
-#ifdef STM32H7
     afatfs.cache = afatfs_cache;
-#endif
     afatfs.filesystemState = AFATFS_FILESYSTEM_STATE_INITIALIZATION;
     afatfs.initPhase = AFATFS_INITIALIZATION_READ_MBR;
     afatfs.lastClusterAllocated = FAT_SMALLEST_LEGAL_CLUSTER_NUMBER;
@@ -3700,7 +3766,9 @@ uint32_t afatfs_getFreeBufferSpace(void)
 {
     uint32_t result = 0;
     for (int i = 0; i < AFATFS_NUM_CACHE_SECTORS; i++) {
-        if (!afatfs.cacheDescriptor[i].locked && (afatfs.cacheDescriptor[i].state == AFATFS_CACHE_STATE_EMPTY || afatfs.cacheDescriptor[i].state == AFATFS_CACHE_STATE_IN_SYNC)) {
+        // A retained sector is never evicted (see afatfs_allocateCacheSector()): no room to write
+        if (!afatfs.cacheDescriptor[i].locked && afatfs.cacheDescriptor[i].retainCount == 0
+            && (afatfs.cacheDescriptor[i].state == AFATFS_CACHE_STATE_EMPTY || afatfs.cacheDescriptor[i].state == AFATFS_CACHE_STATE_IN_SYNC)) {
             result += AFATFS_SECTOR_SIZE;
         }
     }

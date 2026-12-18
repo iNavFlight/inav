@@ -35,7 +35,6 @@
 #include "drivers/pitotmeter/pitotmeter_dlvr_l10d.h"
 #include "drivers/pitotmeter/pitotmeter_adc.h"
 #include "drivers/pitotmeter/pitotmeter_msp.h"
-#include "drivers/pitotmeter/pitotmeter_virtual.h"
 #include "drivers/pitotmeter/pitotmeter_fake.h"
 #include "drivers/time.h"
 
@@ -43,20 +42,21 @@
 #include "fc/runtime_config.h"
 #include "fc/settings.h"
 
+#include "flight/imu.h"
+#include "flight/pid.h"
+
 #include "scheduler/protothreads.h"
 
-#include "sensors/pitotmeter.h"
 #include "sensors/barometer.h"
+#include "sensors/pitotmeter.h"
 #include "sensors/sensors.h"
 
 #include "io/gps.h"
 
 #ifdef USE_WIND_ESTIMATOR
 #include "flight/wind_estimator.h"
-#include "navigation/navigation.h"
-#include "navigation/navigation_private.h"
 #endif
-
+#include "navigation/navigation_private.h"
 //#include "build/debug.h"
 
 
@@ -74,8 +74,7 @@ static bool pitotAirspeedValidCached = false;
 #define PITOT_FAILURE_THRESHOLD 10   // 0.2 seconds at 50Hz - fast detection per LOG00002 analysis
 #define PITOT_RECOVERY_THRESHOLD 100 // 2 seconds of consecutive good readings to recover
 
-// Forward declaration for GPS-based airspeed fallback
-static float getVirtualAirspeedEstimate(void);
+static bool checkPitotAirspeedValidity(void);
 
 PG_REGISTER_WITH_RESET_TEMPLATE(pitotmeterConfig_t, pitotmeterConfig, PG_PITOTMETER_CONFIG, 2);
 
@@ -151,7 +150,7 @@ bool pitotDetect(pitotDev_t *dev, uint8_t pitotHardwareToUse)
         case PITOT_VIRTUAL:
             if (pitotHardwareToUse != PITOT_AUTODETECT) {
 #if defined(USE_WIND_ESTIMATOR) && defined(USE_PITOT_VIRTUAL)
-                if (virtualPitotDetect(dev)) {
+                if (feature(FEATURE_GPS)) {
                     pitotHardware = PITOT_VIRTUAL;
                     break;
                 }
@@ -206,14 +205,16 @@ bool pitotDetect(pitotDev_t *dev, uint8_t pitotHardwareToUse)
 
 bool pitotInit(void)
 {
-    if (!pitotDetect(&pitot.dev, pitotmeterConfig()->pitot_hardware)) {
-        return false;
-    }
+    if (!pitotDetect(&pitot.dev, pitotmeterConfig()->pitot_hardware)) return false;
+
     return true;
 }
 
 bool pitotIsCalibrationComplete(void)
 {
+#if defined(USE_WIND_ESTIMATOR) && defined(USE_PITOT_VIRTUAL)
+    if (detectedSensors[SENSOR_INDEX_PITOT] == PITOT_VIRTUAL) return true;
+#endif
     return zeroCalibrationIsCompleteS(&pitot.zeroCalibration) && zeroCalibrationIsSuccessfulS(&pitot.zeroCalibration);
 }
 
@@ -232,7 +233,6 @@ static void performPitotCalibrationCycle(void)
     }
 }
 
-
 STATIC_PROTOTHREAD(pitotThread)
 {
     ptBegin(pitotThread);
@@ -243,17 +243,13 @@ STATIC_PROTOTHREAD(pitotThread)
 
     // Init filter
     pitot.lastMeasurementUs = micros();
-    if (pitotmeterConfig()->pitot_lpf_milli_hz > 0) {
-        pt1FilterInit(&pitot.lpfState, pitotmeterConfig()->pitot_lpf_milli_hz / 1000.0f, 0.0f);
+
+    const float pitot_lpf_hz = 0.001f * pitotmeterConfig()->pitot_lpf_milli_hz;
+    if (pitot_lpf_hz > 0) {
+        pt1FilterSetCutoff(&pitot.lpfState, pitot_lpf_hz);
     }
 
     while(1) {
-#ifdef USE_SIMULATOR
-    	while (SIMULATOR_HAS_OPTION(HITL_AIRSPEED) && SIMULATOR_HAS_OPTION(HITL_PITOT_FAILURE))
-        {
-            ptDelayUs(10000);
-    	}
-#endif
         if (pitot.lastSeenHealthyMs == 0) {
             if (pitot.dev.start(&pitot.dev)) {
                 pitot.lastSeenHealthyMs = millis();
@@ -272,18 +268,11 @@ STATIC_PROTOTHREAD(pitotThread)
 
         pitot.dev.calculate(&pitot.dev, &pitotPressureTmp, &pitotTemperatureTmp);
 
-#ifdef USE_SIMULATOR
-        if (SIMULATOR_HAS_OPTION(HITL_AIRSPEED)) {
-            pitotPressureTmp = sq(simulatorData.airSpeed) * SSL_AIR_DENSITY / 20000.0f + SSL_AIR_PRESSURE;
-        }
-#endif
 #if defined(USE_PITOT_FAKE)
-        if (pitotmeterConfig()->pitot_hardware == PITOT_FAKE) {
-            pitotPressureTmp = sq(fakePitotGetAirspeed()) * SSL_AIR_DENSITY / 20000.0f + SSL_AIR_PRESSURE;
+        if (detectedSensors[SENSOR_INDEX_PITOT] == PITOT_FAKE) {
+            pitot.airSpeed = fakePitotGetAirspeed();
         }
 #endif
-        pitotAirspeedValidCached = pitotValidateAirspeed();
-        ptYield();
 
         // Calculate IAS
         if (pitotIsCalibrationComplete()) {
@@ -299,62 +288,27 @@ STATIC_PROTOTHREAD(pitotThread)
 
             // NOTE ::filter pressure - apply filter when NOT calibrating for zero !!!
             currentTimeUs = micros();
-            if (pitotmeterConfig()->pitot_lpf_milli_hz > 0) {
-                pitot.pressure = pt1FilterApply3(&pitot.lpfState, pitotPressureTmp, US2S(currentTimeUs - pitot.lastMeasurementUs));
-            } else {
-                pitot.pressure = pitotPressureTmp;
+            if (detectedSensors[SENSOR_INDEX_PITOT] != PITOT_FAKE) {
+                if (pitotmeterConfig()->pitot_lpf_milli_hz) {
+                    pitot.pressure = pt1FilterApply3(&pitot.lpfState, pitotPressureTmp, US2S(currentTimeUs - pitot.lastMeasurementUs));
+                } else {
+                    pitot.pressure = pitotPressureTmp;
+                }
+
+                pitot.airSpeed = pitotmeterConfig()->pitot_scale * fast_fsqrtf(2.0f * fabsf(pitot.pressure - pitot.pressureZero) / SSL_AIR_DENSITY) * 100;  // cm/s
+                pitot.temperature = pitotTemperatureTmp;   // Kelvin
             }
             pitot.lastMeasurementUs = currentTimeUs;
-
-            pitot.airSpeed = pitotmeterConfig()->pitot_scale * fast_fsqrtf(2.0f * fabsf(pitot.pressure - pitot.pressureZero) / SSL_AIR_DENSITY) * 100;  // cm/s
-            pitot.temperature = pitotTemperatureTmp;   // Kelvin
-
         } else {
             pitot.pressure = pitotPressureTmp;
             performPitotCalibrationCycle();
             pitot.airSpeed = 0.0f;
         }
 
-#if defined(USE_PITOT_FAKE)
-        if (pitotmeterConfig()->pitot_hardware == PITOT_FAKE) {
-            pitot.airSpeed = fakePitotGetAirspeed();
-        }
-#endif
-#ifdef USE_SIMULATOR
-        if (SIMULATOR_HAS_OPTION(HITL_AIRSPEED)) {
-            pitot.airSpeed = simulatorData.airSpeed;
-        }
-#endif
+        ptYield();
     }
 
     ptEnd(0);
-}
-
-void pitotUpdate(void)
-{
-    pitotThread();
-}
-
-/*
- * Airspeed estimate in cm/s
- * Returns hardware pitot if valid, GPS-based virtual airspeed if pitot failed,
- * or raw pitot value as last resort
- */
-float getAirspeedEstimate(void)
-{
-    // If hardware pitot has failed validation, use GPS-based virtual airspeed
-    if (pitotHardwareFailed) {
-        float virtualAirspeed = getVirtualAirspeedEstimate();
-        if (virtualAirspeed > 0.0f) {
-            return virtualAirspeed;
-        }
-    }
-    return pitot.airSpeed;
-}
-
-bool pitotIsHealthy(void)
-{
-    return (millis() - pitot.lastSeenHealthyMs) < PITOT_HARDWARE_TIMEOUT_MS;
 }
 
 /**
@@ -365,37 +319,98 @@ bool pitotIsHealthy(void)
  *
  * @return virtual airspeed in cm/s, or 0 if GPS unavailable
  */
+
+#if defined(USE_GPS) && defined(USE_WIND_ESTIMATOR)
+static float getWindEstimatedVirtualAirspeed(void)
+{
+    static float virtualAirspeed = 0.0f;
+    static timeMs_t lastUpdateTimeMs = 0;
+    const timeMs_t currentTimeMs = millis();
+
+    if (currentTimeMs - lastUpdateTimeMs > 100) {   // 10Hz update rate should be sufficient for virtual airspeed
+        lastUpdateTimeMs = currentTimeMs;
+
+        fpVector3_t windCorrectedVel;
+
+        // Correct nav velocities with estimated wind velocities in earth frame
+        // Z: posControl.actualState.abs.vel.z and getEstimatedWindSpeed(Z) are both NEU
+        for (uint8_t axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+            windCorrectedVel.v[axis] = posControl.actualState.abs.vel.v[axis] - getEstimatedWindSpeed(axis);
+        }
+
+        // Transform to body frame to obtain virtual airspeed in the x direction
+        imuTransformVectorEarthToBody(&windCorrectedVel);
+
+        virtualAirspeed = fabsf(windCorrectedVel.x);
+    }
+
+    return virtualAirspeed;
+}
+#endif
 static float getVirtualAirspeedEstimate(void)
 {
-#if defined(USE_GPS) && defined(USE_WIND_ESTIMATOR)
-    if (!STATE(GPS_FIX)) {
-        return 0.0f;
-    }
-
-    float airSpeed = 0.0f;
-
-    // Use wind estimator if available (matches virtual pitot logic)
-    if (isEstimatedWindSpeedValid()) {
-        uint16_t windHeading;  // centidegrees
-        float windSpeed = getEstimatedHorizontalWindSpeed(&windHeading);  // cm/s
-        float horizontalWindSpeed = windSpeed * cos_approx(CENTIDEGREES_TO_RADIANS(windHeading - posControl.actualState.yaw));
-        airSpeed = posControl.actualState.velXY - horizontalWindSpeed;
-        airSpeed = calc_length_pythagorean_2D(airSpeed, getEstimatedActualVelocity(Z) + getEstimatedWindSpeed(Z));
-    } else {
-        // Fall back to raw GPS velocity if no wind estimator
-        airSpeed = calc_length_pythagorean_3D(gpsSol.velNED[X], gpsSol.velNED[Y], gpsSol.velNED[Z]);
-    }
-
-    return airSpeed;
-#elif defined(USE_GPS)
-    // No wind estimator, use raw GPS velocity
-    if (!STATE(GPS_FIX)) {
-        return 0.0f;
-    }
-    return calc_length_pythagorean_3D(gpsSol.velNED[X], gpsSol.velNED[Y], gpsSol.velNED[Z]);
+#if defined(USE_GPS)
+    if (STATE(GPS_FIX)) {
+#if defined(USE_WIND_ESTIMATOR)
+        return getWindEstimatedVirtualAirspeed();
 #else
-    return 0.0f;
+        return posControl.actualState.vel3D;
 #endif
+    }
+#endif
+    return pidProfile()->fixedWingReferenceAirspeed; //float cm/s
+}
+
+void pitotUpdate(void)
+{
+#ifdef USE_SIMULATOR
+    if (SIMULATOR_HAS_OPTION(HITL_AIRSPEED)) {
+        if (!SIMULATOR_HAS_OPTION(HITL_PITOT_FAILURE)) {
+            pitot.airSpeed = simulatorData.airSpeed;
+            pitot.lastSeenHealthyMs = millis();
+        }
+    } else
+#endif
+#if defined(USE_WIND_ESTIMATOR) && defined(USE_PITOT_VIRTUAL)
+    if (detectedSensors[SENSOR_INDEX_PITOT] == PITOT_VIRTUAL) {
+        pitot.airSpeed = getVirtualAirspeedEstimate();
+        pitot.lastSeenHealthyMs = millis();
+    } else
+#endif
+    {
+        pitotThread();
+    }
+
+    // Check pitot airspeed validity and cache result for external use
+    pitotAirspeedValidCached = checkPitotAirspeedValidity();
+}
+
+static bool isGpsVelocityUsable(void)
+{
+    return STATE(GPS_FIX) && gpsSol.flags.validVelNE && gpsSol.flags.validVelD;
+}
+
+/*
+ * Airspeed estimate in cm/s
+ * Returns hardware pitot if valid, GPS-based virtual airspeed if pitot failed,
+ * or raw pitot value as last resort
+ */
+float getAirspeedEstimate(void)
+{
+    // If hardware pitot has failed validation, use GPS-based virtual airspeed
+    if (pitotHardwareFailed && isGpsVelocityUsable()) {
+        float virtualAirspeed = getVirtualAirspeedEstimate();
+        if (virtualAirspeed > 0.0f) {
+            return virtualAirspeed;
+        }
+    }
+
+    return pitot.airSpeed;
+}
+
+bool pitotIsHealthy(void)
+{
+    return (millis() - pitot.lastSeenHealthyMs) < PITOT_HARDWARE_TIMEOUT_MS;
 }
 
 /**
@@ -415,31 +430,22 @@ static float getVirtualAirspeedEstimate(void)
 static bool isPitotReadingPlausible(void)
 {
 #ifdef USE_GPS
-    if (!STATE(GPS_FIX)) {
-        return true;
+    if (STATE(GPS_FIX)) {
+        const float virtualAirspeedCmS = getVirtualAirspeedEstimate();
+        const float minValidationSpeed = 700.0f;  // 7 m/s
+
+        if (virtualAirspeedCmS > minValidationSpeed) {
+            // Wide thresholds to catch gross failures (blocked pitot) only
+            const float minPlausibleAirspeed = virtualAirspeedCmS * 0.3f;  // 30% of virtual
+            const float maxPlausibleAirspeed = virtualAirspeedCmS * 2.0f;  // 200% of virtual
+
+            if (pitot.airSpeed < minPlausibleAirspeed || pitot.airSpeed > maxPlausibleAirspeed) {
+                return false;
+            }
+        }
     }
-
-    const float virtualAirspeedCmS = getVirtualAirspeedEstimate();
-    const float minValidationSpeed = 700.0f;  // 7 m/s
-
-    if (virtualAirspeedCmS < minValidationSpeed) {
-        return true;
-    }
-
-    const float pitotAirspeedCmS = pitot.airSpeed;
-
-    // Wide thresholds to catch gross failures (blocked pitot) only
-    const float minPlausibleAirspeed = virtualAirspeedCmS * 0.3f;  // 30% of virtual
-    const float maxPlausibleAirspeed = virtualAirspeedCmS * 2.0f;  // 200% of virtual
-
-    if (pitotAirspeedCmS < minPlausibleAirspeed || pitotAirspeedCmS > maxPlausibleAirspeed) {
-        return false;
-    }
-
-    return true;
-#else
-    return true;
 #endif
+    return true;
 }
 
 /**
@@ -447,53 +453,50 @@ static bool isPitotReadingPlausible(void)
  *
  * @return true if pitot has failed sanity checks and should not be trusted
  */
-bool pitotHasFailed(void)
+bool pitotHardwareHasFailed(void)
 {
     return pitotHardwareFailed;
 }
 
-bool pitotValidateAirspeed(void)
+static bool checkPitotAirspeedValidity(void)
 {
     bool ret = false;
     ret = pitotIsHealthy() && pitotIsCalibrationComplete();
-
-    // For virtual pitot, we need GPS fix
+#if defined(USE_WIND_ESTIMATOR) && defined(USE_PITOT_VIRTUAL)
+    // For virtual pitot, we need GPS fix, current GPS velocity and a valid wind estimate
     if (detectedSensors[SENSOR_INDEX_PITOT] == PITOT_VIRTUAL) {
-        ret = ret && STATE(GPS_FIX);
+        return ret && isGpsVelocityUsable();
     }
-
+#endif
     // For hardware pitot sensors, validate readings against GPS when armed
     // This detects blocked or failed pitot tubes
-    if (ret && detectedSensors[SENSOR_INDEX_PITOT] != PITOT_VIRTUAL &&
-        detectedSensors[SENSOR_INDEX_PITOT] != PITOT_NONE) {
-
+    if (ret && detectedSensors[SENSOR_INDEX_PITOT] != PITOT_VIRTUAL && detectedSensors[SENSOR_INDEX_PITOT] != PITOT_NONE) {
         if (ARMING_FLAG(ARMED)) {
-            // Check if pitot reading is plausible
-            if (!isPitotReadingPlausible()) {
-                pitotFailureCounter++;
-            } else if (pitotFailureCounter > 0) {
-                // Decay counter if sensor appears healthy
-                pitotFailureCounter--;
-            }
-
-            // Declare failure after sustained implausible readings
-            if (pitotFailureCounter >= PITOT_FAILURE_THRESHOLD) {
-                pitotHardwareFailed = true;
-                pitotRecoveryCounter = 0;  // Start recovery tracking
-            }
-
-            // Recovery: require sustained consecutive good readings to clear failure
-            if (pitotHardwareFailed) {
-                if (isPitotReadingPlausible()) {
+            if (isPitotReadingPlausible()) {
+                if (pitotHardwareFailed) {
+                    // Recovery: require sustained consecutive good readings to clear failure
                     pitotRecoveryCounter++;
+
                     if (pitotRecoveryCounter >= PITOT_RECOVERY_THRESHOLD) {
                         pitotHardwareFailed = false;  // Sensor has recovered
                         pitotFailureCounter = 0;
                         pitotRecoveryCounter = 0;
                     }
-                } else {
-                    // Bad reading resets recovery progress
-                    pitotRecoveryCounter = 0;
+                }
+
+                if (pitotFailureCounter > 0) {
+                    pitotFailureCounter--;  // Decay failure counter if sensor appears healthy
+                }
+            } else {
+                pitotRecoveryCounter = 0;   // Bad reading resets recovery progress
+
+                if (pitotFailureCounter <= PITOT_FAILURE_THRESHOLD) {
+                    pitotFailureCounter++;
+
+                    // Declare failure after sustained implausible readings
+                    if (pitotFailureCounter >= PITOT_FAILURE_THRESHOLD) {
+                        pitotHardwareFailed = true;
+                    }
                 }
             }
         } else {
@@ -503,17 +506,29 @@ bool pitotValidateAirspeed(void)
             pitotRecoveryCounter = 0;
         }
 
-        // If pitot has failed sanity checks, require GPS fix (like virtual pitot)
+        // A failed pitot is only usable through the GPS-based virtual airspeed, never its own reading
         if (pitotHardwareFailed) {
-            ret = ret && STATE(GPS_FIX);
+            ret = ret && isGpsVelocityUsable() && getVirtualAirspeedEstimate() > 0.0f;
         }
     }
 
     return ret;
 }
 
-bool pitotGetValidForAirspeed(void)
+bool pitotIsValidForAirspeed(bool requireAccuratePitot)
 {
+    /* If an accurate pitot output is required:
+     * - Wind estimation must be valid for virtual pitot and failed hardware pitot
+     * - If no valid wind estimation -> hardware pitot must be working correctly (not degraded to using virtual GPS 3D speed).*/
+
+    if (pitotAirspeedValidCached && requireAccuratePitot) {
+#if defined(USE_WIND_ESTIMATOR) && defined(USE_PITOT_VIRTUAL)
+        if (detectedSensors[SENSOR_INDEX_PITOT] == PITOT_VIRTUAL || pitotHardwareFailed) {
+            return isEstimatedWindSpeedValid();
+        }
+#endif
+    }
+
     return pitotAirspeedValidCached;
 }
 #endif /* PITOT */
