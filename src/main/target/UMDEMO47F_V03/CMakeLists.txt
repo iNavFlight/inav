@@ -1,0 +1,1 @@
+target_um3247f(UMDEMO47F_V03)
