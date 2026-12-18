@@ -329,9 +329,12 @@ static const emfat_entry_t entriesPredefined[] =
 #define EMFAT_MAX_LOG_ENTRY 100
 #define EMFAT_MAX_ENTRY (PREDEFINED_ENTRY_COUNT + EMFAT_MAX_LOG_ENTRY + APPENDED_ENTRY_COUNT)
 
-// Written at every boot with flash blackbox, read only over USB in MSC mode; F4 and AT32 are
-// short of RAM and have room in FASTRAM (CCM / RAM1) for it
-#if defined(STM32F4) || defined(AT32F43x)
+// Written at every boot with flash blackbox, read only over USB in MSC mode; F4 and AT32
+// place it in FASTRAM (CCM / RAM1), while UM324xF keeps it in cold SRAM2 so 0-wait-state
+// SRAM1 (FASTRAM) stays reserved for flight-control data and the stack
+#if defined(UM324xF)
+#define EMFAT_DIR_STORAGE static UM324XF_SRAM2_BSS
+#elif defined(STM32F4) || defined(AT32F43x)
 #define EMFAT_DIR_STORAGE STATIC_FASTRAM
 #else
 #define EMFAT_DIR_STORAGE static

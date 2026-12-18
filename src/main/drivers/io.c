@@ -71,6 +71,18 @@ const struct ioPortDef_s ioPortDefs[] = {
     { RCC_AHB1(GPIOG) },
     { RCC_AHB1(GPIOH) },
 };
+#elif defined(UM324xF)
+// Ports A..E and H (index 7), spaced 0x400 apart like STM32
+const struct ioPortDef_s ioPortDefs[] = {
+    { RCC_AHB1(GPIOA) },
+    { RCC_AHB1(GPIOB) },
+    { RCC_AHB1(GPIOC) },
+    { RCC_AHB1(GPIOD) },
+    { RCC_AHB1(GPIOE) },
+    { 0 },
+    { 0 },
+    { RCC_AHB1(GPIOH) },
+};
 # endif
 
 ioRec_t* IO_Rec(IO_t io)
@@ -145,7 +157,7 @@ uint32_t IO_EXTI_Line(IO_t io)
     if (!io) {
         return 0;
     }
-#if defined(STM32F4) || defined(STM32F7) || defined(STM32H7) || defined(AT32F43x)
+#if defined(STM32F4) || defined(STM32F7) || defined(STM32H7) || defined(AT32F43x) || defined(UM324xF)
     return 1 << IO_GPIOPinIdx(io);
 #elif defined(SITL_BUILD) || defined(RP2350)
     return 0;
@@ -161,6 +173,8 @@ bool IORead(IO_t io)
     }
 #if defined(USE_HAL_DRIVER)
     return !! HAL_GPIO_ReadPin(IO_GPIO(io),IO_Pin(io));
+#elif defined(UM324xF)
+    return LL_GPIO_IsInputPinSet(IO_GPIO(io), IO_Pin(io));
 #elif defined(AT32F43x)
     return !! (IO_GPIO(io)->idt & IO_Pin(io));
 #else
@@ -185,6 +199,12 @@ void IOWrite(IO_t io, bool hi)
     } else {
         IO_GPIO(io)->BSRRH = IO_Pin(io);   
     }
+#elif defined(UM324xF)
+    if (hi) {
+        LL_GPIO_SetOutputPin(IO_GPIO(io), IO_Pin(io));
+    } else {
+        LL_GPIO_ResetOutputPin(IO_GPIO(io), IO_Pin(io));
+    }
 #elif defined(AT32F43x)
     IO_GPIO(io)->scr = IO_Pin(io) << (hi ? 0 : 16); 
 #else
@@ -201,6 +221,8 @@ void IOHi(IO_t io)
     HAL_GPIO_WritePin(IO_GPIO(io),IO_Pin(io),GPIO_PIN_SET);
 #elif defined(STM32F4)
     IO_GPIO(io)->BSRRL = IO_Pin(io);
+#elif defined(UM324xF)
+    LL_GPIO_SetOutputPin(IO_GPIO(io), IO_Pin(io));
 #elif defined(AT32F43x)
     IO_GPIO(io)->scr = IO_Pin(io);
 #else
@@ -217,6 +239,8 @@ void IOLo(IO_t io)
     HAL_GPIO_WritePin(IO_GPIO(io),IO_Pin(io),GPIO_PIN_RESET);
 #elif defined(STM32F4)  
     IO_GPIO(io)->BSRRH = IO_Pin(io);
+#elif defined(UM324xF)
+    LL_GPIO_ResetOutputPin(IO_GPIO(io), IO_Pin(io));
 #elif defined(AT32F43x)
     IO_GPIO(io)->clr = IO_Pin(io);  
 #else
@@ -243,6 +267,9 @@ void IOToggle(IO_t io)
     } else {
         IO_GPIO(io)->BSRRL = mask;
     }
+#elif defined(UM324xF)
+    (void)mask;
+    LL_GPIO_TogglePin(IO_GPIO(io), IO_Pin(io));
 #elif defined(AT32F43x)
     if (IO_GPIO(io)->odt & mask) {
         IO_GPIO(io)->clr = mask;
@@ -406,6 +433,52 @@ void IOConfigGPIOAF(IO_t io, ioConfig_t cfg, uint8_t af)
         .gpio_drive_strength =  (cfg >> 2) & 0x03,
      };
     gpio_init(IO_GPIO(io), &init);
+}
+
+#elif defined(UM324xF)
+
+// UM324xF GPIO pads are push-pull in GPIO mode; in AF mode I2C pads are driven open-drain by the I2C peripheral.
+static void IOConfigPin(IO_t io, ioConfig_t cfg)
+{
+    GPIO_TypeDef *gpio = IO_GPIO(io);
+    const uint32_t pin = IO_Pin(io);
+
+    // Configure pad electrical parameters before switching pin mode to avoid brief glitches
+    LL_GPIO_SetPinPull(gpio, pin, IO_CONFIG_GET_PULL(cfg));
+    LL_GPIO_SetPinDrive(gpio, pin, IO_CONFIG_GET_DRIVE(cfg));
+    LL_GPIO_SetPinSpeed(gpio, pin, LL_GPIO_SPEED_HIGH);
+    LL_GPIO_SetPinInputType(gpio, pin, LL_GPIO_INPUT_SCHMITT);
+    LL_GPIO_SetPinMode(gpio, pin, IO_CONFIG_GET_MODE(cfg));
+}
+
+void IOConfigGPIO(IO_t io, ioConfig_t cfg)
+{
+    if (!io) {
+        return;
+    }
+    const rccPeriphTag_t rcc = ioPortDefs[IO_GPIOPortIdx(io)].rcc;
+    RCC_ClockCmd(rcc, ENABLE);
+
+    IOConfigPin(io, cfg);
+}
+
+void IOConfigGPIOAF(IO_t io, ioConfig_t cfg, uint8_t af)
+{
+    if (!io) {
+        return;
+    }
+    const rccPeriphTag_t rcc = ioPortDefs[IO_GPIOPortIdx(io)].rcc;
+    RCC_ClockCmd(rcc, ENABLE);
+
+    GPIO_TypeDef *gpio = IO_GPIO(io);
+    const uint32_t pin = IO_Pin(io);
+    if (pin < LL_GPIO_PIN_8) {
+        LL_GPIO_SetAFPin_0_7(gpio, pin, af);
+    } else {
+        LL_GPIO_SetAFPin_8_15(gpio, pin, af);
+    }
+
+    IOConfigPin(io, cfg);
 }
 
 #endif

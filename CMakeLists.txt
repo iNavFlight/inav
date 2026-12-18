@@ -92,6 +92,7 @@ endif()
 
 include(stm32)
 include(at32)
+include(um324xx)
 include(sitl)
 include(rp2350)
 

@@ -57,13 +57,15 @@
 
 #ifdef USE_ADC
 
-#if defined(USE_ADC_AVERAGING)
+#if defined(USE_ADC_AVERAGING) && !defined(UM324xF)
 static uint8_t activeChannelCount[ADCDEV_COUNT] = {0};
 #endif
 
 static int adcFunctionMap[ADC_FUNCTION_COUNT];
 adc_config_t adcConfig[ADC_CHN_COUNT];  // index 0 is dummy for ADC_CHN_NONE
+#if !defined(UM324xF)
 volatile ADC_VALUES_ALIGNMENT(uint16_t adcValues[ADCDEV_COUNT][ADC_CHN_COUNT * ADC_AVERAGE_N_SAMPLES]);
+#endif
 
 uint32_t adcChannelByTag(ioTag_t ioTag)
 {
@@ -92,7 +94,9 @@ uint16_t adcGetChannel(uint8_t function)
         return 0;
 
     if (adcConfig[channel].adcDevice != ADCINVALID && adcConfig[channel].enabled) {
-#if !defined(USE_ADC_AVERAGING)
+#if defined(UM324xF)
+        return adcHardwareReadChannel(adcConfig[channel].adcDevice, adcConfig[channel].adcChannel);
+#elif !defined(USE_ADC_AVERAGING)
         return adcValues[adcConfig[channel].adcDevice][adcConfig[channel].dmaIndex];
 #else
         uint32_t acc = 0;
@@ -148,7 +152,7 @@ void adcInit(drv_adc_config_t *init)
         adcConfig[ADC_CHN_1].adcDevice = adcDeviceByInstance(ADC_CHANNEL_1_INSTANCE);
         if (adcConfig[ADC_CHN_1].adcDevice != ADCINVALID) {
             adcConfig[ADC_CHN_1].tag = IO_TAG(ADC_CHANNEL_1_PIN);
-#if defined(USE_ADC_AVERAGING)
+#if defined(USE_ADC_AVERAGING) && !defined(UM324xF)
             activeChannelCount[adcConfig[ADC_CHN_1].adcDevice] += 1;
 #endif
         }
@@ -162,7 +166,7 @@ void adcInit(drv_adc_config_t *init)
         adcConfig[ADC_CHN_2].adcDevice = adcDeviceByInstance(ADC_CHANNEL_2_INSTANCE);
         if (adcConfig[ADC_CHN_2].adcDevice != ADCINVALID) {
             adcConfig[ADC_CHN_2].tag = IO_TAG(ADC_CHANNEL_2_PIN);
-#if defined(USE_ADC_AVERAGING)
+#if defined(USE_ADC_AVERAGING) && !defined(UM324xF)
             activeChannelCount[adcConfig[ADC_CHN_2].adcDevice] += 1;
 #endif
         }
@@ -176,7 +180,7 @@ void adcInit(drv_adc_config_t *init)
         adcConfig[ADC_CHN_3].adcDevice = adcDeviceByInstance(ADC_CHANNEL_3_INSTANCE);
         if (adcConfig[ADC_CHN_3].adcDevice != ADCINVALID) {
             adcConfig[ADC_CHN_3].tag = IO_TAG(ADC_CHANNEL_3_PIN);
-#if defined(USE_ADC_AVERAGING)
+#if defined(USE_ADC_AVERAGING) && !defined(UM324xF)
             activeChannelCount[adcConfig[ADC_CHN_3].adcDevice] += 1;
 #endif
         }
@@ -190,7 +194,7 @@ void adcInit(drv_adc_config_t *init)
         adcConfig[ADC_CHN_4].adcDevice = adcDeviceByInstance(ADC_CHANNEL_4_INSTANCE);
         if (adcConfig[ADC_CHN_4].adcDevice != ADCINVALID) {
             adcConfig[ADC_CHN_4].tag = IO_TAG(ADC_CHANNEL_4_PIN);
-#if defined(USE_ADC_AVERAGING)
+#if defined(USE_ADC_AVERAGING) && !defined(UM324xF)
             activeChannelCount[adcConfig[ADC_CHN_4].adcDevice] += 1;
 #endif
         }
@@ -204,7 +208,7 @@ void adcInit(drv_adc_config_t *init)
         adcConfig[ADC_CHN_5].adcDevice = adcDeviceByInstance(ADC_CHANNEL_5_INSTANCE);
         if (adcConfig[ADC_CHN_5].adcDevice != ADCINVALID) {
             adcConfig[ADC_CHN_5].tag = IO_TAG(ADC_CHANNEL_5_PIN);
-#if defined(USE_ADC_AVERAGING)
+#if defined(USE_ADC_AVERAGING) && !defined(UM324xF)
             activeChannelCount[adcConfig[ADC_CHN_5].adcDevice] += 1;
 #endif
         }
@@ -218,7 +222,7 @@ void adcInit(drv_adc_config_t *init)
         adcConfig[ADC_CHN_6].adcDevice = adcDeviceByInstance(ADC_CHANNEL_6_INSTANCE);
         if (adcConfig[ADC_CHN_6].adcDevice != ADCINVALID) {
             adcConfig[ADC_CHN_6].tag = IO_TAG(ADC_CHANNEL_6_PIN);
-#if defined(USE_ADC_AVERAGING)
+#if defined(USE_ADC_AVERAGING) && !defined(UM324xF)
             activeChannelCount[adcConfig[ADC_CHN_6].adcDevice] += 1;
 #endif
         }

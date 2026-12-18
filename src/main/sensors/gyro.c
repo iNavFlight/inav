@@ -120,11 +120,15 @@ EXTENDED_FASTRAM secondaryDynamicGyroNotchState_t secondaryDynamicGyroNotchState
 
 #endif
 
+#ifndef LOOPTIME_DEFAULT
+#define LOOPTIME_DEFAULT SETTING_LOOPTIME_DEFAULT
+#endif
+
 PG_REGISTER_WITH_RESET_TEMPLATE(gyroConfig_t, gyroConfig, PG_GYRO_CONFIG, 12);
 
 PG_RESET_TEMPLATE(gyroConfig_t, gyroConfig,
     .gyro_anti_aliasing_lpf_hz = SETTING_GYRO_ANTI_ALIASING_LPF_HZ_DEFAULT,
-    .looptime = SETTING_LOOPTIME_DEFAULT,
+    .looptime = LOOPTIME_DEFAULT,
 #ifdef USE_DUAL_GYRO
     .gyro_to_use = SETTING_GYRO_TO_USE_DEFAULT,
     .gyro_secondary_enabled = SETTING_GYRO_SECONDARY_ENABLED_DEFAULT,

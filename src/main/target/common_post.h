@@ -193,6 +193,12 @@ extern uint8_t __config_end;
 #define BEEPER_PWM_FREQUENCY    2500
 #endif
 
+// UM324xF runs at 288 MHz (UM3241F) / 336 MHz (UM3247F) with hot flight-control
+// paths in 0-wait-state CODERAM, supporting 4 kHz PID (250 us) matching 4 kHz TASK_GYRO.
+#if defined(UM324xF) && !defined(LOOPTIME_DEFAULT)
+#define LOOPTIME_DEFAULT        250
+#endif
+
 #define USE_ARM_MATH // try to use FPU functions
 
 #if defined(SITL_BUILD) || defined(UNIT_TEST)

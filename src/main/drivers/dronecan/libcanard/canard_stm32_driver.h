@@ -29,6 +29,9 @@ int32_t canardSTM32GetRxFifoFillLevel(void);
 uint32_t canardSTM32GetAndClearRxDropCount(void);
 void canardSTM32RecoverFromBusOff(void);
 void canardSTM32GetUniqueID(uint8_t id[16]);
+#if defined(UM324xF)
+void canardUM324xFTxCompleteCallback(void);
+#endif
 
 
 #endif

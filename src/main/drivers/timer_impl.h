@@ -50,6 +50,9 @@ void impl_timerCaptureCompareHandler(tmr_type *tim, timHardwareContext_t * timer
 #if defined(USE_HAL_DRIVER)
 # define IMPL_TIM_IT_UPDATE_INTERRUPT      TIM_IT_UPDATE
 # define TIM_IT_CCx(chIdx)                 (TIM_IT_CC1 << (chIdx))
+#elif defined(UM324xF)
+# define IMPL_TIM_IT_UPDATE_INTERRUPT      TIM_DIER_UIE
+# define TIM_IT_CCx(chIdx)                 (TIM_DIER_CC1IE << (chIdx))
 #else
 #define IMPL_TIM_IT_UPDATE_INTERRUPT      TIM_IT_Update
 #define TIM_IT_CCx(chIdx)                 (TIM_IT_CC1 << (chIdx))

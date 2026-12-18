@@ -17,7 +17,7 @@
 
 #pragma once
 
-#if defined(STM32F7) || defined(STM32H7)
+#if defined(STM32F7) || defined(STM32H7) || defined(UM324xF)
 #define USE_ITCM_RAM
 #endif
 
@@ -29,11 +29,14 @@
 #define NOINLINE
 #endif
 
-/* RP2350_FAST_CODE: marks large hot functions for SRAM placement on RP2350 only.
- * These functions are too large for F7 ITCM (budget ~5 KB free before RP2350 port),
- * so they cannot use plain FAST_CODE on all targets.  Overridden to FAST_CODE by
- * the RP2350_PICO target.h.  No-op on all other targets. */
+/* RP2350_FAST_CODE: marks large hot functions for SRAM placement on targets with >= 32 KB
+ * code RAM (RP2350, UM324xF CODERAM). Too large for STM32F7's 16 KB ITCM budget, so they
+ * cannot use plain FAST_CODE on all targets. Overridden by RP2350_PICO target.h as well. */
+#if defined(UM324xF)
+#define RP2350_FAST_CODE            FAST_CODE
+#else
 #define RP2350_FAST_CODE
+#endif
 
 #define DYNAMIC_HEAP_SIZE   2048
 

@@ -107,6 +107,8 @@
     #include "timer_def_stm32h7xx.h"
 #elif defined(AT32F43x)
     #include "timer_def_at32f43x.h"
+#elif defined(UM324xF)
+    #include "timer_def_um324xf.h"
 #elif defined(SITL_BUILD)
 #elif defined(RP2350)
 /*

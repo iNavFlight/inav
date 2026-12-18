@@ -31,7 +31,44 @@
 
 #define PERSISTENT_OBJECT_MAGIC_VALUE (('i' << 24)|('N' << 16)|('a' << 8)|('v' << 0))
 
-#if defined(AT32F43x)
+#if defined(UM324xF)
+
+// UM324xF's ROM DFU bootloader at 0x04004000 stays in DFU mode while RTC BKREG3
+// is non-zero and clears BKREG3 once served. Mirror ROM bootloader requests into
+// BKREG3 so checkForBootLoaderRequest() clearing BKREG1 before jumping still
+// enters DFU cleanly.
+#define BOOTLOADER_REQUEST_BKREG    3
+
+uint32_t persistentObjectRead(persistentObjectId_e id)
+{
+    const uint32_t value = LL_RTC_BKP_GetRegister(RTC, id);
+    if (id == PERSISTENT_OBJECT_RESET_REASON && value == RESET_BOOTLOADER_REQUEST_ROM &&
+        LL_RTC_BKP_GetRegister(RTC, BOOTLOADER_REQUEST_BKREG) == 0) {
+        return RESET_NONE;
+    }
+    return value;
+}
+
+void persistentObjectWrite(persistentObjectId_e id, uint32_t value)
+{
+    LL_RTC_BKP_SetRegister(RTC, id, value);
+    if (id == PERSISTENT_OBJECT_RESET_REASON && value == RESET_BOOTLOADER_REQUEST_ROM) {
+        LL_RTC_BKP_SetRegister(RTC, BOOTLOADER_REQUEST_BKREG, value);
+    }
+}
+
+void persistentObjectRTCEnable(void)
+{
+    const uint32_t wasLocked = !LL_PMU_IsUnlocked();
+    LL_PMU_Unlock();
+    LL_PMU_EnableClock(LL_PMU_PERIPH_RTC);
+    LL_PMU_ReleaseReset(LL_PMU_PERIPH_RTC);
+    if (wasLocked) {
+        LL_PMU_Lock();
+    }
+}
+
+#elif defined(AT32F43x)
 
     uint32_t persistentObjectRead(persistentObjectId_e id)
     {
@@ -132,7 +169,10 @@ void persistentObjectInit(void)
 
     uint32_t wasSoftReset;
 
-#if defined(AT32F43x)
+#if defined(UM324xF)
+    // RCM_RFR accumulates across warm resets; systemInit() clears it after persistentObjectInit() runs
+    wasSoftReset = LL_RCM_IsActiveFlag_SOFTRST();
+#elif defined(AT32F43x)
     wasSoftReset = crm_flag_get(CRM_SW_RESET_FLAG);
 #elif defined(STM32H7)
     wasSoftReset = RCC->RSR & RCC_RSR_SFTRSTF;

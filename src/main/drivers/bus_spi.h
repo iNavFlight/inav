@@ -37,6 +37,11 @@
 #define SPI_IO_AF_SCK_CFG       IO_CONFIG(GPIO_MODE_MUX,  GPIO_DRIVE_STRENGTH_STRONGER, GPIO_OUTPUT_PUSH_PULL, GPIO_PULL_DOWN)
 #define SPI_IO_AF_MISO_CFG      IO_CONFIG(GPIO_MODE_MUX,  GPIO_DRIVE_STRENGTH_STRONGER, GPIO_OUTPUT_PUSH_PULL, GPIO_PULL_UP)
 #define SPI_IO_CS_CFG           IO_CONFIG(GPIO_MODE_OUTPUT, GPIO_DRIVE_STRENGTH_STRONGER, GPIO_OUTPUT_PUSH_PULL, GPIO_PULL_NONE)
+#elif defined(UM324xF)
+#define SPI_IO_AF_CFG           IO_CONFIG(UM324xF_IO_MODE_AF,     UM324xF_IO_DRIVE_12MA, UM324xF_IO_PP, UM324xF_IO_PULL_NONE)
+#define SPI_IO_AF_SCK_CFG       IO_CONFIG(UM324xF_IO_MODE_AF,     UM324xF_IO_DRIVE_12MA, UM324xF_IO_PP, UM324xF_IO_PULL_DOWN)
+#define SPI_IO_AF_MISO_CFG      IO_CONFIG(UM324xF_IO_MODE_AF,     UM324xF_IO_DRIVE_12MA, UM324xF_IO_PP, UM324xF_IO_PULL_UP)
+#define SPI_IO_CS_CFG           IO_CONFIG(UM324xF_IO_MODE_OUTPUT, UM324xF_IO_DRIVE_12MA, UM324xF_IO_PP, UM324xF_IO_PULL_NONE)
 #elif defined(RP2350)
 /* RP2350 ioConfig_t: bit 0 = direction (1=output), bit 5 = pull-up, bit 6 = pull-down.
  * CS is a plain push-pull output with no pull resistors. */
@@ -86,7 +91,7 @@ typedef struct SPIDevice_s {
     ioTag_t mosi;
     ioTag_t miso;
     rccPeriphTag_t rcc;
-#if defined(STM32F7) || defined(STM32H7) || defined(AT32F43x)
+#if defined(STM32F7) || defined(STM32H7) || defined(AT32F43x) || defined(UM324xF)
     uint8_t sckAF;
     uint8_t misoAF;
     uint8_t mosiAF;
