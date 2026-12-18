@@ -20,11 +20,11 @@
  *   DJI_RC   reads three receiver channels (DJI RC FPV3, ELRS or any receiver).
  *   SBUS     reads a head tracker's SBUS output on a hardware UART that the user
  *            assigns with "serial N HEADTRACKER_SBUS" (function bit 30). RX only.
- *            Standard (inverted) SBUS needs a UART that can invert RX: built in
- *            on F7/H7, on F4/AT32 only with a board inverter on that UART.
- *            headtracker_sbus_mode sets the speed (STANDARD or FAST) and,
- *            with _INVERTED, works like serialrx_inverted: for a signal that
- *            is already non-inverted.
+ *            The air unit sends SBUS flipped, so RX must flip it back: F7/H7
+ *            do that on their own, F4/AT32 need a hardware inverter on that UART.
+ *            headtracker_sbus_mode sets the speed (STANDARD or FAST). Its
+ *            _INVERTED values are only for a signal already flipped before
+ *            the FC, as with serialrx_inverted.
  * Yaw, pitch and roll become pan, tilt and roll in -2048..2047, read by the servo
  * mixer (INPUT_HEADTRACKER_*) and the serial gimbal like the other headtrackers.
  */
@@ -653,7 +653,7 @@ void channelHeadTrackerInit(void)
     if (cfg->devType == HEADTRACKER_SBUS) {
         // Only the UART the user assigned to function 30. Nothing is claimed here.
         const serialPortConfig_t *port = findSerialPortConfig(FUNCTION_HEADTRACKER_SBUS);
-        // Any other value runs as STANDARD: standard speed, standard (inverted) SBUS.
+        // Any other value runs as STANDARD: 100000 baud, flipped back by the UART.
         const bool fast = chCfg->sbus_mode == HEADTRACKER_SBUS_MODE_FAST || chCfg->sbus_mode == HEADTRACKER_SBUS_MODE_FAST_INVERTED;
         const bool inverted = chCfg->sbus_mode == HEADTRACKER_SBUS_MODE_STANDARD_INVERTED || chCfg->sbus_mode == HEADTRACKER_SBUS_MODE_FAST_INVERTED;
         sbusRx.gapUs = fast ? 480 : 960;    // 8 byte times: a FIFO UART delivers bytes in groups of 4

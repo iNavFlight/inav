@@ -2340,7 +2340,7 @@ Head roll movement vs camera movement ratio
 
 ### headtracker_sbus_mode
 
-Headtracker SBUS speed and signal. STANDARD = 100000 baud, FAST = 200000 baud, as set in the goggles (Control > Protocol), for the standard (inverted) SBUS signal of the air unit. F4 and AT32 boards need a board inverter on that UART for it (F7, H7 and RP2350 UART1/UART2 invert internally). STANDARD_INVERTED and FAST_INVERTED reverse the inversion, like serialrx_inverted: for a signal that is already non-inverted, for example through an external inverter
+Headtracker SBUS speed and signal. Match the goggles setting (Control > Protocol): STANDARD = 100000 baud, FAST = 200000 baud. Pick one of these when the O4 is wired straight to the FC. F7, H7 and RP2350 (UART1/UART2) flip the signal on their own, while F4 and AT32 need a hardware inverter on that UART. Pick STANDARD_INVERTED or FAST_INVERTED only if the signal is already flipped before the FC, as with serialrx_inverted
 
 | Allowed Values |  |
 | --- | --- |
