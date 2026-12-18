@@ -47,6 +47,10 @@ set_property(SOURCE navigation_fixedwing_turn_math_unittest.cc PROPERTY depends
 
 set_property(SOURCE olc_unittest.cc PROPERTY depends "common/olc.c")
 
+set_property(SOURCE rangefinder_teraranger_evo_unittest.cc PROPERTY depends
+    "drivers/rangefinder/rangefinder_teraranger_evo.c" "common/crc.c" "common/streambuf.c")
+set_property(SOURCE rangefinder_teraranger_evo_unittest.cc PROPERTY definitions USE_RANGEFINDER USE_RANGEFINDER_TERARANGER_EVO_I2C USE_I2C USE_I2C_DEVICE_1)
+
 set_property(SOURCE rcdevice_unittest.cc PROPERTY definitions USE_RCDEVICE)
 set_property(SOURCE rcdevice_unittest.cc PROPERTY depends
     "common/bitarray.c" "common/crc.c" "io/rcdevice.c" "io/rcdevice_cam.c"

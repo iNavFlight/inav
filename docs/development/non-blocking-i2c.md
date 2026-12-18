@@ -3,8 +3,8 @@
 How a driver starts an I2C transfer without waiting for it, how the platform
 drivers carry it to the end, and what happens when it fails. This document
 covers the bus layer, the barometer and the compass, the first sensors
-converted to it. The other sensor layers (pitot, rangefinder) follow in
-later changes.
+converted to it, and the TeraRanger Evo rangefinder. The pitot and the other
+rangefinders follow in later changes.
 
 ## Why
 
@@ -174,11 +174,53 @@ byte is read first; the six data bytes only when `DRDY` confirms a fresh
 sample, otherwise `read()` reports the miss as before. A sample costs three
 task runs about 1 ms apart, then the task sleeps for the rest of the period.
 
+## Rangefinder (`sensors/rangefinder.c`, `drivers/rangefinder/rangefinder.h`)
+
+A rangefinder driver keeps its whole measurement cycle in `update()`. A
+driver that works with non-blocking transfers sets `updatePending` in its
+`rangefinderDev_t` while it is in the middle of one; `rangefinderUpdate()`
+then asks the scheduler for the next call after 1 ms
+(`RANGEFINDER_UPDATE_RETRY_US`) instead of the driver's `delayMs`. `read()`
+returns `RANGEFINDER_NO_NEW_DATA` on those runs, so the position estimator is
+fed only when a new range arrived. Drivers that never set the flag run
+exactly as before.
+
+Converted so far:
+
+* **TeraRanger Evo**: two transfers per sample, one sample per 70 ms task
+  period plus the two short calls (about 72 ms). The regular update starts
+  the read of the three-byte frame of the reading triggered one period ago
+  and sets `updatePending`. The call 1 ms later checks the CRC, publishes
+  the range and starts the one-byte trigger of the next reading. One more
+  short call picks the trigger's outcome up and clears `updatePending`: the
+  sensor needs about 500 us from the end of the trigger, so the read is
+  never started by the call that sees the trigger end, it waits for the next
+  regular update. A reading is handed out by `read()` once. A start refused
+  because another device holds the bus is retried on the next short call
+  with the same step, for as long as the bus shows no failure. The driver
+  asks `busIsBusy()` before every retry, so a bus that the I2C driver gave
+  up on (see the held bus above) ends as a failed transfer. A failed
+  transfer (NACK, bus error) reports `RANGEFINDER_HARDWARE_FAILURE` and the
+  cycle starts over with a trigger on the next period, whichever of the two
+  transfers failed: after a trigger the sensor did not take, a read would
+  return the previous reading as a new one. While the start after a failure
+  is refused, `busIsBusy()` still shows that same failure: the driver
+  retries on the short calls without reporting it again, so other traffic
+  on the bus costs no sample period. After three refused starts it reports
+  the failure once more and waits for the next regular period, so a bus
+  that stays held gives one failure per period. Detection and the first
+  trigger in the initialisation stay blocking.
+
 ## Converting a driver
 
 1. Replace the bus access in the periodic measurement path with a static
    buffer and a `busReadBufStart()` / `busWriteStart()` call. Return "busy"
    to the caller when the start call refuses, and try again on the next run.
+   A refused start says only "not now": before the retry ask
+   `busIsBusy(dev, &error)` as well. It reports no error while another
+   device merely has the bus, and the failure the I2C driver recorded for
+   this device once it gave up on a held bus. A driver that skips the
+   question retries for ever and never reports the sensor as failed.
 2. Pick up the result on a later run: `busIsBusy(dev, &error)` is `false`
    once the transfer is over, `error` says whether the buffer is valid.
 3. Keep the parse step free of bus access.
