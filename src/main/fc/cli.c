@@ -883,7 +883,7 @@ static void cliSerial(char *cmdline)
 
     ptr = nextArg(ptr);
     if (ptr) {
-        // HEADTRACKER_SBUS names function bit 30, alone or after + or -. It is only ever
+        // HEADTRACKER_SBUS names function bit 13, alone or after + or -. It is only ever
         // added, never replaces, so a port that already has a function is refused below.
         const char *name = ptr + (*ptr == '+' || *ptr == '-');
         if (sl_strncasecmp(name, "HEADTRACKER_SBUS", 16) == 0 && (name[16] == '\0' || name[16] == ' ')) {

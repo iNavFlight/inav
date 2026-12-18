@@ -219,7 +219,7 @@ tables:
     values: ["STANDARD", "FAST", "STANDARD_INVERTED", "FAST_INVERTED"]
     enum: headTrackerSbusMode_e
   - name: headtracker_reverse
-    values: ["NONE", "PAN", "TILT", "ROLL", "PAN_TILT", "PAN_ROLL", "TILT_ROLL", "ALL"]
+    values: ["NONE", "PAN", "TILT", "PAN_TILT", "ROLL", "PAN_ROLL", "TILT_ROLL", "ALL"]
     enum: headTrackerReverse_e
   - name: mavlink_radio_type
     values: ["GENERIC", "ELRS", "SIK", "MLRS"]

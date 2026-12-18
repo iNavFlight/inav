@@ -2310,8 +2310,8 @@ Head tracker axes that move the wrong way, for SBUS only (DJI_RC does not use it
 | NONE | Default |
 | PAN |  |
 | TILT |  |
-| ROLL |  |
 | PAN_TILT |  |
+| ROLL |  |
 | PAN_ROLL |  |
 | TILT_ROLL |  |
 | ALL |  |

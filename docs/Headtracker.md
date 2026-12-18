@@ -114,7 +114,7 @@ Each change of the mode, on or off, sets the current head position as center. Us
 | `headtracker_yaw_channel` | 15 | 0 - 32 | Head yaw (pan). 0 = off |
 | `headtracker_roll_channel` | 16 | 0 - 32 | Head roll. 0 = off |
 | `headtracker_sbus_mode` | `FAST` | `STANDARD`, `FAST`, `STANDARD_INVERTED`, `FAST_INVERTED` | Goggles speed: `STANDARD` 100000, `FAST` 200000 baud. `_INVERTED` for a non-inverted signal |
-| `headtracker_reverse` | `NONE` | `NONE`, `PAN`, `TILT`, `ROLL`, `PAN_TILT`, `PAN_ROLL`, `TILT_ROLL`, `ALL` | Tracker axes that go the other way. `NONE` for DJI Goggles 3 / N3 |
+| `headtracker_reverse` | `NONE` | `NONE`, `PAN`, `TILT`, `PAN_TILT`, `ROLL`, `PAN_ROLL`, `TILT_ROLL`, `ALL` | Tracker axes that go the other way. `NONE` for DJI Goggles 3 / N3 |
 | `headtracker_pan_ratio`, `headtracker_tilt_ratio`, `headtracker_roll_ratio` | 1 | 0 - 5 | Output per head movement |
 
 # Troubleshooting

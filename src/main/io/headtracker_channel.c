@@ -19,7 +19,7 @@
  * Head tracking from three channels. Two headtracker_type values:
  *   DJI_RC   reads three receiver channels (DJI RC FPV3, ELRS or any receiver).
  *   SBUS     reads a head tracker's SBUS output on a hardware UART that the user
- *            assigns with "serial N HEADTRACKER_SBUS" (function bit 30). RX only.
+ *            assigns with "serial N HEADTRACKER_SBUS" (function bit 13). RX only.
  *            The air unit sends SBUS flipped, so RX must flip it back: F7/H7
  *            do that on their own, F4/AT32 need a hardware inverter on that UART.
  *            headtracker_sbus_mode sets the speed (STANDARD or FAST). Its
@@ -89,6 +89,8 @@ PG_RESET_TEMPLATE(headTrackerChannelConfig_t, headTrackerChannelConfig,
 #define HT_SBUS_TIMEOUT_US  100000
 #define HT_SBUS_FLAGS       (SBUS_FRAME_SIZE - 2)   // flags byte, after the 22 channel bytes
 
+static const float rad = 2 * M_PIf / HT_CIRCLE;    // one count in radians
+
 typedef struct {
     int32_t angle;      // unwrapped measurement
     int16_t lastRaw;
@@ -107,8 +109,6 @@ static timeUs_t lastSampleUs;           // when the last new sample came: the sl
 static uint8_t lastRxSample; // DJI_RC: INAV's receiver sample count at the last task run
 static uint8_t lastRxFrame;  // DJI_RC: and its new frame count
 static htAxis_t axes[3];                                // pan, tilt, roll
-// headtracker_reverse (headTrackerReverse_e) as axis bits: 1 pan, 2 tilt, 4 roll
-static const uint8_t htReverseAxes[] = { 0, 1, 2, 4, 1 | 2, 1 | 4, 2 | 4, 1 | 2 | 4 };
 static headTrackerDevType_e htType = HEADTRACKER_NONE;  // set once the backend works
 static bool htValid;
 static bool prevRecenter;
@@ -249,12 +249,11 @@ static int32_t htShortWay(int32_t step)
 }
 
 // How far one orientation (yaw, pitch, roll) is from another, in radians.
-static float htTurnBetween(const int32_t a[3], const int32_t b[3])
+static float htTurnBetween(const int16_t a[3], const int16_t b[3])
 {
-    const float rad = 2 * M_PIf / HT_CIRCLE;
     float q[2][4];
     for (int i = 0; i < 2; i++) {
-        const int32_t *e = i ? b : a;
+        const int16_t *e = i ? b : a;
         const float cy = cos_approx(e[0] * rad / 2), sy = sin_approx(e[0] * rad / 2);
         const float cp = cos_approx(e[1] * rad / 2), sp = sin_approx(e[1] * rad / 2);
         const float cr = cos_approx(e[2] * rad / 2), sr = sin_approx(e[2] * rad / 2);
@@ -291,7 +290,6 @@ static float htTiltOver;    // The Judge: a roll, tilt gimbal past 90 deg roll g
 
 static bool htPanRollTilt(int16_t pose[3], bool noPan)
 {
-    const float rad = 2 * M_PIf / HT_CIRCLE;
     const float sy = sin_approx(pose[0] * rad), cy = cos_approx(pose[0] * rad);
     const float sp = sin_approx(pose[1] * rad), cp = cos_approx(pose[1] * rad);
     const float sr = sin_approx(pose[2] * rad), cr = cos_approx(pose[2] * rad);
@@ -382,7 +380,6 @@ static void htProcess(headTrackerDevice_t *dev, timeUs_t now)
     // tilt aims at the gaze in the plane pan points in, so it goes on over the top. With an
     // axis off, that swing looks like a real turn: a count more than a quarter turn past the
     // end stop goes back a turn, so it can't stay stuck there.
-    const float rad = 2 * M_PIf / HT_CIRCLE;
     int16_t pose[3];
     int32_t angle[3];
     bool fullPose = htValid;
@@ -392,7 +389,7 @@ static void htProcess(headTrackerDevice_t *dev, timeUs_t now)
     bool tracking = htValid;                    // every axis in use has started
     int32_t lead[3] = { 0, 0, 0 };              // the Judge's way round after a gap: the head's turn at its last rate
     // SBUS only: with DJI_RC a receiver channel that counts the other way is reversed in the radio.
-    const uint8_t reverse = sbus && chCfg->reverse < ARRAYLEN(htReverseAxes) ? htReverseAxes[chCfg->reverse] : 0;
+    const uint8_t reverse = sbus && chCfg->reverse <= HEADTRACKER_REVERSE_ALL ? chCfg->reverse : 0;   // axis bits: 1 pan, 2 tilt, 4 roll
     for (int i = 0; i < 3; i++) {
         htAxis_t *a = &axes[i];
         if (a->channel != channel[i]) {
@@ -416,24 +413,22 @@ static void htProcess(headTrackerDevice_t *dev, timeUs_t now)
         // receiver value, keep the last good one, for at most MAX_INVALID_RX_PULSE_TIME; after that
         // the next new frame is judged again, so a held bad frame alone never moves the camera.
         // A new frame near where the head would be had it turned on as fast is the head (bad frames
-        // in a fast turn): the camera catches up at once, keeping the turns.
+        // in a fast turn), but only within the hold time: after that the head's rate is old news.
         // Pitch never jumps near straight up: its own step tells.
-        const int32_t to[3] = { pose[0], pose[1], pose[2] };
-        limit = htTurnBetween((const int32_t[3]){ goodFrame[0][0], goodFrame[0][1], goodFrame[0][2] }, to) / rad + slack;   // the head's turn
+        limit = htTurnBetween(goodFrame[0], pose) / rad + slack;   // the head's turn
         // A bad frame coasts on as far as the head is sure to have turned since the last good one, even
         // stopping as fast as a head can, so the camera doesn't stop and then jump.
         const float t = cmpTimeUs(now, goodStepUs);
-        int32_t coast[3], ahead[3];
+        int16_t coast[3], ahead[3];
         for (int i = 0; i < 3; i++) {
             coast[i] = htShortWay(goodFrame[0][i] + lrintf(copysignf(MAX(0, fabsf(headRate[i]) * t - HT_MAX_DECEL * t * t / 2), headRate[i])));
-            ahead[i] = htShortWay(goodFrame[0][i] + constrain(lrintf(headRate[i] * t), -HT_BAD_STEP, HT_BAD_STEP));    // or turned on as fast, at most 45 deg further
+            ahead[i] = htShortWay(goodFrame[0][i] + constrain(lrintf(headRate[i] * t), -HT_CIRCLE / 2, HT_CIRCLE / 2));    // or turned on as fast, at most half a turn
         }
-        bool far = tracking && htTurnBetween(coast, to) > HT_BAD_STEP * rad;   // an axis that is off counts as straight ahead and level
+        bool far = tracking && htTurnBetween(coast, pose) > HT_BAD_STEP * rad;   // an axis that is off counts as straight ahead and level
         for (int k = 0; k < HT_REFS; k++) {
-            const int32_t ref[3] = { goodFrame[k][0], goodFrame[k][1], goodFrame[k][2] };
-            far = far && htTurnBetween(ref, to) > HT_BAD_STEP * rad;
+            far = far && htTurnBetween(goodFrame[k], pose) > HT_BAD_STEP * rad;
         }
-        const bool bad = far && (!newFrame || htTurnBetween(ahead, to) > HT_BAD_STEP * rad);
+        const bool bad = far && (!newFrame || t > MS2US(MAX_INVALID_RX_PULSE_TIME) || htTurnBetween(ahead, pose) > HT_BAD_STEP * rad);
         if (bad && (!newFrame || cmpTimeUs(now, goodFrameUs) <= MS2US(MAX_INVALID_RX_PULSE_TIME))) {
             pose[0] = coast[0];
             pose[1] = ABS(htShortWay(pose[1] - coast[1])) > HT_BAD_STEP ? coast[1] : pose[1];
@@ -481,10 +476,7 @@ static void htProcess(headTrackerDevice_t *dev, timeUs_t now)
         if (!allOn && ABS(angle[i]) > HT_CIRCLE * 3 / 4) {
             angle[i] -= angle[i] > 0 ? HT_CIRCLE : -HT_CIRCLE;
         }
-        fullPose = fullPose && allOn && a->started;
-    }
-    if ((mixed & 4) || mixed == 2) {
-        fullPose = false;   // nothing to work around: a roll axis, or tilt alone (no pan to lag behind)
+        fullPose = fullPose && allOn && a->started && !(mixed & 4) && mixed != 2;   // nothing to work around with a roll axis, or tilt alone (no pan to lag behind)
     }
     if (fullPose) {
         const int16_t twin[3] = { pose[0] + HT_CIRCLE / 2, (pose[1] < 0 ? -HT_CIRCLE / 2 : HT_CIRCLE / 2) - pose[1], pose[2] + HT_CIRCLE / 2 };
@@ -526,8 +518,8 @@ static void htProcess(headTrackerDevice_t *dev, timeUs_t now)
         // While it follows (not when tracking starts again or on a recenter: then the camera catches up
         // at the fixed step), never turn the camera more than the head, plus the slack, so a lagging
         // camera still meets a still head.
-        const int32_t from[3] = { axes[0].lastRaw, axes[1].lastRaw, axes[2].lastRaw }, to[3] = { near[0], near[1], near[2] };
-        limit = htTurnBetween(from, to) / rad + slack;
+        const int16_t from[3] = { axes[0].lastRaw, axes[1].lastRaw, axes[2].lastRaw };
+        limit = htTurnBetween(from, near) / rad + slack;
         // Pan moves with the head's turn about the vertical or its own up axis, roll with its
         // twist and with what pan's move takes; both also with the head's whole rotation, the
         // less the steeper it looks, so they catch up on the way back down. Tilt aims (below).
@@ -545,7 +537,7 @@ static void htProcess(headTrackerDevice_t *dev, timeUs_t now)
         follow[2] += MIN(ABS(constrain(angle[0], HEADTRACKER_RANGE_MIN, HEADTRACKER_RANGE_MAX) - axes[0].output), follow[0]) * fabsf(sinP);
     }
 
-    const int32_t before[3] = { axes[0].output, axes[1].output, axes[2].output };
+    const int16_t before[3] = { axes[0].output, axes[1].output, axes[2].output };
     const bool jump = setZero || (!htRamp && (axes[0].catchUp || axes[1].catchUp || axes[2].catchUp));
     int32_t gap[3], most = 1;    // a ramp brings all axes there together: the straight way in gimbal angles
     for (int i = 0; i < 3; i++) {
@@ -568,9 +560,9 @@ static void htProcess(headTrackerDevice_t *dev, timeUs_t now)
 
     if ((fullPose || panRollTilt || htRamp) && !jump) {
         // The camera's own turn, with and without roll (a 2-axis gimbal has none).
-        const int32_t after[3] = { axes[0].output, axes[1].output, axes[2].output };
-        const int32_t before2[3] = { before[0], before[1], 0 }, after2[3] = { after[0], after[1], 0 };
-        const int32_t pan = (mixed & 7) != 6, zxy[2][3] = { { -before[1], -before[2], -before[0] * pan }, { -after[1], -after[2], -after[0] * pan } };   // Z-X-Y as Z-Y-X of the inverse
+        const int16_t after[3] = { axes[0].output, axes[1].output, axes[2].output };
+        const int16_t before2[3] = { before[0], before[1], 0 }, after2[3] = { after[0], after[1], 0 };
+        const int16_t pan = (mixed & 7) != 6, zxy[2][3] = { { -before[1], -before[2], -before[0] * pan }, { -after[1], -after[2], -after[0] * pan } };   // Z-X-Y as Z-Y-X of the inverse
         const float turn = (panRollTilt ? htTurnBetween(zxy[0], zxy[1]) : MAX(htTurnBetween(before, after), htTurnBetween(before2, after2))) / rad;
         const float k = MIN((htRamp ? MAX(limit, HT_RAMP_STEP) : limit) / MAX(turn, 1), 1);
         for (int i = 0; i < 3; i++) {
@@ -653,9 +645,7 @@ void channelHeadTrackerInit(void)
     if (cfg->devType == HEADTRACKER_SBUS) {
         // Only the UART the user assigned to function 30. Nothing is claimed here.
         const serialPortConfig_t *port = findSerialPortConfig(FUNCTION_HEADTRACKER_SBUS);
-        // Any other value runs as STANDARD: 100000 baud, flipped back by the UART.
-        const bool fast = chCfg->sbus_mode == HEADTRACKER_SBUS_MODE_FAST || chCfg->sbus_mode == HEADTRACKER_SBUS_MODE_FAST_INVERTED;
-        const bool inverted = chCfg->sbus_mode == HEADTRACKER_SBUS_MODE_STANDARD_INVERTED || chCfg->sbus_mode == HEADTRACKER_SBUS_MODE_FAST_INVERTED;
+        const bool fast = chCfg->sbus_mode & 1, inverted = chCfg->sbus_mode & 2;    // headTrackerSbusMode_e: bit 0 speed, bit 1 inversion
         sbusRx.gapUs = fast ? 480 : 960;    // 8 byte times: a FIFO UART delivers bytes in groups of 4
         if (!port || !sbusHeadTrackerIsPortUsable(port) || !openSerialPort(port->identifier, FUNCTION_HEADTRACKER_SBUS,
                 htSbusReceive, NULL, fast ? SBUS_BAUDRATE_FAST : SBUS_BAUDRATE, MODE_RX,

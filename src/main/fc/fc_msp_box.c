@@ -80,7 +80,7 @@ static const box_t boxes[CHECKBOX_ITEM_COUNT + 1] = {
     { .boxId = BOXAIRMODE,          .boxName = "AIR MODE",          .permanentId = 29 },
     { .boxId = BOXHOMERESET,        .boxName = "HOME RESET",        .permanentId = 30 },
     { .boxId = BOXGCSNAV,           .boxName = "GCS NAV",           .permanentId = 31 },
-    { .boxId = BOXHEADTRACKERRECENTER, .boxName = "HEADTRACKER RECENTER",   .permanentId = 74 },
+    { .boxId = BOXHEADTRACKERRECENTER, .boxName = "HEADTRACKER RECENTER",   .permanentId = 75 },
     { .boxId = BOXFPVANGLEMIX,      .boxName = "FPV ANGLE MIX",     .permanentId = 32 },
     { .boxId = BOXSURFACE,          .boxName = "SURFACE",           .permanentId = 33 },
     { .boxId = BOXFLAPERON,         .boxName = "FLAPERON",          .permanentId = 34 },

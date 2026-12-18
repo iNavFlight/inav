@@ -22,16 +22,16 @@ typedef enum {
 } headTrackerSbusMode_e;
 
 // Values of headtracker_reverse (SBUS only): the head tracker axes that count the other way
-// from the standard (turning right, looking up and tilting right all raise the value).
+// from the standard (turning right, looking up and tilting right all raise the value), as bits.
 typedef enum {
     HEADTRACKER_REVERSE_NONE = 0,
-    HEADTRACKER_REVERSE_PAN,
-    HEADTRACKER_REVERSE_TILT,
-    HEADTRACKER_REVERSE_ROLL,
-    HEADTRACKER_REVERSE_PAN_TILT,
-    HEADTRACKER_REVERSE_PAN_ROLL,
-    HEADTRACKER_REVERSE_TILT_ROLL,
-    HEADTRACKER_REVERSE_ALL,
+    HEADTRACKER_REVERSE_PAN = 1,
+    HEADTRACKER_REVERSE_TILT = 2,
+    HEADTRACKER_REVERSE_PAN_TILT = 3,
+    HEADTRACKER_REVERSE_ROLL = 4,
+    HEADTRACKER_REVERSE_PAN_ROLL = 5,
+    HEADTRACKER_REVERSE_TILT_ROLL = 6,
+    HEADTRACKER_REVERSE_ALL = 7,
 } headTrackerReverse_e;
 
 typedef struct headTrackerChannelConfig_s {
