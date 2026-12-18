@@ -75,6 +75,10 @@ phase on the F4 and F7), not the time since the start:
   the meantime and the next look sees the progress.
 * A transfer that really is stuck still times out when looked at seldom:
   about ten looks at 1 ms intervals, or 10 ms of a blocking wait.
+* A look is any `busIsBusy()` or start call on that bus, from any device. A
+  start refused because the bus is busy counts too, so the devices waiting
+  for the bus time a stuck transfer out even when its owner looks at it
+  seldom or never (a driver that only issues starts).
 
 A NACK or a bus error ends a non-blocking transfer at once: the error is
 recorded for its owner and the counter shown by `status` goes up. The
@@ -112,6 +116,15 @@ for the address that asked, so the owner sees it on its next `busIsBusy()`.
 The F4 and F7 engines do not check the busy flag before a start: the F7
 peripheral sends the START once the bus is free, so a held bus shows up on
 both as a stuck transfer.
+
+A start on the F4 first waits for the STOP of the previous transfer to go
+out. A STOP that never finishes costs a reset (the error counter goes up) and
+the start then goes ahead on the reinitialised peripheral: the new transfer
+brings its own outcome and nobody is blamed for a STOP that was not theirs.
+On the H7 a start the HAL refuses with an error other than `HAL_BUSY`
+reinitialises the peripheral, returns `false` like a busy bus and records the
+failure for the address that asked, so the owner sees it on its next
+`busIsBusy()`.
 
 A blocking call issued while a non-blocking transfer is on the bus waits for
 it with the same stuck detection, then runs as before.
@@ -168,6 +181,14 @@ completed transfer until it returns `BUS_READ_STEP_LAST`; `read()` then only
 parses. `compassUpdate()` returns the delay until its next call: 1 ms while a
 transfer is on the bus, the regular 100 ms period once the sample was
 handled. Drivers without `readStart` keep their blocking `read()`.
+
+A failed transfer zeroes the vector, which is what `compassIsHealthy()`
+tests. A first step that is refused has no transfer to wait for, so
+`compassUpdate()` asks `busIsBusy()` right away: a failure recorded for the
+refused start (a held bus on the H7 and AT32) zeroes the vector as well.
+When the bus is only taken by another device, `busIsBusy()` reports the
+compass's previous transfer and the vector stays as it is; the start is
+retried after 1 ms in both cases.
 
 Converted so far: QMC5883L and QMC5883P, two transfers per sample. The status
 byte is read first; the six data bytes only when `DRDY` confirms a fresh
