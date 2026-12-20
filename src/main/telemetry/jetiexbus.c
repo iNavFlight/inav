@@ -471,7 +471,7 @@ int32_t getSensorValue(uint8_t sensor)
 
 #ifdef USE_PITOT
     case EX_AIRSPEED:
-        return getAirspeedEstimate();   // cm/s
+        return pitotIsValidForAirspeed(false) ? getAirspeedEstimate() : 0;   // cm/s
 #endif
 
     default:
