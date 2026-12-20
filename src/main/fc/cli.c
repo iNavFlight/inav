@@ -133,6 +133,7 @@ bool cliMode = false;
 #include "sensors/esc_sensor.h"
 #endif
 
+#include "telemetry/jetiexbus.h"
 #include "telemetry/telemetry.h"
 #include "build/debug.h"
 
@@ -3379,6 +3380,64 @@ static void cliFeature(char *cmdline)
     }
 }
 
+#ifdef USE_TELEMETRY_JETIEXBUS
+static void printJetiTelemetry(uint8_t dumpMask, const jetiTelemetryConfig_t *config, const jetiTelemetryConfig_t *configDefault)
+{
+    for (uint8_t i = 0; i < jetiExBusTelemetrySensorCount(); i++) {
+        const char *name = jetiExBusTelemetrySensorName(i);
+        if (!name) {
+            continue;
+        }
+
+        const uint32_t mask = 1U << i;
+        const bool equalsDefault = (config->disabledSensors & mask) == (configDefault->disabledSensors & mask);
+        const char *format = "jeti_telemetry %s%s";
+        cliDefaultPrintLinef(dumpMask, equalsDefault, format, (configDefault->disabledSensors & mask) ? "-" : "", name);
+        cliDumpPrintLinef(dumpMask, equalsDefault, format, (config->disabledSensors & mask) ? "-" : "", name);
+    }
+}
+
+static void cliJetiTelemetry(char *cmdline)
+{
+    if (isEmpty(cmdline) || sl_strcasecmp(cmdline, "list") == 0) {
+        for (uint8_t i = 0; i < jetiExBusTelemetrySensorCount(); i++) {
+            const char *name = jetiExBusTelemetrySensorName(i);
+            if (name) {
+                cliPrintLinef("%s %s", (jetiTelemetryConfig()->disabledSensors & (1U << i)) ? "OFF" : "ON ", name);
+            }
+        }
+        return;
+    }
+
+    const bool disable = cmdline[0] == '-';
+    if (disable || cmdline[0] == '+') {
+        cmdline++;
+    }
+
+    // The names contain spaces and some are the beginning of others, so only accept full names
+    const bool all = sl_strcasecmp(cmdline, "ALL") == 0;
+    uint32_t mask = 0;
+    for (uint8_t i = 0; i < jetiExBusTelemetrySensorCount(); i++) {
+        const char *name = jetiExBusTelemetrySensorName(i);
+        if (name && (all || sl_strcasecmp(cmdline, name) == 0)) {
+            mask |= 1U << i;
+        }
+    }
+
+    if (!mask) {
+        cliPrintErrorLine("Invalid name");
+        return;
+    }
+
+    if (disable) {
+        jetiTelemetryConfigMutable()->disabledSensors |= mask;
+    } else {
+        jetiTelemetryConfigMutable()->disabledSensors &= ~mask;
+    }
+    cliPrintLinef("%s %s", disable ? "Disabled" : "Enabled", cmdline);
+}
+#endif
+
 #ifdef USE_BLACKBOX
 static void printBlackbox(uint8_t dumpMask, const blackboxConfig_t *config, const blackboxConfig_t *configDefault)
 {
@@ -4608,6 +4667,11 @@ static void printConfig(const char *cmdline, bool doDiff)
         printBlackbox(dumpMask, &blackboxConfig_Copy, blackboxConfig());
 #endif
 
+#ifdef USE_TELEMETRY_JETIEXBUS
+        cliPrintHashLine("Jeti telemetry");
+        printJetiTelemetry(dumpMask, &jetiTelemetryConfig_Copy, jetiTelemetryConfig());
+#endif
+
         cliPrintHashLine("Receiver: Channel map");
         printMap(dumpMask, &rxConfig_Copy, rxConfig());
 
@@ -5121,6 +5185,11 @@ const clicmd_t cmdTable[] = {
     CLI_COMMAND_DEF("gpssats", "show GPS satellites", NULL, cliUbloxPrintSatelites),
 #endif
     CLI_COMMAND_DEF("help", NULL, NULL, cliHelp),
+#ifdef USE_TELEMETRY_JETIEXBUS
+    CLI_COMMAND_DEF("jeti_telemetry", "select the values sent by Jeti EX Bus telemetry",
+        "list\r\n"
+        "\t<+|->[name|ALL]", cliJetiTelemetry),
+#endif
 #ifdef USE_LED_STRIP
     CLI_COMMAND_DEF("led", "configure leds", NULL, cliLed),
 #endif

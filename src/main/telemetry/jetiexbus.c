@@ -31,6 +31,8 @@
 #include "fc/runtime_config.h"
 #include "fc/config.h"
 #include "config/feature.h"
+#include "config/parameter_group.h"
+#include "config/parameter_group_ids.h"
 
 #include "common/utils.h"
 #include "common/bitarray.h"
@@ -199,12 +201,34 @@ union{
 
 #define JETI_EX_SENSOR_COUNT (ARRAYLEN(jetiExSensors))
 
+STATIC_ASSERT(JETI_EX_SENSOR_COUNT <= 32, jeti_sensors_do_not_fit_into_bitmask);
+
+PG_REGISTER(jetiTelemetryConfig_t, jetiTelemetryConfig, PG_JETI_TELEMETRY_CONFIG, 0);
+
 static uint8_t jetiExBusTelemetryFrame[JETI_EXBUS_TELEMETRY_FRAME_LEN];
-static uint8_t firstActiveSensor = 0;
 static uint32_t exSensorEnabled = 0;
 
 static uint8_t sendJetiExBusTelemetry(uint8_t packetID, uint8_t item);
 static uint8_t getNextActiveSensor(uint8_t currentSensor);
+
+uint8_t jetiExBusTelemetrySensorCount(void)
+{
+    return JETI_EX_SENSOR_COUNT;
+}
+
+const char *jetiExBusTelemetrySensorName(uint8_t sensor)
+{
+    if (sensor >= JETI_EX_SENSOR_COUNT || jetiExSensors[sensor].exDataType == EX_TYPE_DES) {
+        return NULL;
+    }
+    return jetiExSensors[sensor].label;
+}
+
+// A sensor is sent if it is available and not disabled by the user
+static bool isSensorActive(uint8_t sensor)
+{
+    return bitArrayGet(&exSensorEnabled, sensor) && !(jetiTelemetryConfig()->disabledSensors & (1U << sensor));
+}
 
 // Jeti Ex Telemetry CRC calculations for a frame
 uint8_t calcCRC8(uint8_t *pt, uint8_t msgLen)
@@ -308,8 +332,6 @@ void initJetiExBusTelemetry(void)
         bitArraySet(&exSensorEnabled, EX_DEBUG6);
         bitArraySet(&exSensorEnabled, EX_DEBUG7);
     }
-
-    firstActiveSensor = getNextActiveSensor(0);     // find the first active sensor
 }
 
 void createExTelemetryTextMessage(uint8_t *exMessage, uint8_t messageID, const exBusSensor_t *sensor)
@@ -470,17 +492,18 @@ int32_t getSensorValue(uint8_t sensor)
     }
 }
 
+// Returns the next active sensor, wraps around at the end of the list. Returns 0 if no sensor is active
 uint8_t getNextActiveSensor(uint8_t currentSensor)
 {
-    while( ++currentSensor < JETI_EX_SENSOR_COUNT) {
-        if (bitArrayGet(&exSensorEnabled, currentSensor)) {
-            break;
+    for (uint8_t i = 0; i < JETI_EX_SENSOR_COUNT; i++) {
+        if (++currentSensor >= JETI_EX_SENSOR_COUNT) {
+            currentSensor = 1;      // index 0 is the device description
+        }
+        if (isSensorActive(currentSensor)) {
+            return currentSensor;
         }
     }
-    if (currentSensor == JETI_EX_SENSOR_COUNT ) {
-        currentSensor = firstActiveSensor;
-    }
-    return currentSensor;
+    return 0;
 }
 
 uint8_t createExTelemetryValueMessage(uint8_t *exMessage, uint8_t item)
@@ -590,7 +613,7 @@ uint8_t sendJetiExBusTelemetry(uint8_t packetID, uint8_t item)
 
     if (requestLoop) {
         while( ++sensorDescriptionCounter < JETI_EX_SENSOR_COUNT) {
-            if (bitArrayGet(&exSensorEnabled, sensorDescriptionCounter) || (jetiExSensors[sensorDescriptionCounter].exDataType == EX_TYPE_DES)) {
+            if (isSensorActive(sensorDescriptionCounter) || (jetiExSensors[sensorDescriptionCounter].exDataType == EX_TYPE_DES)) {
                 break;
             }
         }
@@ -602,14 +625,22 @@ uint8_t sendJetiExBusTelemetry(uint8_t packetID, uint8_t item)
         createExBusMessage(jetiExBusTelemetryFrame, jetiExTelemetryFrame, packetID);
         requestLoop--;
         if (requestLoop == 0) {
-            item = firstActiveSensor;
+            item = 0;       // start with the first active sensor
             if (feature(FEATURE_GPS)) {
                 enableGpsTelemetry(false);
                 allSensorsActive = false;
             }
         }
     } else {
-        item = createExTelemetryValueMessage(jetiExTelemetryFrame, item);
+        if (!isSensorActive(item)) {
+            item = getNextActiveSensor(item);
+        }
+        if (item) {
+            item = createExTelemetryValueMessage(jetiExTelemetryFrame, item);
+        } else {
+            // nothing to send at the moment, answer with the device description
+            createExTelemetryTextMessage(jetiExTelemetryFrame, 0, &jetiExSensors[0]);
+        }
         createExBusMessage(jetiExBusTelemetryFrame, jetiExTelemetryFrame, packetID);
 
         if (!allSensorsActive) {
