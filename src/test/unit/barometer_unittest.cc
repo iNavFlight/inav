@@ -20,6 +20,14 @@ extern "C" {
 #include "drivers/time.h"
 #include "drivers/barometer/barometer.h"
 #include "drivers/barometer/barometer_bmp280.h"
+#include "config/parameter_group_ids.h"
+#include "sensors/barometer.h"
+
+// Linker section boundaries are absent in host builds.
+const pgRegistry_t __pg_registry_start[] = {{}};
+const pgRegistry_t __pg_registry_end[] = {{}};
+const uint8_t __pg_resetdata_start[] = {0};
+const uint8_t __pg_resetdata_end[] = {0};
 
 static busDevice_t device;
 static uint8_t respondingAddress;
@@ -90,4 +98,30 @@ TEST(Barometer, OverrideLeavesSpiAlone)
     baro.i2cAddress = 0x77;
     ASSERT_TRUE(bmp280Detect(&baro));
     EXPECT_EQ(0, std::memcmp(originalBus, &device.busdev, sizeof(originalBus)));
+}
+
+TEST(Barometer, UpgradeKeepsV5SettingsAndIgnoresPadding)
+{
+    // v5 stored hardware, an unused byte, tolerance and temperature correction.
+    const uint8_t record[] = {BARO_BMP280, 119, 0x2c, 0x01, 0, 0, 0x48, 0xc1};
+    barometerConfig_t config = {};
+    pgRegistry_t reg = {};
+    reg.pgn = PG_BAROMETER_CONFIG | (6 << 12);
+    reg.size = sizeof(config);
+    reg.address = reinterpret_cast<uint8_t *>(&config);
+
+    pgLoad(&reg, 0, record, sizeof(record), 5);
+    EXPECT_EQ(BARO_BMP280, config.baro_hardware);
+    EXPECT_EQ(300, config.baro_calibration_tolerance);
+    EXPECT_FLOAT_EQ(-12.5f, config.baro_temp_correction);
+    EXPECT_EQ(0, config.baro_i2c_address);
+
+    // Truncated legacy records must still reset to defaults.
+    pgLoad(&reg, 0, record, sizeof(record) - 1, 5);
+    EXPECT_EQ(0, config.baro_hardware);
+    EXPECT_EQ(0, config.baro_calibration_tolerance);
+
+    // The same byte is a real override in v6.
+    pgLoad(&reg, 0, record, sizeof(record), 6);
+    EXPECT_EQ(119, config.baro_i2c_address);
 }

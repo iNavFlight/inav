@@ -24,6 +24,11 @@
 #include "parameter_group.h"
 #include "common/maths.h"
 
+#ifdef USE_BARO
+#include "config/parameter_group_ids.h"
+#include "sensors/barometer.h"
+#endif
+
 const pgRegistry_t* pgFind(pgn_t pgn)
 {
     PG_FOREACH(reg) {
@@ -86,7 +91,18 @@ bool pgResetCopy(void *copy, pgn_t pgn)
 void pgLoad(const pgRegistry_t* reg, int profileIndex, const void *from, int size, int version)
 {
     pgReset(reg, profileIndex);
-    // restore only matching version, keep defaults otherwise
+
+#ifdef USE_BARO
+    // v6 uses the v5 padding byte for the address. Never interpret old padding as an override.
+    if (pgN(reg) == PG_BAROMETER_CONFIG && version == 5 && pgVersion(reg) == 6 &&
+        size == sizeof(barometerConfig_t) && pgSize(reg) == sizeof(barometerConfig_t)) {
+        barometerConfig_t *config = (barometerConfig_t *)pgOffset(reg, profileIndex);
+        memcpy(config, from, sizeof(*config));
+        config->baro_i2c_address = 0;
+        return;
+    }
+#endif
+
     if (version == pgVersion(reg)) {
         const int take = MIN(size, pgSize(reg));
         memcpy(pgOffset(reg, profileIndex), from, take);
