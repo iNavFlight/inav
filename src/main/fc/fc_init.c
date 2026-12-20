@@ -91,6 +91,8 @@
 #include "fc/firmware_update.h"
 #include "fc/stats.h"
 
+#include "io/mztc_camera.h"
+
 #include "flight/failsafe.h"
 #include "flight/imu.h"
 #include "flight/mixer.h"
@@ -119,6 +121,7 @@
 #include "io/rcdevice_cam.h"
 #include "io/motor_srxl2.h"
 #include "io/serial.h"
+#include "io/serial_pads.h"
 #include "io/displayport_msp.h"
 #include "io/smartport_master.h"
 #include "io/crsf_sensor.h"
@@ -198,6 +201,20 @@ void flashLedsAndBeep(void)
     LED0_OFF;
     LED1_OFF;
 }
+
+#if defined(USE_GPS) || defined(USE_MAG)
+// A Smart ESC powered during these waits would otherwise stay deaf until its power is cycled
+static void initDelay(timeMs_t ms)
+{
+#if defined(USE_MOTOR_SRXL2) && !defined(SITL_BUILD) && !defined(BRUSHED_MOTORS)
+    if (motorConfig()->motorPwmProtocol == PWM_TYPE_SRXL2) {
+        srxl2MotorServiceFor(ms);
+        return;
+    }
+#endif
+    delay(ms);
+}
+#endif
 
 void init(void)
 {
@@ -281,6 +298,23 @@ void init(void)
     }
 #endif
 
+    timerInit();  // timer must be initialized before any channel is allocated
+
+#ifdef USE_SERIAL_PADS
+    // before any port opens and before the outputs are assigned
+    serialPadsInit();
+#endif
+    serialInit(feature(FEATURE_SOFTSERIAL));
+
+#if defined(USE_MOTOR_SRXL2) && !defined(SITL_BUILD) && !defined(BRUSHED_MOTORS)
+    // Ahead of the USB wait, which outlasts the announcement of a Smart ESC powered with the board
+    if (motorConfig()->motorPwmProtocol == PWM_TYPE_SRXL2) {
+        srxl2MotorSetReverseChannel(motorConfig()->srxl2ReverseChannel);
+        srxl2MotorSetTelemetryRate(motorConfig()->srxl2TelemetryRate);
+        srxl2MotorAwaitLink();
+    }
+#endif
+
 #ifdef USE_VCP
     // Early initialize USB hardware.
 #if defined(USE_USB_MSC)
@@ -298,11 +332,6 @@ void init(void)
     usbVcpInitHardware();
 #endif
 #endif
-
-    timerInit();  // timer must be initialized before any channel is allocated
-
-    serialInit(feature(FEATURE_SOFTSERIAL));
-
 
     // Initialize MSP serial ports here so LOG can share a port with MSP.
     // XXX: Don't call mspFcInit() yet, since it initializes the boxes and needs
@@ -532,7 +561,7 @@ void init(void)
 #endif
 
 #if defined(USE_GPS) || defined(USE_MAG)
-    delay(500);
+    initDelay(500);
 
     /* Extra 500ms delay prior to initialising hardware if board is cold-booting */
     if (!isMPUSoftReset()) {
@@ -542,7 +571,7 @@ void init(void)
         for (int i = 0; i < 5; i++) {
             LED1_TOGGLE;
             LED0_TOGGLE;
-            delay(100);
+            initDelay(100);
         }
 
         LED0_OFF;
@@ -600,6 +629,13 @@ void init(void)
 
     // Sensors have now been detected, mspFcInit() can now be called
     // to set the boxes up
+    // The camera driver initializes first because initActiveBoxIds(), inside
+    // mspFcInit(), asks it whether the THERMAL CALIBRATE mode should be
+    // offered.
+#ifdef USE_MZTC
+    mztcInit();
+#endif
+
     mspFcInit();
 
     cliInit(serialConfig());
@@ -817,6 +853,9 @@ void init(void)
 #endif
 
     statsInit();
+
+    // Last, once every other user of the DMA streams has its own
+    gyroStartDataReady();
 
     systemState |= SYSTEM_STATE_READY;
 }
