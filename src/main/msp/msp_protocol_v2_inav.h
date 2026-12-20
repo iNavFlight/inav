@@ -179,3 +179,6 @@
 #define MSP2_SET_MZTC_VIGNETTING                0x2249  //in message
 #define MSP2_INAV_SERIAL_PADS                   0x2236
 #define MSP2_INAV_SET_SERIAL_PAD                0x2237
+
+#define MSP2_INAV_MOTOR_WIZARD_START            0x2238  //in message  twitch one motor for a firmware-limited time, disarmed only; payload: U8 motor index
+#define MSP2_INAV_MOTOR_WIZARD_STOP             0x2239  //in message  end the motor wizard sequence; payload: none
