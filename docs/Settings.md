@@ -519,6 +519,16 @@ Selection of baro hardware. See Wiki Sensor auto detect and hardware failure det
 
 ---
 
+### baro_i2c_address
+
+7-bit I2C address of the barometer in decimal. Set to 0 to use the board defaults. For a BMP280, use 118 for 0x76 or 119 for 0x77. Ignored for SPI barometers.
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 0 | 0 | 119 |
+
+---
+
 ### baro_temp_correction
 
 Baro temperature correction factor to compensate for Baro altitude drift with changes in Baro temperature [cm/Degs C]. Internally limited to between -50 and 50. Typical setting for BMP280 Baro is around 20. Setting to 51 initiates auto calibration which ends after 5 minutes or on first Arm.

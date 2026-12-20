@@ -59,10 +59,11 @@ baro_t baro;                        // barometer access functions
 
 #ifdef USE_BARO
 
-PG_REGISTER_WITH_RESET_TEMPLATE(barometerConfig_t, barometerConfig, PG_BAROMETER_CONFIG, 5);
+PG_REGISTER_WITH_RESET_TEMPLATE(barometerConfig_t, barometerConfig, PG_BAROMETER_CONFIG, 6);
 
 PG_RESET_TEMPLATE(barometerConfig_t, barometerConfig,
     .baro_hardware = SETTING_BARO_HARDWARE_DEFAULT,
+    .baro_i2c_address = SETTING_BARO_I2C_ADDRESS_DEFAULT,
     .baro_calibration_tolerance = SETTING_BARO_CAL_TOLERANCE_DEFAULT,
     .baro_temp_correction = SETTING_BARO_TEMP_CORRECTION_DEFAULT,
 );
@@ -75,6 +76,7 @@ bool baroDetect(baroDev_t *dev, baroSensor_e baroHardwareToUse)
 {
     // Detect what pressure sensors are available. baro->update() is set to sensor-specific update function
 
+    dev->i2cAddress = barometerConfig()->baro_i2c_address;
     baroSensor_e baroHardware = BARO_NONE;
     requestedSensors[SENSOR_INDEX_BARO] = baroHardwareToUse;
 

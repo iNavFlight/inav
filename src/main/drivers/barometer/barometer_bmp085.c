@@ -250,7 +250,7 @@ static bool deviceDetect(busDevice_t * busDev)
 
 bool bmp085Detect(baroDev_t *baro)
 {
-    baro->busDev = busDeviceInit(BUSTYPE_ANY, DEVHW_BMP085, 0, OWNER_BARO);
+    baro->busDev = baroBusDeviceInit(baro, DEVHW_BMP085);
     if (baro->busDev == NULL) {
         return false;
     }

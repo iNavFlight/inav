@@ -218,7 +218,7 @@ static bool deviceCalculate(baroDev_t *baro, int32_t *pressure, int32_t *tempera
 
 bool baro2SMPB02BDetect(baroDev_t *baro)
 {
-    baro->busDev = busDeviceInit(BUSTYPE_ANY, DEVHW_B2SMPB, 0, OWNER_BARO);
+    baro->busDev = baroBusDeviceInit(baro, DEVHW_B2SMPB);
 
     if (baro->busDev == NULL) {
         return false;
