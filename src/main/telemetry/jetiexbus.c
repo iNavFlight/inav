@@ -243,6 +243,18 @@ void enableGpsTelemetry(bool enable)
     }
 }
 
+#ifdef USE_PITOT
+// Skip the value while it is not valid, so that the transmitter can show it as missing
+static void updateAirspeedTelemetry(void)
+{
+    if (sensors(SENSOR_PITOT) && pitotIsValidForAirspeed(false)) {
+        bitArraySet(&exSensorEnabled, EX_AIRSPEED);
+    } else {
+        bitArrayClr(&exSensorEnabled, EX_AIRSPEED);
+    }
+}
+#endif
+
 /*
  * -----------------------------------------------
  *  Jeti Ex Bus Telemetry
@@ -471,7 +483,7 @@ int32_t getSensorValue(uint8_t sensor)
 
 #ifdef USE_PITOT
     case EX_AIRSPEED:
-        return pitotIsValidForAirspeed(false) ? getAirspeedEstimate() : 0;   // cm/s
+        return getAirspeedEstimate();   // cm/s
 #endif
 
     default:
@@ -618,6 +630,12 @@ uint8_t sendJetiExBusTelemetry(uint8_t packetID, uint8_t item)
             }
         }
     } else {
+#ifdef USE_PITOT
+        updateAirspeedTelemetry();
+        if (!bitArrayGet(&exSensorEnabled, item)) {
+            item = firstActiveSensor;
+        }
+#endif
         item = createExTelemetryValueMessage(jetiExTelemetryFrame, item);
         createExBusMessage(jetiExBusTelemetryFrame, jetiExTelemetryFrame, packetID);
 
