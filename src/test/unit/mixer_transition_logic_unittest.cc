@@ -62,25 +62,81 @@ TEST(MixerTransitionLogicTest, TailsitterPairRequiresTheOrientationOffsetOnlyInM
         false, true, true));
 }
 
-TEST(MixerTransitionLogicTest, TailsitterFirstVersionAllowsOnlyManualNonDynamicRequests)
+TEST(MixerTransitionLogicTest, TailsitterAuthorityAllowsOnlyManualRequestsWithNonzeroFloor)
 {
     EXPECT_TRUE(mixerTransitionTailSitterRequestIsSupported(
-        MIXERAT_REQUEST_MANUAL_TO_FW, true, false, false));
+        MIXERAT_REQUEST_MANUAL_TO_FW, true, false, false, 0));
     EXPECT_TRUE(mixerTransitionTailSitterRequestIsSupported(
-        MIXERAT_REQUEST_MANUAL_TO_MC, true, false, false));
+        MIXERAT_REQUEST_MANUAL_TO_MC, true, false, false, 0));
 
     EXPECT_FALSE(mixerTransitionTailSitterRequestIsSupported(
-        MIXERAT_REQUEST_MISSION_TO_FW, true, false, false));
+        MIXERAT_REQUEST_MISSION_TO_FW, true, false, false, 100));
     EXPECT_FALSE(mixerTransitionTailSitterRequestIsSupported(
-        MIXERAT_REQUEST_RTH, true, false, false));
+        MIXERAT_REQUEST_RTH, true, false, false, 100));
+    EXPECT_TRUE(mixerTransitionTailSitterRequestIsSupported(
+        MIXERAT_REQUEST_MANUAL_TO_FW, true, true, false, 40));
+    EXPECT_TRUE(mixerTransitionTailSitterRequestIsSupported(
+        MIXERAT_REQUEST_MANUAL_TO_MC, true, false, true, 40));
     EXPECT_FALSE(mixerTransitionTailSitterRequestIsSupported(
-        MIXERAT_REQUEST_MANUAL_TO_FW, true, true, false));
+        MIXERAT_REQUEST_MANUAL_TO_FW, true, true, false, 0));
     EXPECT_FALSE(mixerTransitionTailSitterRequestIsSupported(
-        MIXERAT_REQUEST_MANUAL_TO_MC, true, false, true));
+        MIXERAT_REQUEST_MANUAL_TO_MC, true, false, true, 0));
 
     // Non-tailsitter profile pairs preserve their existing request policy.
     EXPECT_TRUE(mixerTransitionTailSitterRequestIsSupported(
-        MIXERAT_REQUEST_MISSION_TO_FW, false, true, true));
+        MIXERAT_REQUEST_MISSION_TO_FW, false, true, true, 0));
+}
+
+TEST(MixerTransitionLogicTest, TailsitterScalesOnlyTheActiveMcFrame)
+{
+    mixerProfileAT_t state = {};
+    state.tailSitterManualTransition = true;
+    state.tailSitterAuthorityEnabled = true;
+    state.tailSitterAuthorityStartScale = 1.0f;
+    state.phase = MIXERAT_PHASE_TRANSITIONING;
+    state.direction = MIXERAT_DIRECTION_TO_FW;
+    state.handoffScalingProgress = 0.5f;
+    EXPECT_FLOAT_EQ(0.7f, mixerTransitionTailSitterAuthorityScale(&state, true, 40, 1000));
+    EXPECT_FLOAT_EQ(1.0f, mixerTransitionTailSitterAuthorityScale(&state, false, 40, 1000));
+    EXPECT_FLOAT_EQ(1.0f, mixerTransitionTailSitterAuthorityScale(&state, true, 100, 1000));
+    state.tailSitterAuthorityEnabled = false;
+    EXPECT_FLOAT_EQ(1.0f, mixerTransitionTailSitterAuthorityScale(&state, true, 40, 1000));
+}
+
+TEST(MixerTransitionLogicTest, TailsitterCaptureRestoresAuthorityUsingCapturedSourceRamp)
+{
+    mixerProfileAT_t state = {};
+    state.tailSitterManualTransition = true;
+    state.tailSitterAuthorityEnabled = true;
+    state.phase = MIXERAT_PHASE_TAILSITTER_TO_MC_CAPTURE;
+    state.tailSitterAuthorityStartTime = 1000;
+    state.tailSitterAuthorityRampMs = 700;
+    EXPECT_FLOAT_EQ(0.4f, mixerTransitionTailSitterAuthorityScale(&state, true, 40, 1000));
+    EXPECT_FLOAT_EQ(0.7f, mixerTransitionTailSitterAuthorityScale(&state, true, 40, 1350));
+    EXPECT_FLOAT_EQ(1.0f, mixerTransitionTailSitterAuthorityScale(&state, true, 40, 1700));
+    EXPECT_FLOAT_EQ(1.0f, mixerTransitionTailSitterAuthorityScale(&state, true, 40, 2000));
+    state.tailSitterAuthorityRampMs = 0;
+    EXPECT_FLOAT_EQ(1.0f, mixerTransitionTailSitterAuthorityScale(&state, true, 40, 1000));
+}
+
+TEST(MixerTransitionLogicTest, TailsitterAbortRecoveryAndReversalPreserveCurrentAuthority)
+{
+    mixerProfileAT_t state = {};
+    state.tailSitterAuthorityRecovering = true;
+    state.tailSitterAuthorityStartScale = 0.4f;
+    state.tailSitterAuthorityStartTime = UINT32_MAX - 99;
+    state.tailSitterAuthorityRampMs = 700;
+    EXPECT_FLOAT_EQ(0.7f, mixerTransitionTailSitterAuthorityScale(&state, true, 40, 250));
+    EXPECT_FLOAT_EQ(1.0f, mixerTransitionTailSitterAuthorityScale(&state, false, 40, 250));
+    state.tailSitterAuthorityStartScale = mixerTransitionTailSitterAuthorityScale(&state, true, 40, 250);
+    state.tailSitterAuthorityRecovering = false;
+    state.tailSitterAuthorityEnabled = true;
+    state.tailSitterManualTransition = true;
+    state.phase = MIXERAT_PHASE_TRANSITIONING;
+    state.direction = MIXERAT_DIRECTION_TO_FW;
+    EXPECT_FLOAT_EQ(0.7f, mixerTransitionTailSitterAuthorityScale(&state, true, 40, 250));
+    state.handoffScalingProgress = 1.0f;
+    EXPECT_FLOAT_EQ(0.4f, mixerTransitionTailSitterAuthorityScale(&state, true, 40, 950));
 }
 
 TEST(MixerTransitionLogicTest, TailsitterMcCaptureUsesTheExistingFortyFiveDegreeTarget)
@@ -140,6 +196,8 @@ TEST(MixerTransitionLogicTest, CompletedAutoSessionReleasesWhenSwitchMatchesActi
     EXPECT_FALSE(mixerTransitionCompletedAutoSessionOwnsProfileSwitch(
         MIXER_TRANSITION_MANUAL_SESSION_AUTO,
         true,
+        false,
+        false,
         0,
         0));
 
@@ -149,6 +207,24 @@ TEST(MixerTransitionLogicTest, CompletedAutoSessionReleasesWhenSwitchMatchesActi
         false,
         0,
         1));
+}
+
+TEST(MixerTransitionLogicTest, CompletedSessionDoesNotBlockDesiredEndpointButKeepsMiddleOwnership)
+{
+    for (const int profile : {0, 1}) {
+        EXPECT_FALSE(mixerTransitionCompletedAutoSessionOwnsProfileSwitch(
+            MIXER_TRANSITION_MANUAL_SESSION_AUTO, true, true, false, profile, 1 - profile));
+        EXPECT_TRUE(mixerTransitionCompletedAutoSessionOwnsProfileSwitch(
+            MIXER_TRANSITION_MANUAL_SESSION_AUTO, true, true, true, profile, 1 - profile));
+        EXPECT_TRUE(mixerTransitionCompletedAutoSessionOwnsProfileSwitch(
+            MIXER_TRANSITION_MANUAL_SESSION_AUTO, true, false, false, profile, 1 - profile));
+        EXPECT_FALSE(mixerTransitionCompletedAutoSessionOwnsProfileSwitch(
+            MIXER_TRANSITION_MANUAL_SESSION_AUTO, true, true, true, profile, profile));
+        EXPECT_FALSE(mixerTransitionCompletedAutoSessionOwnsProfileSwitch(
+            MIXER_TRANSITION_MANUAL_SESSION_AUTO, false, false, true, profile, 1 - profile));
+        EXPECT_FALSE(mixerTransitionCompletedAutoSessionOwnsProfileSwitch(
+            MIXER_TRANSITION_MANUAL_SESSION_LEGACY, true, false, true, profile, 1 - profile));
+    }
 }
 
 TEST(MixerTransitionLogicTest, CompletedAutoSessionEndpointConfirmationIsDetected)
@@ -386,7 +462,6 @@ TEST(MixerTransitionLogicTest, NavigationHandbackHoldsProfileWhenManualSwitchDif
         false,
         true,
         false,
-        false,
         0,
         1));
 
@@ -395,7 +470,6 @@ TEST(MixerTransitionLogicTest, NavigationHandbackHoldsProfileWhenManualSwitchDif
         false,
         true,
         false,
-        false,
         0,
         1));
 
@@ -403,7 +477,6 @@ TEST(MixerTransitionLogicTest, NavigationHandbackHoldsProfileWhenManualSwitchDif
         true,
         true,
         true,
-        false,
         false,
         0,
         1));
@@ -415,7 +488,6 @@ TEST(MixerTransitionLogicTest, NavigationHandbackHoldsProfileWhenSwitchStillInTr
         true,
         false,
         true,
-        false,
         true,
         1,
         1));
@@ -450,8 +522,7 @@ TEST(MixerTransitionLogicTest, NavigationHandbackClearsForNewNavigationOrMatchin
     EXPECT_FALSE(mixerTransitionNavigationHandbackShouldHoldProfile(
         true,
         false,
-        true,
-        true,
+        false,
         false,
         0,
         1));
@@ -489,7 +560,6 @@ TEST(MixerTransitionLogicTest, NavigationHandbackIgnoresIntermediatePositionUnti
         true,
         false,
         true,
-        false,
         true,
         0,
         1));
@@ -512,7 +582,6 @@ TEST(MixerTransitionLogicTest, NavigationHandbackIgnoresIntermediatePositionUnti
         true,
         false,
         true,
-        false,
         true,
         1,
         0));
