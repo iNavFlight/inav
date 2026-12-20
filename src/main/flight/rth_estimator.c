@@ -98,7 +98,6 @@ static float estimatePitchPower(float pitchUp) {
 // altitudeChange is in m
 // verticalWindSpeed is in m/s
 // cruise_speed is in cm/s
-// output is in seconds
 // output is in m/s, up-positive (NEU)
 static float estimateRTHAltitudeChangeVerticalSpeed(float altitudeChange, float verticalWindSpeed) {
     // Assuming increase in throttle keeps air speed at cruise speed
@@ -107,7 +106,11 @@ static float estimateRTHAltitudeChangeVerticalSpeed(float altitudeChange, float 
     return -(float)navConfig()->fw.cruise_speed / 100 * sin_approx(DEGREES_TO_RADIANS(RTHInitialAltitudeChangePitchAngle(altitudeChange))) + verticalWindSpeed;
 }
 
+// output is in seconds
 static float estimateRTHAltitudeChangeTime(float altitudeChange, float verticalWindSpeed) {
+    if (altitudeChange <= 0) {
+        return 0; // nothing to climb; avoids 0/0 when the vertical speed is exactly zero
+    }
     return altitudeChange / estimateRTHAltitudeChangeVerticalSpeed(altitudeChange, verticalWindSpeed);
 }
 
