@@ -88,7 +88,10 @@ static int8_t RTHInitialAltitudeChangePitchAngle(float altitudeChange) {
 static float estimatePitchPower(float pitchUp) {
     int16_t altitudeChangeThrottle = lrintf(currentBatteryProfile->nav.fw.cruise_throttle + pitchUp * currentBatteryProfile->nav.fw.pitch_to_throttle);
     altitudeChangeThrottle = constrain(altitudeChangeThrottle, currentBatteryProfile->nav.fw.min_throttle, currentBatteryProfile->nav.fw.max_throttle);
-    const float altitudeChangeThrToCruiseThrRatio = (float)(altitudeChangeThrottle - getThrottleIdleValue()) / (currentBatteryProfile->nav.fw.cruise_throttle - getThrottleIdleValue());
+    // Cruise throttle at or below idle is a misconfiguration; avoid dividing by zero (or a negative range)
+    // and cost the power at cruise instead.
+    const int16_t cruiseThrottleRange = currentBatteryProfile->nav.fw.cruise_throttle - getThrottleIdleValue();
+    const float altitudeChangeThrToCruiseThrRatio = cruiseThrottleRange > 0 ? (float)(altitudeChangeThrottle - getThrottleIdleValue()) / cruiseThrottleRange : 1.0f;
     return (float)heatLossesCompensatedPower(batteryMetersConfig()->idle_power + batteryMetersConfig()->cruise_power * altitudeChangeThrToCruiseThrRatio) / 100;
 }
 
@@ -168,7 +171,7 @@ static float calculateRemainingEnergyBeforeRTH(bool takeWindIntoAccount) {
     uint16_t windHeading = 0; // centidegrees
     const float horizontalWindSpeed = takeWindIntoAccount ? getEstimatedHorizontalWindSpeed(&windHeading) / 100 : 0; // m/s
     const float windHeadingDegrees = CENTIDEGREES_TO_DEGREES((float)windHeading);
-    const float verticalWindNEU = -getEstimatedWindSpeed(Z) / 100; //from NED to NEU
+    const float verticalWindNEU = takeWindIntoAccount ? -getEstimatedWindSpeed(Z) / 100 : 0; //from NED to NEU
     // Do not count on an updraft lasting for the whole climb
     const float verticalWindSpeed = verticalWindNEU > 0 ? verticalWindNEU * RTH_ESTIMATOR_UPDRAFT_FACTOR : verticalWindNEU;
 
