@@ -37,6 +37,7 @@ extern "C" {
     #include "sensors/battery.h"
 
     float calculateRemainingFlightTimeBeforeRTH(bool takeWindIntoAccount);
+    float sin_approx(float x);
 }
 
 // ---- stub state ------------------------------------------------------------
@@ -113,6 +114,11 @@ protected:
         s_windZ_NED_cms = windZ_NED_cms;
         return calculateRemainingFlightTimeBeforeRTH(true);
     }
+    float timeNoWind(float climbM, float windZ_NED_cms = 0) {
+        s_climbMeters = climbM;
+        s_windZ_NED_cms = windZ_NED_cms;
+        return calculateRemainingFlightTimeBeforeRTH(false);
+    }
 };
 
 // ---- closed-form helpers (mirror the intended model, using stub values) ----
@@ -137,7 +143,9 @@ static double expectedTime(double climbM, double vs, double climbPowerW) {
     double eCruise = 100.0 * ((DIST - groundDist) / CRUISE) / 3600.0;
     return (100.0 - eClimb - eCruise) * 3600.0 / 100.0;
 }
-static double climbVs() { return CRUISE * sin(rad(CLIMB_DEG)); } // ~5.13 m/s
+// Uses the same sin_approx as production so near-zero climb rates are exact.
+// sin_approx is not exactly odd, so evaluate it at -20 deg like production does (negated).
+static double climbVs() { return -CRUISE * sin_approx((float)rad(-CLIMB_DEG)); } // ~5.13 m/s
 
 // ---- existing behaviour -----------------------------------------------------
 TEST_F(RthEstimatorTest, NoClimbReturnsFinitePositiveTime) {
@@ -198,12 +206,12 @@ TEST_F(RthEstimatorTest, ClimbThrottleClampedToMax) {
 // Current altitude 0, final RTH altitude -400 m, 2000 m away: atan(0.2) = 11.31 deg.
 TEST_F(RthEstimatorTest, LinearDescentCostedBelowCruisePower) {
     navConfig_System.general.flags.rth_alt_control_mode = NAV_RTH_AT_LEAST_ALT_LINEAR_DESCENT;
-    double pitch = atan2(400.0, DIST) * 180.0 / M_PI;
+    double pitch = atan2(400.0, DIST) * 180.0 / M_PI;    // 11.31 deg, not truncated
     double thr = 1400.0 - pitch * 10.0;                  // ~1286.9, within [1200,1700]
     double e = powerAtThrottle(thr) * (DIST / CRUISE) / 3600.0;
     double expected = (100.0 - e) * 36.0;
     float t = time(-400);
-    EXPECT_NEAR(t, expected, 6.0);   // truncation of pitch to int degrees allows a few s
+    EXPECT_NEAR(t, expected, 2.0);    // residual: throttle rounded to integer
     EXPECT_GT(t, time(0));            // cheaper than level cruise
 }
 
@@ -213,9 +221,21 @@ TEST_F(RthEstimatorTest, StrongDowndraftCannotClimbReturnsMinus2) {
     EXPECT_EQ(time(100, 600), -2.0f);
 }
 
-// 5.13 - 5.05 = 0.08 m/s <= 0.1 threshold -> -2 as well.
+// Climb rate ~0.05 m/s (<= 0.1 threshold) -> -2 as well.
 TEST_F(RthEstimatorTest, NearZeroClimbRateReturnsMinus2) {
-    EXPECT_EQ(time(100, 505), -2.0f);
+    float windCms = (float)((climbVs() - 0.05) * 100.0);
+    EXPECT_EQ(time(100, windCms), -2.0f);
+}
+
+// Other side of the boundary: climb rate ~0.15 m/s (> 0.1) -> finite positive result.
+TEST_F(RthEstimatorTest, JustAboveMinClimbRateIsFinite) {
+    float windCms = (float)((climbVs() - 0.15) * 100.0);
+    // 20 m climb (not 100 m): at 0.15 m/s the climb covers ~1880 m of ground, which
+    // must stay below the 2000 m distance home or the model's "remaining distance" goes negative.
+    float t = time(20, windCms);
+    EXPECT_TRUE(std::isfinite(t));
+    EXPECT_GT(t, 0.0f);
+    EXPECT_NEAR(t, expectedTime(20, 0.15, powerAtThrottle(1600)), 3.0);
 }
 
 // 5.13 - 4.0 = 1.13 m/s: slow but possible -> finite positive result.
@@ -240,17 +260,44 @@ TEST_F(RthEstimatorTest, UpdraftIsHalved) {
     EXPECT_NEAR(time(100, -300), expectedTime(100, climbVs() + 1.5, powerAtThrottle(1600)), 2.0);
 }
 
-// Updraft of 300 cm/s must equal an undiscounted 150 cm/s... i.e. the result of
-// a hypothetical 1.5 m/s updraft; check relative to the closed form for 3.0 m/s
-// being clearly different (guards against a no-discount implementation).
-TEST_F(RthEstimatorTest, UpdraftNotAppliedAtFullStrength) {
-    double full = expectedTime(100, climbVs() + 3.0, powerAtThrottle(1600));
-    double half = expectedTime(100, climbVs() + 1.5, powerAtThrottle(1600));
-    ASSERT_GT(fabs(full - half), 1.0); // sanity: the two models are distinguishable
-    EXPECT_GT(fabs(time(100, -300) - full), 0.5 * fabs(full - half));
-}
-
 // Downdrafts are NOT discounted: 3 m/s down is the full 3 m/s.
 TEST_F(RthEstimatorTest, DowndraftNotDiscounted) {
     EXPECT_NEAR(time(100, 300), expectedTime(100, climbVs() - 3.0, powerAtThrottle(1600)), 2.0);
+}
+
+// ---- 4. takeWindIntoAccount=false ignores ALL wind, including vertical -------
+TEST_F(RthEstimatorTest, NoWindModeIgnoresStrongDowndraft) {
+    float still = timeNoWind(100, 0);
+    float t = timeNoWind(100, 600);
+    EXPECT_NE(t, -2.0f);
+    EXPECT_NEAR(t, still, 0.01);
+    EXPECT_NEAR(t, expectedTime(100, climbVs(), powerAtThrottle(1600)), 2.0);
+}
+
+TEST_F(RthEstimatorTest, NoWindModeIgnoresUpdraft) {
+    float still = timeNoWind(100, 0);
+    EXPECT_NEAR(timeNoWind(100, -300), still, 0.01);
+}
+
+// ---- 5. Misconfigured cruise throttle <= idle throttle (idle stub = 1000) -----
+// The throttle ratio must not divide by zero (or go negative): power is costed at
+// cruise power (ratio 1.0) throughout, giving a sane finite result.
+TEST_F(RthEstimatorTest, CruiseThrottleEqualToIdleCostedAtCruisePower) {
+    s_batteryProfile.nav.fw.cruise_throttle = 1000;
+    float t0 = time(0);
+    EXPECT_TRUE(std::isfinite(t0));
+    EXPECT_NEAR(t0, expectedTime(0, 0, 0), 1.0);                       // 3466.67 s
+    float t1 = time(100);
+    EXPECT_TRUE(std::isfinite(t1));
+    EXPECT_NEAR(t1, expectedTime(100, climbVs(), 100.0), 2.0);          // ratio 1.0 -> 100 W
+}
+
+TEST_F(RthEstimatorTest, CruiseThrottleBelowIdleCostedAtCruisePower) {
+    s_batteryProfile.nav.fw.cruise_throttle = 900;
+    float t0 = time(0);
+    EXPECT_TRUE(std::isfinite(t0));
+    EXPECT_NEAR(t0, expectedTime(0, 0, 0), 1.0);
+    float t1 = time(100);
+    EXPECT_TRUE(std::isfinite(t1));
+    EXPECT_NEAR(t1, expectedTime(100, climbVs(), 100.0), 2.0);
 }
