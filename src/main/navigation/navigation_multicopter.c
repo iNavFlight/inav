@@ -883,10 +883,16 @@ static void updatePositionAccelController_MC(timeDelta_t deltaMicros, float maxA
 
 static void applyMulticopterPositionController(timeUs_t currentTimeUs)
 {
+    static timeUs_t previousTimePositionUpdate;
 #ifdef USE_AUTO_TRANSITION
     // Z protection has already run. Bypass both XY loops, not just their outputs.
     if (navigationApplyVtolDrift()) {
-        posControl.flags.horizontalPositionDataConsumed = true;
+        // Keep the sample clock running, so an early return to braking does
+        // not integrate the whole release or bypass the normal jerk limit.
+        if (posControl.flags.horizontalPositionDataNew) {
+            previousTimePositionUpdate = currentTimeUs;
+            posControl.flags.horizontalPositionDataConsumed = true;
+        }
         rcCommand[PITCH] = pidAngleToRcCommand(posControl.rcAdjustment[PITCH], pidProfile()->max_angle_inclination[FD_PITCH]);
         rcCommand[ROLL] = pidAngleToRcCommand(posControl.rcAdjustment[ROLL], pidProfile()->max_angle_inclination[FD_ROLL]);
         return;
@@ -918,7 +924,6 @@ static void applyMulticopterPositionController(timeUs_t currentTimeUs)
         // Indicate that information is no longer usable
         posControl.flags.horizontalPositionDataConsumed = true;
 
-        static timeUs_t previousTimePositionUpdate = 0;     // Occurs @ GPS update rate
         const timeDeltaLarge_t deltaMicrosPositionUpdate = currentTimeUs - previousTimePositionUpdate;
         previousTimePositionUpdate = currentTimeUs;
 

@@ -3099,6 +3099,8 @@ static bool updateVTOLTransitionCapture(void)
         }
 
         navMixerATRthCapture.stage = NAV_MIXERAT_RTH_CAPTURE_ALIGN;
+        // An interrupted ALIGN must qualify again, without rearming a spent release.
+        navMixerATRthCapture.drift.pending = false;
         navMixerATRthCapture.settle.stableSinceMs = 0;
         navMixerATRthCapture.settle.elapsedMs = 0;
         navMixerATRthCapture.holdPos = actualPos;
