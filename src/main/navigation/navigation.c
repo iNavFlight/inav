@@ -2942,6 +2942,18 @@ static bool windDepartureRetryStop(void)
         navMixerATMissionTransition.departure.stage == VTOL_DEPARTURE_STOP;
 }
 
+bool navigationIsVtolDepartureHeadingActive(void)
+{
+    // Only the straight acceleration run owns this heading. Braking, wind
+    // alignment, capture and manual transitions use their normal yaw control.
+    return ARMING_FLAG(ARMED) && STATE(MULTIROTOR) && posControl.navState == NAV_STATE_MIXERAT_IN_PROGRESS &&
+        mixerProfileAT.phase == MIXERAT_PHASE_TRANSITIONING &&
+        mixerProfileAT.direction == MIXERAT_DIRECTION_TO_FW &&
+        isTransitionRetryToFixedWingRequest(mixerProfileAT.request) &&
+        !navWeathervaneOwnsHeading && !navMixerATRthCapture.drift.active &&
+        !posControl.flags.isAdjustingHeading && !postSwitchPilotYawActive();
+}
+
 static vtolWvHeight_e vtolDriftHeight(void)
 {
     vtolWvHeightInput_t in = {

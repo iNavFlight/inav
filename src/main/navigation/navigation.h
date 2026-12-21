@@ -857,6 +857,7 @@ bool isWaypointMissionRTHActive(void);
 #ifdef USE_AUTO_TRANSITION
 navVtolTransitionOsdState_e navigationVtolTransitionOsdState(void);
 void navigationReinitializeAltitudeHold(void);
+bool navigationIsVtolDepartureHeadingActive(void);
 bool hasUsableTransitionAirspeed(float *airspeedCmS);
 #endif
 

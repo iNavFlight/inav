@@ -23,6 +23,7 @@ foreach(scenario mission last sub_mission full_mission wind retry scan release f
         forced_landing held_landing held_idle held_posh lost_heading lost_position brief_loss
         lost_altitude lost_scan low_retry low_scan near_retry near_scan
         alt_endpoints alt_transition alt_terrain alt_protection alt_abort
+        yaw_rth_roll yaw_wp_pitch yaw_free yaw_rate yaw_abort yaw_mixer yaw_dterm yaw_shared yaw_pilot
         wp_restart wp_restart_posh wp_restart_release wp_restart_capture wp_held_rth wp_invalid)
     add_test(NAME vtol.${scenario} COMMAND vtol_navigation_test.elf ${scenario})
     set_tests_properties(vtol.${scenario} PROPERTIES TIMEOUT 5)
