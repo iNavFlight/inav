@@ -457,7 +457,11 @@ static bool SCSI_modeSense10(uint8_t busid, uint8_t **data, uint32_t *len)
 
 static bool SCSI_readFormatCapacity(uint8_t busid, uint8_t **data, uint32_t *len)
 {
-    if (g_usbd_msc[busid].cbw.dDataLength == 0U) {
+    const uint8_t lun = g_usbd_msc[busid].cbw.bLUN;
+
+    if ((g_usbd_msc[busid].cbw.dDataLength == 0U) ||
+        (lun > g_usbd_msc[busid].max_lun) ||
+        (lun >= CONFIG_USBDEV_MSC_MAX_LUN)) {
         SCSI_SetSenseData(busid, SCSI_KCQIR_INVALIDCOMMAND);
         return false;
     }
@@ -466,15 +470,15 @@ static bool SCSI_readFormatCapacity(uint8_t busid, uint8_t **data, uint32_t *len
         0x00,
         0x00,
         0x08, /* Capacity List Length */
-        (uint8_t)((g_usbd_msc[busid].scsi_blk_nbr[g_usbd_msc[busid].cbw.bLUN] >> 24) & 0xff),
-        (uint8_t)((g_usbd_msc[busid].scsi_blk_nbr[g_usbd_msc[busid].cbw.bLUN] >> 16) & 0xff),
-        (uint8_t)((g_usbd_msc[busid].scsi_blk_nbr[g_usbd_msc[busid].cbw.bLUN] >> 8) & 0xff),
-        (uint8_t)((g_usbd_msc[busid].scsi_blk_nbr[g_usbd_msc[busid].cbw.bLUN] >> 0) & 0xff),
+        (uint8_t)((g_usbd_msc[busid].scsi_blk_nbr[lun] >> 24) & 0xff),
+        (uint8_t)((g_usbd_msc[busid].scsi_blk_nbr[lun] >> 16) & 0xff),
+        (uint8_t)((g_usbd_msc[busid].scsi_blk_nbr[lun] >> 8) & 0xff),
+        (uint8_t)((g_usbd_msc[busid].scsi_blk_nbr[lun] >> 0) & 0xff),
 
         0x02, /* Descriptor Code: Formatted Media */
         0x00,
-        (uint8_t)((g_usbd_msc[busid].scsi_blk_size[g_usbd_msc[busid].cbw.bLUN] >> 8) & 0xff),
-        (uint8_t)((g_usbd_msc[busid].scsi_blk_size[g_usbd_msc[busid].cbw.bLUN] >> 0) & 0xff),
+        (uint8_t)((g_usbd_msc[busid].scsi_blk_size[lun] >> 8) & 0xff),
+        (uint8_t)((g_usbd_msc[busid].scsi_blk_size[lun] >> 0) & 0xff),
     };
 
     memcpy(*data, (uint8_t *)format_capacity, SCSIRESP_READFORMATCAPACITIES_SIZEOF);
@@ -484,25 +488,58 @@ static bool SCSI_readFormatCapacity(uint8_t busid, uint8_t **data, uint32_t *len
 
 static bool SCSI_readCapacity10(uint8_t busid, uint8_t **data, uint32_t *len)
 {
-    if (g_usbd_msc[busid].cbw.dDataLength == 0U) {
+    const uint8_t lun = g_usbd_msc[busid].cbw.bLUN;
+
+    if ((g_usbd_msc[busid].cbw.dDataLength == 0U) ||
+        (lun > g_usbd_msc[busid].max_lun) ||
+        (lun >= CONFIG_USBDEV_MSC_MAX_LUN) ||
+        (g_usbd_msc[busid].scsi_blk_nbr[lun] == 0U)) {
         SCSI_SetSenseData(busid, SCSI_KCQIR_INVALIDCOMMAND);
         return false;
     }
 
     uint8_t capacity10[SCSIRESP_READCAPACITY10_SIZEOF] = {
-        (uint8_t)(((g_usbd_msc[busid].scsi_blk_nbr[g_usbd_msc[busid].cbw.bLUN] - 1) >> 24) & 0xff),
-        (uint8_t)(((g_usbd_msc[busid].scsi_blk_nbr[g_usbd_msc[busid].cbw.bLUN] - 1) >> 16) & 0xff),
-        (uint8_t)(((g_usbd_msc[busid].scsi_blk_nbr[g_usbd_msc[busid].cbw.bLUN] - 1) >> 8) & 0xff),
-        (uint8_t)(((g_usbd_msc[busid].scsi_blk_nbr[g_usbd_msc[busid].cbw.bLUN] - 1) >> 0) & 0xff),
+        (uint8_t)(((g_usbd_msc[busid].scsi_blk_nbr[lun] - 1U) >> 24) & 0xff),
+        (uint8_t)(((g_usbd_msc[busid].scsi_blk_nbr[lun] - 1U) >> 16) & 0xff),
+        (uint8_t)(((g_usbd_msc[busid].scsi_blk_nbr[lun] - 1U) >> 8) & 0xff),
+        (uint8_t)(((g_usbd_msc[busid].scsi_blk_nbr[lun] - 1U) >> 0) & 0xff),
 
-        (uint8_t)((g_usbd_msc[busid].scsi_blk_size[g_usbd_msc[busid].cbw.bLUN] >> 24) & 0xff),
-        (uint8_t)((g_usbd_msc[busid].scsi_blk_size[g_usbd_msc[busid].cbw.bLUN] >> 16) & 0xff),
-        (uint8_t)((g_usbd_msc[busid].scsi_blk_size[g_usbd_msc[busid].cbw.bLUN] >> 8) & 0xff),
-        (uint8_t)((g_usbd_msc[busid].scsi_blk_size[g_usbd_msc[busid].cbw.bLUN] >> 0) & 0xff),
+        (uint8_t)((g_usbd_msc[busid].scsi_blk_size[lun] >> 24) & 0xff),
+        (uint8_t)((g_usbd_msc[busid].scsi_blk_size[lun] >> 16) & 0xff),
+        (uint8_t)((g_usbd_msc[busid].scsi_blk_size[lun] >> 8) & 0xff),
+        (uint8_t)((g_usbd_msc[busid].scsi_blk_size[lun] >> 0) & 0xff),
     };
 
     memcpy(*data, (uint8_t *)capacity10, SCSIRESP_READCAPACITY10_SIZEOF);
     *len = SCSIRESP_READCAPACITY10_SIZEOF;
+    return true;
+}
+
+static bool SCSI_validateTransferRange(uint8_t busid, uint32_t start_sector, uint32_t nsectors, uint32_t *byte_len)
+{
+    const uint8_t lun = g_usbd_msc[busid].cbw.bLUN;
+
+    if ((lun > g_usbd_msc[busid].max_lun) || (lun >= CONFIG_USBDEV_MSC_MAX_LUN)) {
+        SCSI_SetSenseData(busid, SCSI_KCQIR_INVALIDCOMMAND);
+        return false;
+    }
+
+    const uint32_t blk_nbr = g_usbd_msc[busid].scsi_blk_nbr[lun];
+    const uint32_t blk_size = g_usbd_msc[busid].scsi_blk_size[lun];
+    if ((blk_nbr == 0U) || (blk_size == 0U) || (start_sector >= blk_nbr) || (nsectors > (blk_nbr - start_sector))) {
+        SCSI_SetSenseData(busid, SCSI_KCQIR_LBAOUTOFRANGE);
+        return false;
+    }
+
+    const uint64_t expected_len = (uint64_t)nsectors * (uint64_t)blk_size;
+    if (expected_len != (uint64_t)g_usbd_msc[busid].cbw.dDataLength) {
+        SCSI_SetSenseData(busid, SCSI_KCQIR_INVALIDCOMMAND);
+        return false;
+    }
+
+    if (byte_len != NULL) {
+        *byte_len = (uint32_t)expected_len;
+    }
     return true;
 }
 
@@ -519,14 +556,10 @@ static bool SCSI_read10(uint8_t busid, uint8_t **data, uint32_t *len)
     g_usbd_msc[busid].start_sector = GET_BE32(&g_usbd_msc[busid].cbw.CB[2]); /* Logical Block Address of First Block */
     g_usbd_msc[busid].nsectors = GET_BE16(&g_usbd_msc[busid].cbw.CB[7]); /* Number of Blocks to transfer */
 
-    if ((g_usbd_msc[busid].start_sector + g_usbd_msc[busid].nsectors) > g_usbd_msc[busid].scsi_blk_nbr[g_usbd_msc[busid].cbw.bLUN]) {
-        SCSI_SetSenseData(busid, SCSI_KCQIR_LBAOUTOFRANGE);
+    if (!SCSI_validateTransferRange(busid, g_usbd_msc[busid].start_sector, g_usbd_msc[busid].nsectors, NULL)) {
         return false;
     }
 
-    if (g_usbd_msc[busid].cbw.dDataLength != (g_usbd_msc[busid].nsectors * g_usbd_msc[busid].scsi_blk_size[g_usbd_msc[busid].cbw.bLUN])) {
-        return false;
-    }
     g_usbd_msc[busid].stage = MSC_DATA_IN;
 #if defined(CONFIG_USBDEV_MSC_THREAD)
     usb_osal_mq_send(g_usbd_msc[busid].usbd_msc_mq, MSC_DATA_IN);
@@ -552,14 +585,10 @@ static bool SCSI_read12(uint8_t busid, uint8_t **data, uint32_t *len)
     g_usbd_msc[busid].start_sector = GET_BE32(&g_usbd_msc[busid].cbw.CB[2]); /* Logical Block Address of First Block */
     g_usbd_msc[busid].nsectors = GET_BE32(&g_usbd_msc[busid].cbw.CB[6]); /* Number of Blocks to transfer */
 
-    if ((g_usbd_msc[busid].start_sector + g_usbd_msc[busid].nsectors) > g_usbd_msc[busid].scsi_blk_nbr[g_usbd_msc[busid].cbw.bLUN]) {
-        SCSI_SetSenseData(busid, SCSI_KCQIR_LBAOUTOFRANGE);
+    if (!SCSI_validateTransferRange(busid, g_usbd_msc[busid].start_sector, g_usbd_msc[busid].nsectors, NULL)) {
         return false;
     }
 
-    if (g_usbd_msc[busid].cbw.dDataLength != (g_usbd_msc[busid].nsectors * g_usbd_msc[busid].scsi_blk_size[g_usbd_msc[busid].cbw.bLUN])) {
-        return false;
-    }
     g_usbd_msc[busid].stage = MSC_DATA_IN;
 #if defined(CONFIG_USBDEV_MSC_THREAD)
     usb_osal_mq_send(g_usbd_msc[busid].usbd_msc_mq, MSC_DATA_IN);
@@ -587,14 +616,10 @@ static bool SCSI_write10(uint8_t busid, uint8_t **data, uint32_t *len)
     g_usbd_msc[busid].start_sector = GET_BE32(&g_usbd_msc[busid].cbw.CB[2]); /* Logical Block Address of First Block */
     g_usbd_msc[busid].nsectors = GET_BE16(&g_usbd_msc[busid].cbw.CB[7]); /* Number of Blocks to transfer */
 
-    data_len = g_usbd_msc[busid].nsectors * g_usbd_msc[busid].scsi_blk_size[g_usbd_msc[busid].cbw.bLUN];
-    if ((g_usbd_msc[busid].start_sector + g_usbd_msc[busid].nsectors) > g_usbd_msc[busid].scsi_blk_nbr[g_usbd_msc[busid].cbw.bLUN]) {
+    if (!SCSI_validateTransferRange(busid, g_usbd_msc[busid].start_sector, g_usbd_msc[busid].nsectors, &data_len)) {
         return false;
     }
 
-    if (g_usbd_msc[busid].cbw.dDataLength != data_len) {
-        return false;
-    }
     g_usbd_msc[busid].stage = MSC_DATA_OUT;
     data_len = MIN(data_len, CONFIG_USBDEV_MSC_MAX_BUFSIZE);
     usbd_ep_start_read(busid, mass_ep_data[busid][MSD_OUT_EP_IDX].ep_addr, g_usbd_msc[busid].block_buffer, data_len);
@@ -616,14 +641,10 @@ static bool SCSI_write12(uint8_t busid, uint8_t **data, uint32_t *len)
     g_usbd_msc[busid].start_sector = GET_BE32(&g_usbd_msc[busid].cbw.CB[2]); /* Logical Block Address of First Block */
     g_usbd_msc[busid].nsectors = GET_BE32(&g_usbd_msc[busid].cbw.CB[6]); /* Number of Blocks to transfer */
 
-    data_len = g_usbd_msc[busid].nsectors * g_usbd_msc[busid].scsi_blk_size[g_usbd_msc[busid].cbw.bLUN];
-    if ((g_usbd_msc[busid].start_sector + g_usbd_msc[busid].nsectors) > g_usbd_msc[busid].scsi_blk_nbr[g_usbd_msc[busid].cbw.bLUN]) {
+    if (!SCSI_validateTransferRange(busid, g_usbd_msc[busid].start_sector, g_usbd_msc[busid].nsectors, &data_len)) {
         return false;
     }
 
-    if (g_usbd_msc[busid].cbw.dDataLength != data_len) {
-        return false;
-    }
     g_usbd_msc[busid].stage = MSC_DATA_OUT;
     data_len = MIN(data_len, CONFIG_USBDEV_MSC_MAX_BUFSIZE);
     usbd_ep_start_read(busid, mass_ep_data[busid][MSD_OUT_EP_IDX].ep_addr, g_usbd_msc[busid].block_buffer, data_len);
@@ -696,7 +717,11 @@ static bool SCSI_CBWDecode(uint8_t busid, uint32_t nbytes)
     g_usbd_msc[busid].csw.dTag = g_usbd_msc[busid].cbw.dTag;
     g_usbd_msc[busid].csw.dDataResidue = g_usbd_msc[busid].cbw.dDataLength;
 
-    if ((g_usbd_msc[busid].cbw.dSignature != MSC_CBW_Signature) || (g_usbd_msc[busid].cbw.bCBLength < 1) || (g_usbd_msc[busid].cbw.bCBLength > 16)) {
+    if ((g_usbd_msc[busid].cbw.dSignature != MSC_CBW_Signature) ||
+        (g_usbd_msc[busid].cbw.bCBLength < 1) ||
+        (g_usbd_msc[busid].cbw.bCBLength > 16) ||
+        (g_usbd_msc[busid].cbw.bLUN > g_usbd_msc[busid].max_lun) ||
+        (g_usbd_msc[busid].cbw.bLUN >= CONFIG_USBDEV_MSC_MAX_LUN)) {
         SCSI_SetSenseData(busid, SCSI_KCQIR_INVALIDCOMMAND);
         return false;
     } else {

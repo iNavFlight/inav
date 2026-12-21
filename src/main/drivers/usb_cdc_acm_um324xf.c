@@ -33,8 +33,9 @@
 #include "usb_dc.h"
 
 #include "drivers/time.h"
+#include "drivers/usb_cdc_acm_um324xf.h"
 
-#define USB_TIMEOUT             200
+#define USB_TIMEOUT             50
 
 #define CDC_IN_EP               0x81
 #define CDC_OUT_EP              0x02
@@ -105,20 +106,29 @@ static const struct usb_descriptor cdcDescriptor = {
 static USB_MEM_ALIGNX uint8_t readBuffer[CDC_ACM_RX_BUFFER_SIZE];
 static USB_MEM_ALIGNX uint8_t writeBuffer[CDC_ACM_TX_BUFFER_SIZE];
 
-static volatile bool epTxBusyFlag;
+static volatile bool epTxBusyFlag = false;
+static volatile bool txTimedOut = false;
 
-void usbVcpReceiveData(const uint8_t *data, uint32_t len);
+static struct cdc_line_coding cdcLineCoding = {
+    .dwDTERate = 115200,
+    .bCharFormat = 0,
+    .bParityType = 0,
+    .bDataBits = 8,
+};
 
 static void usbdEventHandler(uint8_t busid, uint8_t event)
 {
     switch (event) {
+    case USBD_EVENT_RESET:
     case USBD_EVENT_DISCONNECTED:
         flagConfigured = false;
         flagDtr = false;
+        txTimedOut = false;
         epTxBusyFlag = false;
         break;
     case USBD_EVENT_CONFIGURED:
         flagConfigured = true;
+        txTimedOut = false;
         epTxBusyFlag = false;
         usbd_ep_start_read(busid, CDC_OUT_EP, readBuffer, CDC_ACM_RX_BUFFER_SIZE);
         break;
@@ -139,6 +149,7 @@ static void usbdCdcAcmBulkIn(uint8_t busid, uint8_t ep, uint32_t nbytes)
         // Terminate exact-MPS-multiple transfers with a ZLP
         usbd_ep_start_write(busid, ep, NULL, 0);
     } else {
+        txTimedOut = false;
         epTxBusyFlag = false;
     }
 }
@@ -160,6 +171,7 @@ void usbCdcAcmInit(uint8_t busid, uintptr_t regBase)
 {
     flagConfigured = false;
     flagDtr = false;
+    txTimedOut = false;
     epTxBusyFlag = false;
 
     usbd_desc_register(busid, &cdcDescriptor);
@@ -177,33 +189,77 @@ void usbd_cdc_acm_set_dtr(uint8_t busid, uint8_t intf, bool dtr)
     flagDtr = dtr;
 }
 
-static void usbCdcAcmWriteChunk(const uint8_t *data, uint32_t len)
+void usbd_cdc_acm_set_line_coding(uint8_t busid, uint8_t intf, struct cdc_line_coding *line_coding)
 {
+    UNUSED(busid);
+    UNUSED(intf);
+    if (line_coding) {
+        cdcLineCoding = *line_coding;
+    }
+}
+
+void usbd_cdc_acm_get_line_coding(uint8_t busid, uint8_t intf, struct cdc_line_coding *line_coding)
+{
+    UNUSED(busid);
+    UNUSED(intf);
+    if (line_coding) {
+        *line_coding = cdcLineCoding;
+    }
+}
+
+static bool usbCdcAcmWriteChunk(const uint8_t *data, uint32_t len, uint32_t startMs)
+{
+    // Never touch writeBuffer while a prior IN transfer is still armed in hardware,
+    // because usb_dc_um324xf reads subsequent MPS packets directly from writeBuffer.
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    const bool busy = epTxBusyFlag;
+    __set_PRIMASK(primask);
+    if (busy) {
+        return false;
+    }
+
     memcpy(writeBuffer, data, len);
 
+    txTimedOut = false;
     epTxBusyFlag = true;
-    usbd_ep_start_write(0, CDC_IN_EP, writeBuffer, len);
+    if (usbd_ep_start_write(0, CDC_IN_EP, writeBuffer, len) != 0) {
+        epTxBusyFlag = false;
+        return false;
+    }
 
-    const uint32_t start = millis();
     while (epTxBusyFlag) {
-        if (millis() - start > USB_TIMEOUT) {
-            break;
+        if (!usbCdcAcmIsConnected()) {
+            return false;
+        }
+        if (millis() - startMs > USB_TIMEOUT) {
+            primask = __get_PRIMASK();
+            __disable_irq();
+            if (epTxBusyFlag) {
+                txTimedOut = true;
+            }
+            __set_PRIMASK(primask);
+            return !txTimedOut;
         }
     }
+
+    return true;
 }
 
 void usbCdcAcmWriteBuffer(const uint8_t *data, uint32_t count)
 {
-    // Drop writes submitted before the host configures the device; otherwise
-    // an early banner write is queued before the host polls the IN endpoint
-    // and its first packet is lost.
-    if (!flagConfigured || count == 0) {
+    // Drop writes when not configured, when the host has not asserted DTR, or
+    // while a previous timed-out IN packet is still waiting to be drained.
+    if (!usbCdcAcmIsConnected() || count == 0 || txTimedOut) {
         return;
     }
 
+    const uint32_t startMs = millis();
     while (count > 0) {
         const uint32_t chunkLen = (count > CDC_ACM_TX_BUFFER_SIZE) ? CDC_ACM_TX_BUFFER_SIZE : count;
-        usbCdcAcmWriteChunk(data, chunkLen);
+        if (!usbCdcAcmWriteChunk(data, chunkLen, startMs)) {
+            break;
+        }
         data += chunkLen;
         count -= chunkLen;
     }
@@ -219,6 +275,21 @@ bool usbCdcAcmIsConnected(void)
     // USBD_EVENT_CONFIGURED indicates enumeration completed on this controller,
     // and DTR (SET_CONTROL_LINE_STATE) tracks the host opening/closing the port.
     return flagConfigured && flagDtr;
+}
+
+uint32_t usbCdcAcmGetBaudRate(void)
+{
+    return cdcLineCoding.dwDTERate;
+}
+
+uint8_t usbCdcAcmGetStopBits(void)
+{
+    return cdcLineCoding.bCharFormat;
+}
+
+uint8_t usbCdcAcmGetParity(void)
+{
+    return cdcLineCoding.bParityType;
 }
 
 #endif // USE_VCP

@@ -305,11 +305,11 @@ static void usartConfigurePinInversion(uartPort_t *uartPort)
 #endif
 }
 
-static void uartReconfigure(uartPort_t *uartPort)
+static bool uartReconfigure(uartPort_t *uartPort)
 {
     uartDevice_t *uart = uartFindDevice(uartPort);
     if (!uart) {
-        return;
+        return false;
     }
 
     UART_TypeDef *UARTx = uartPort->USARTx;
@@ -326,7 +326,13 @@ static void uartReconfigure(uartPort_t *uartPort)
     init.HardwareFlowControl = LL_UART_HWCONTROL_NONE;
     init.FIFOConfig = UART_FIFO_CONFIG;
 
-    (void)LL_UART_Init(UARTx, &init);
+    if (LL_UART_Init(UARTx, &init) != SUCCESS) {
+        // Ensure peripheral interrupts remain masked if LL_UART_Init aborted early
+        // (e.g. out-of-range divisor) before clearing IER.
+        LL_UART_WriteReg(UARTx, IER, 0U);
+        NVIC_ClearPendingIRQ(uart->irq);
+        return false;
+    }
 
     usartConfigurePinInversion(uartPort);
 
@@ -343,6 +349,7 @@ static void uartReconfigure(uartPort_t *uartPort)
 
     NVIC_ClearPendingIRQ(uart->irq);
     NVIC_EnableIRQ(uart->irq);
+    return true;
 }
 
 static FAST_CODE void uartReceiveData(uartDevice_t *uart, UART_TypeDef *UARTx)
@@ -522,7 +529,13 @@ serialPort_t *uartOpen(UART_TypeDef *USARTx, serialReceiveCallbackPtr rxCallback
     s->port.baudRate = baudRate;
     s->port.options = options;
 
-    uartReconfigure(s);
+    if (!uartReconfigure(s)) {
+        uartDevice_t *uart = uartFindDevice(s);
+        if (uart) {
+            RCC_ClockCmd(uart->rcc, DISABLE);
+        }
+        return NULL;
+    }
 
     return (serialPort_t *)s;
 }
@@ -530,22 +543,34 @@ serialPort_t *uartOpen(UART_TypeDef *USARTx, serialReceiveCallbackPtr rxCallback
 void uartSetBaudRate(serialPort_t *instance, uint32_t baudRate)
 {
     uartPort_t *uartPort = (uartPort_t *)instance;
+    const uint32_t prevBaudRate = uartPort->port.baudRate;
     uartPort->port.baudRate = baudRate;
-    uartReconfigure(uartPort);
+    if (!uartReconfigure(uartPort)) {
+        uartPort->port.baudRate = prevBaudRate;
+        (void)uartReconfigure(uartPort);
+    }
 }
 
 void uartSetMode(serialPort_t *instance, portMode_t mode)
 {
     uartPort_t *uartPort = (uartPort_t *)instance;
+    const portMode_t prevMode = uartPort->port.mode;
     uartPort->port.mode = mode;
-    uartReconfigure(uartPort);
+    if (!uartReconfigure(uartPort)) {
+        uartPort->port.mode = prevMode;
+        (void)uartReconfigure(uartPort);
+    }
 }
 
 void uartSetOptions(serialPort_t *instance, portOptions_t options)
 {
     uartPort_t *uartPort = (uartPort_t *)instance;
+    const portOptions_t prevOptions = uartPort->port.options;
     uartPort->port.options = options;
-    uartReconfigure(uartPort);
+    if (!uartReconfigure(uartPort)) {
+        uartPort->port.options = prevOptions;
+        (void)uartReconfigure(uartPort);
+    }
 }
 
 uint32_t uartTotalRxBytesWaiting(const serialPort_t *instance)

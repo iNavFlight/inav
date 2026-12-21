@@ -39,13 +39,16 @@ static int cdc_acm_class_interface_request_handler(uint8_t busid, struct usb_set
             /*                                        4 - Space                            */
             /* 6      | bDataBits  |   1   | Number Data bits (5, 6, 7, 8 or 16).          */
             /*******************************************************************************/
-            memcpy(&line_coding, *data, setup->wLength);
+            if ((*data == NULL) || (setup->wLength < sizeof(struct cdc_line_coding))) {
+                return -1;
+            }
+            memcpy(&line_coding, *data, sizeof(struct cdc_line_coding));
             USB_LOG_DBG("Set intf:%d linecoding <%d %d %s %s>\r\n",
                         intf_num,
                         (unsigned int)line_coding.dwDTERate,
                         line_coding.bDataBits,
-                        parity_name[line_coding.bParityType],
-                        stop_name[line_coding.bCharFormat]);
+                        (line_coding.bParityType < 5U) ? parity_name[line_coding.bParityType] : "?",
+                        (line_coding.bCharFormat < 3U) ? stop_name[line_coding.bCharFormat] : "?");
 
             usbd_cdc_acm_set_line_coding(busid, intf_num, &line_coding);
             break;

@@ -33,14 +33,10 @@
 
 #include "io/serial.h"
 #include "drivers/serial_usb_vcp.h"
-
-void usbCdcAcmInit(uint8_t busid, uintptr_t regBase);
-void usbCdcAcmWriteBuffer(const uint8_t *data, uint32_t count);
-bool usbCdcAcmGetTxFlag(void);
-bool usbCdcAcmIsConnected(void);
+#include "drivers/usb_cdc_acm_um324xf.h"
 
 static vcpPort_t vcpPort;
-static uint32_t vcpBaudRate;
+static uint32_t vcpBaudRate = 115200;
 
 #define RINGBUFFER_SIZE 2048
 
@@ -155,7 +151,10 @@ static void usbVcpEndWrite(serialPort_t *instance)
 static uint32_t usbTxBytesFree(const serialPort_t *instance)
 {
     UNUSED(instance);
-    return usbCdcAcmGetTxFlag() ? 0 : RINGBUFFER_SIZE;
+    if (!usbCdcAcmIsConnected() || usbCdcAcmGetTxFlag()) {
+        return 0;
+    }
+    return RINGBUFFER_SIZE;
 }
 
 static const struct serialPortVTable usbVTable[] = {
@@ -218,12 +217,25 @@ serialPort_t *usbVcpOpen(void)
 uint32_t usbVcpGetBaudRate(serialPort_t *instance)
 {
     UNUSED(instance);
-    return vcpBaudRate;
+    const uint32_t hostBaudRate = usbCdcAcmGetBaudRate();
+    return hostBaudRate ? hostBaudRate : vcpBaudRate;
 }
 
 portOptions_t usbVcpGetLineCoding(void)
 {
-    return 0;
+    portOptions_t options = SERIAL_NOT_INVERTED;
+
+    // CDC bCharFormat: 0 = 1 stop bit, 2 = 2 stop bits (1.5 not supported in INAV)
+    if (usbCdcAcmGetStopBits() == 2) {
+        options |= SERIAL_STOPBITS_2;
+    }
+
+    // CDC bParityType: 0 = none, 2 = even (odd/mark/space not supported in INAV)
+    if (usbCdcAcmGetParity() == 2) {
+        options |= SERIAL_PARITY_EVEN;
+    }
+
+    return options;
 }
 
 #endif // USE_VCP
