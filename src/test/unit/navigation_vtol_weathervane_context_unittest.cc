@@ -55,7 +55,7 @@ TEST(VtolWvContext, HomeSafeHomeRthStagesShareOwner)
 
 TEST(VtolWvContext, NavigationExitsAndForcedLandingCannotKeepMissionWindHeading)
 {
-    for (auto state : {NAV_STATE_IDLE, NAV_STATE_ALTHOLD_INITIALIZE, NAV_STATE_ALTHOLD_IN_PROGRESS,
+    for (auto state : {NAV_STATE_IDLE,
             NAV_STATE_EMERGENCY_LANDING_INITIALIZE, NAV_STATE_EMERGENCY_LANDING_IN_PROGRESS,
             NAV_STATE_COURSE_HOLD_INITIALIZE, NAV_STATE_CRUISE_INITIALIZE, NAV_STATE_MIXERAT_ABORT,
             NAV_STATE_RTH_FINISHING, NAV_STATE_RTH_FINISHED, NAV_STATE_SEND_TO_INITALIZE}) {
@@ -63,6 +63,26 @@ TEST(VtolWvContext, NavigationExitsAndForcedLandingCannotKeepMissionWindHeading)
         EXPECT_TRUE(navVtolWeathervaneOwnerBoundary(NAV_VTOL_MIXERAT_MODE_WAYPOINT, state, false));
     }
     EXPECT_EQ(navVtolWeathervaneOwnerForState(NAV_STATE_WAYPOINT_RTH_LAND, true), NAV_VTOL_MIXERAT_MODE_NONE);
+}
+
+TEST(VtolWvContext, AltitudeOnlyIsSeparateFromPosholdAndTransitions)
+{
+    for (auto state : {NAV_STATE_ALTHOLD_INITIALIZE, NAV_STATE_ALTHOLD_IN_PROGRESS}) {
+        EXPECT_EQ(navVtolWeathervaneOwnerForState(state, false), NAV_VTOL_MIXERAT_MODE_ALTHOLD);
+        EXPECT_TRUE(navVtolWeathervaneOwnerBoundary(NAV_VTOL_MIXERAT_MODE_POSHOLD, state, false));
+        EXPECT_FALSE(navVtolWeathervaneOwnerBoundary(NAV_VTOL_MIXERAT_MODE_ALTHOLD, state, false));
+    }
+    EXPECT_EQ(navVtolWeathervaneOwnerForState(NAV_STATE_MIXERAT_IN_PROGRESS, false), NAV_VTOL_MIXERAT_MODE_NONE);
+}
+
+TEST(VtolWvContext, ForcedRthAllowsSamplingNotForcedLandingOrOldMission)
+{
+    for (bool failsafe : {true, false}) {
+        EXPECT_TRUE(navVtolWindSamplingAllowed(failsafe, !failsafe, NAV_VTOL_MIXERAT_MODE_RTH, false));
+        EXPECT_FALSE(navVtolWindSamplingAllowed(failsafe, !failsafe, NAV_VTOL_MIXERAT_MODE_RTH, true));
+        EXPECT_FALSE(navVtolWindSamplingAllowed(failsafe, !failsafe, NAV_VTOL_MIXERAT_MODE_WAYPOINT, false));
+        EXPECT_FALSE(navVtolWindSamplingAllowed(failsafe, !failsafe, NAV_VTOL_MIXERAT_MODE_ALTHOLD, false));
+    }
 }
 
 TEST(VtolWvContext, TransitionPreservesProcedureButActualModeChangeDoesNot)

@@ -62,6 +62,24 @@ TEST(NavigationVtolMissionLogicTest, NormalRthLandingDoesNotBlockMissionFwButSaf
     }
 }
 
+TEST(NavigationVtolMissionLogicTest, FailedDepartureCannotStartAnUnboundedRthRetryLoop)
+{
+    for (bool forced : {false, true}) {
+        EXPECT_EQ(navVtolFinishRthInMc(true, forced, false, true), forced);
+        EXPECT_FALSE(navVtolFinishRthInMc(false, forced, false, true));
+        EXPECT_FALSE(navVtolFinishRthInMc(true, forced, true, false));
+        for (bool fromRth : {false, true}) {
+            bool selected = navVtolFinishRthInMc(fromRth, forced, true, true);
+            for (int i = 0; i < 10; i++) {
+                selected = navVtolRthLandingMcSelectionRetained(selected, true, true, NAV_VTOL_MIXERAT_MODE_NONE);
+                EXPECT_FALSE(navVtolAutomaticFwTransitionAllowed(false, selected, NAV_VTOL_MIXERAT_MODE_RTH));
+            }
+            selected = navVtolRthLandingMcSelectionRetained(selected, true, false, NAV_VTOL_MIXERAT_MODE_POSHOLD);
+            EXPECT_TRUE(navVtolAutomaticFwTransitionAllowed(false, selected, NAV_VTOL_MIXERAT_MODE_RTH));
+        }
+    }
+}
+
 TEST(NavigationVtolMissionLogicTest, RthProcedureKeepsContextDuringTransitionAndRetry)
 {
     EXPECT_TRUE(navVtolRthProcedureActive(true, NAV_VTOL_MIXERAT_MODE_NONE));
@@ -542,12 +560,16 @@ TEST(NavigationVtolMissionLogicTest, RejectedModeChangeCannotAbortCurrentProcedu
 
 TEST(NavigationVtolMissionLogicTest, ManualExitKeepsExistingFsmAbortPath)
 {
-    // IDLE/ALTHOLD use their existing FSM entry/abort handlers, not a synthetic
-    // navigation-mode preemption. Do not change that path during capture/fade.
+    // IDLE uses its existing FSM abort. ALTHOLD is a distinct takeover only
+    // while NAV owns the transition, not during a manual transition.
     for (const auto owner : {NAV_VTOL_MIXERAT_MODE_NONE, NAV_VTOL_MIXERAT_MODE_RTH,
             NAV_VTOL_MIXERAT_MODE_WAYPOINT}) {
         EXPECT_FALSE(navVtolMixerATModeRequestShouldPreempt(
             true, owner, NAV_VTOL_MIXERAT_MODE_NONE, true));
+        if (owner != NAV_VTOL_MIXERAT_MODE_NONE) {
+            EXPECT_TRUE(navVtolMixerATModeRequestShouldPreempt(true, owner, NAV_VTOL_MIXERAT_MODE_ALTHOLD, true));
+            EXPECT_FALSE(navVtolMixerATModeRequestShouldPreempt(true, owner, owner, true));
+        }
     }
 }
 
