@@ -115,7 +115,7 @@ protected:
 
     float sample() {
         fakeMillis += 101;
-        pitotUpdate();
+        pitotUpdate(micros());
         return getAirspeedEstimate();
     }
 
@@ -145,14 +145,14 @@ TEST_F(VirtualPitotValidity, NotValidWithoutWindEstimate) {
 
 TEST_F(VirtualPitotValidity, DegradedAirspeedDoesNotSatisfyTransitionAccuracyRequirement) {
     windValid = false;
-    pitotUpdate();
+    pitotUpdate(micros());
     EXPECT_TRUE(pitotIsValidForAirspeed(false));
     EXPECT_FALSE(pitotIsValidForAirspeed(true));
 
     windValid = true;
     EXPECT_TRUE(airspeedValid());
     gpsSol.flags.validVelNE = false;
-    pitotUpdate();
+    pitotUpdate(micros());
     EXPECT_FALSE(pitotIsValidForAirspeed(false));
     EXPECT_FALSE(pitotIsValidForAirspeed(true));
 }
@@ -250,13 +250,13 @@ TEST_F(VirtualPitotValidity, CachedValueStaysInPhysicalFrameAcrossHotSwitch) {
     ENABLE_STATE(TAILSITTER);
     imuUpdateTailSitter();
     fakeMillis += 20;
-    pitotUpdate();
+    pitotUpdate(micros());
     EXPECT_NEAR(getAirspeedEstimate(), 1500, 0.1f);
     EXPECT_NEAR(sample(), 1500, 0.1f);
     DISABLE_STATE(TAILSITTER);
     imuUpdateTailSitter();
     fakeMillis += 20;
-    pitotUpdate();
+    pitotUpdate(micros());
     EXPECT_NEAR(getAirspeedEstimate(), 1500, 0.1f);
     EXPECT_NEAR(sample(), 1500, 0.1f);
 }
@@ -340,15 +340,15 @@ TEST_F(VirtualPitotValidity, ExplicitTimerModeInBothDirectionsIgnoresAirspeed) {
 TEST_F(VirtualPitotValidity, VirtualAirspeedCacheRefreshesAcrossClockWrap) {
     setPhysicalVelocity(1500, 200, 80);
     fakeMillis = UINT32_MAX - 50;
-    pitotUpdate();
+    pitotUpdate(micros());
     EXPECT_FLOAT_EQ(getAirspeedEstimate(), 1500);
     setPhysicalVelocity(1200, 200, 80);
     ENABLE_STATE(TAILSITTER);
     imuUpdateTailSitter();
     fakeMillis = 30;
-    pitotUpdate();
+    pitotUpdate(micros());
     EXPECT_FLOAT_EQ(getAirspeedEstimate(), 1500);
     fakeMillis = 60;
-    pitotUpdate();
+    pitotUpdate(micros());
     EXPECT_NEAR(getAirspeedEstimate(), 1200, 0.1f);
 }
