@@ -113,16 +113,20 @@ TEST(NavigationVtolMissionLogicTest, HomeResetRemainsBlockedThroughoutNavigation
     EXPECT_FALSE(navVtolTransitionBlocksHomeReset(NAV_VTOL_MIXERAT_MODE_EMERGENCY_LANDING));
 }
 
-TEST(NavigationVtolMissionLogicTest, RthTransitionWaitsThroughBriefPositionLossButNotSensorFailure)
+TEST(NavigationVtolMissionLogicTest, DeparturesKeepPositionGracePeriodButAbortOnSensorFailure)
 {
-    EXPECT_FALSE(navVtolRthTransitionHasSensorFailure(NAV_VTOL_MIXERAT_MODE_RTH, true, false));
-    EXPECT_TRUE(navVtolRthTransitionHasSensorFailure(NAV_VTOL_MIXERAT_MODE_RTH, true, true));
-    EXPECT_TRUE(navVtolRthTransitionHasSensorFailure(NAV_VTOL_MIXERAT_MODE_RTH, false, false));
-    EXPECT_TRUE(navVtolRthTransitionHasSensorFailure(NAV_VTOL_MIXERAT_MODE_RTH, false, true));
-    // Do not impose RTH's failure policy on a different transition owner.
+    for (const auto owner : {NAV_VTOL_MIXERAT_MODE_RTH, NAV_VTOL_MIXERAT_MODE_WAYPOINT}) {
+        EXPECT_FALSE(navVtolTransitionHasSensorFailure(owner, true, true, true, false));
+        EXPECT_TRUE(navVtolTransitionHasSensorFailure(owner, true, true, true, true));
+        EXPECT_TRUE(navVtolTransitionHasSensorFailure(owner, true, false, true, false));
+        EXPECT_TRUE(navVtolTransitionHasSensorFailure(owner, true, true, false, false));
+    }
+    // Preserve the existing RTH checks during an inbound transition.
+    EXPECT_TRUE(navVtolTransitionHasSensorFailure(NAV_VTOL_MIXERAT_MODE_RTH, false, true, true, true));
+    EXPECT_TRUE(navVtolTransitionHasSensorFailure(NAV_VTOL_MIXERAT_MODE_RTH, false, false, true, false));
     for (const auto owner : {NAV_VTOL_MIXERAT_MODE_NONE, NAV_VTOL_MIXERAT_MODE_WAYPOINT,
             NAV_VTOL_MIXERAT_MODE_LAND}) {
-        EXPECT_FALSE(navVtolRthTransitionHasSensorFailure(owner, false, true));
+        EXPECT_FALSE(navVtolTransitionHasSensorFailure(owner, false, false, false, true));
     }
 }
 

@@ -1083,6 +1083,7 @@ For either direction, a successful transition requested by an ordinary `WAYPOINT
 
 - Waypoint acceptance is recorded when the transition starts. At that moment the normal horizontal waypoint test, `nav_wp_enforce_altitude`, and the mission transition minimum altitude must already allow the transition.
 - Once recorded, temporary altitude movement during the transition does not cancel that acceptance. The next waypoint takes responsibility for the following altitude target.
+- The last accepted waypoint finishes the selected mission, even when the transition still displays ALTHOLD. A retry must pass the minimum altitude check again.
 - The waypoint advances after the requested target profile is reached. Motor and servo outputs may still be completing their configured smooth movement.
 - It applies to ordinary `WAYPOINT` actions in both MC -> FW and FW -> MC directions.
 - `HOLD_TIME` and `LAND` actions always keep their requested behavior.
@@ -1181,9 +1182,25 @@ action. Ignored switch requests do not cancel it. A missed retry or exhausted
 budget uses `nav_vtol_transition_fail_action_mc_to_fw`. RTH fallback in MC
 inhibits further automatic departures for this return, not for the next one.
 Forced RTH does not hand a failed MC departure to an absent pilot via IDLE or
-POSH; it continues in MC unless emergency landing was selected. Loss of heading
-or a position timeout in RTH retains the emergency-landing path. Failsafe RTH
+POSH. It continues in MC unless emergency landing was selected. Failsafe RTH
 can observe wind and align, but **never** initiates experimental XY release.
+
+Before a new acceleration run, both wind recovery and the heading scan check
+the current departure conditions again.
+
+- A mission below `nav_vtol_mission_transition_min_altitude_cm` uses the configured
+  MC → FW failure action. Zero disables this minimum. The controller does not
+  chase the original waypoint to regain altitude.
+- RTH within three FW loiter radii of Home or SafeHome continues in MC. This
+  check also applies after alignment before the first acceleration.
+- During MC departure, loss of heading or altitude, or expiry of the configured
+  position timeout, triggers emergency landing. A brief position dropout
+  delays a retry while navigation waits for a usable estimate.
+
+After an unsuccessful MC → FW procedure, holding the same WP or RTH switch
+does not restart the procedure or cancel the selected IDLE, POSH or emergency
+landing action. A forced RTH also respects the selected emergency landing.
+Releasing the switch and selecting RTH again starts a new request.
 
 ## 4. Adding VTOL stabilisation
 

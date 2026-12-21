@@ -401,10 +401,19 @@ typedef enum {
     NAV_MISSION_VTOL_TRANSITION_REJECT,
 } navMissionVtolTransitionDisposition_e;
 
+typedef enum {
+    DEPARTURE_REQUEST_NONE,
+    DEPARTURE_REQUEST_FORCED_RTH,
+    DEPARTURE_REQUEST_RTH,
+    DEPARTURE_REQUEST_WP,
+} vtolDepartureRequest_e;
+
 static navigationFSMState_t navMixerATPendingState = NAV_STATE_IDLE;
 static mixerProfileATRequest_e navMixerATRequestOverride = MIXERAT_REQUEST_NONE;
 static bool navVtolFwToMcProtectionLatched;
 static bool navRthLandingMcSelected;
+// The selector can stay asserted after the transition and its owner are gone.
+static vtolDepartureRequest_e failedDepartureRequest;
 static navMixerATMissionTransition_t navMixerATMissionTransition;
 static navMixerATMissionCapture_t navMixerATMissionCapture;
 static navMixerATRthCapture_t navMixerATRthCapture;
@@ -1477,7 +1486,7 @@ static const navigationFSMStateDescriptor_t navFSM[NAV_STATE_COUNT] = {
 
 static navigationFSMStateFlags_t navGetStateFlags(navigationFSMState_t state)
 {
-    navigationFSMStateFlags_t stateFlags = navFSM[state].stateFlags;
+    navigationFSMStateFlags_t fsmFlags = navFSM[state].stateFlags;
 #ifdef USE_AUTO_TRANSITION
     const bool mixerATState = (state == NAV_STATE_MIXERAT_INITIALIZE || state == NAV_STATE_MIXERAT_IN_PROGRESS);
 
@@ -1485,19 +1494,19 @@ static navigationFSMStateFlags_t navGetStateFlags(navigationFSMState_t state)
         navMixerATRthCapture.stage != NAV_MIXERAT_RTH_CAPTURE_IDLE) {
         // Let altitude protection recognize braking/alignment as a hold. NAV
         // still owns XY, so the generic POSH capture cannot replace its target.
-        stateFlags |= NAV_CTL_HOLD;
+        fsmFlags |= NAV_CTL_HOLD;
     }
 
     if (mixerATState && STATE(MULTIROTOR) && isTransitionRetryToFixedWingRequest(navMixerATMissionTransition.request)) {
         // XY belongs to braking/alignment only, never to the acceleration run.
         if (navMixerATMissionTransition.departure.stage != VTOL_DEPARTURE_IDLE) {
-            stateFlags |= NAV_CTL_POS | NAV_RC_YAW;
+            fsmFlags |= NAV_CTL_POS | NAV_RC_YAW;
         }
-        stateFlags |= NAV_CTL_YAW | NAV_REQUIRE_MAGHOLD;
+        fsmFlags |= NAV_CTL_YAW | NAV_REQUIRE_MAGHOLD;
     }
 #endif
 
-    return stateFlags;
+    return fsmFlags;
 }
 
 flightModeFlags_e navGetMappedFlightModes(navigationFSMState_t state)
@@ -1975,6 +1984,11 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_RTH_TRACKBACK(navigatio
     return NAV_FSM_EVENT_NONE;
 }
 
+static bool isRthDepartureFarEnough(void)
+{
+    return calculateDistanceToDestination(&posControl.rthState.homePosition.pos) > navConfig()->fw.loiter_radius * 3U;
+}
+
 static navigationFSMEvent_t navOnEnteringState_NAV_STATE_RTH_HEAD_HOME(navigationFSMState_t previousState)
 {
     UNUSED(previousState);
@@ -2017,7 +2031,7 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_RTH_HEAD_HOME(navigatio
     if (allowRthMcToFwTransition &&
         !mixerATIsActive() &&
         checkMixerATRequired(MIXERAT_REQUEST_RTH) &&
-        (calculateDistanceToDestination(&posControl.rthState.homePosition.pos) > (navConfig()->fw.loiter_radius * 3))) {
+        posControl.flags.estPosStatus >= EST_USABLE && isRthDepartureFarEnough()) {
         return NAV_FSM_EVENT_SWITCH_TO_MIXERAT;
     }
 
@@ -2476,6 +2490,13 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_WAYPOINT_INITIALIZE(nav
     return NAV_FSM_EVENT_SUCCESS;   // will switch to NAV_STATE_WAYPOINT_PRE_ACTION
 }
 
+static bool isActiveMissionWaypointValid(void)
+{
+    const int16_t end = posControl.startWpIndex + posControl.waypointCount;
+    return posControl.startWpIndex >= 0 && posControl.activeWaypointIndex >= posControl.startWpIndex &&
+        posControl.activeWaypointIndex < end && end <= NAV_MAX_WAYPOINTS;
+}
+
 static navigationFSMEvent_t nextForNonGeoStates(void)
 {
     /* simple helper for non-geographical states that just set other data */
@@ -2516,17 +2537,21 @@ static uint16_t missionVTOLTransitionAltitudeToleranceCm(void)
            NAV_MIXERAT_MISSION_TRANSITION_ALTITUDE_FALLBACK_TOLERANCE_CM;
 }
 
-static bool missionVTOLTransitionPointReady(const bool transitionToFixedWing, const uint16_t transitionMinAltitude)
+static bool missionTransitionAltitudeAllowed(void)
 {
-    if (!isWaypointReached(&posControl.activeWaypoint.pos, &posControl.activeWaypoint.bearing)) {
+    const uint16_t minimum = navConfig()->general.vtol_mission_transition_min_altitude;
+    return !minimum || (posControl.flags.estAltStatus >= EST_USABLE &&
+        navGetCurrentActualPositionAndVelocity()->pos.z >= minimum);
+}
+
+static bool missionVTOLTransitionPointReady(const bool transitionToFixedWing)
+{
+    if (!isWaypointReached(&posControl.activeWaypoint.pos, &posControl.activeWaypoint.bearing) ||
+        !missionTransitionAltitudeAllowed()) {
         return false;
     }
 
     const float currentAltitude = navGetCurrentActualPositionAndVelocity()->pos.z;
-
-    if (transitionMinAltitude > 0 && currentAltitude < transitionMinAltitude) {
-        return false;
-    }
 
     if (transitionToFixedWing &&
         currentAltitude < (posControl.activeWaypoint.pos.z - missionVTOLTransitionAltitudeToleranceCm())) {
@@ -2627,23 +2652,43 @@ static bool isTransitionToMultirotorRequest(const mixerProfileATRequest_e reques
            request == MIXERAT_REQUEST_FW_TO_MC_PROTECTION;
 }
 
+static vtolDepartureRequest_e currentDepartureRequest(void)
+{
+    if (posControl.flags.forcedRTHActivated) {
+        return DEPARTURE_REQUEST_FORCED_RTH;
+    }
+    if (IS_RC_MODE_ACTIVE(BOXNAVRTH)) {
+        return DEPARTURE_REQUEST_RTH;
+    }
+    return IS_RC_MODE_ACTIVE(BOXNAVWP) ? DEPARTURE_REQUEST_WP : DEPARTURE_REQUEST_NONE;
+}
+
+static navigationFSMEvent_t continueRthInMc(void)
+{
+    navRthLandingMcSelected = true;
+    navVtolHeadingStartMcRth(&navPostSwitchHeading, ARMING_FLAG(ARMED),
+        navigationVtolMcProtectionIsVtolMcMode(), posControl.actualState.yaw, millis());
+    return NAV_FSM_EVENT_SWITCH_TO_RTH_HEAD_HOME;
+}
+
 static navigationFSMEvent_t getMcToFwTransitionFailEvent(const mixerProfileATRequest_e request)
 {
     const bool rth = request == MIXERAT_REQUEST_RTH;
     if (navConfig()->general.vtol_transition_fail_action_mc_to_fw == NAV_VTOL_TRANSITION_FAIL_ACTION_MC_TO_FW_EMERGENCY_LANDING) {
+        failedDepartureRequest = currentDepartureRequest();
         return NAV_FSM_EVENT_SWITCH_TO_EMERGENCY_LANDING;
     }
     if (navVtolFinishRthInMc(rth, FLIGHT_MODE(FAILSAFE_MODE) || posControl.flags.forcedRTHActivated,
             navConfig()->general.vtol_transition_fail_action_mc_to_fw == NAV_VTOL_TRANSITION_FAIL_ACTION_MC_TO_FW_RTH,
             STATE(MULTIROTOR))) {
         // Otherwise HEAD_HOME would immediately start another departure at long range.
-        navRthLandingMcSelected = true;
         if (rth) {
-            navVtolHeadingStartMcRth(&navPostSwitchHeading, ARMING_FLAG(ARMED),
-                navigationVtolMcProtectionIsVtolMcMode(), posControl.actualState.yaw, millis());
+            return continueRthInMc();
         }
-        return rth ? NAV_FSM_EVENT_SWITCH_TO_RTH_HEAD_HOME : NAV_FSM_EVENT_SWITCH_TO_RTH;
+        navRthLandingMcSelected = true;
+        return NAV_FSM_EVENT_SWITCH_TO_RTH;
     }
+    failedDepartureRequest = currentDepartureRequest();
     switch ((navVtolTransitionFailActionMcToFw_e)navConfig()->general.vtol_transition_fail_action_mc_to_fw) {
     case NAV_VTOL_TRANSITION_FAIL_ACTION_MC_TO_FW_POSH:
         return NAV_FSM_EVENT_SWITCH_TO_POSHOLD_3D;
@@ -3578,6 +3623,10 @@ static navMixerATRetryScanResult_e updateMissionTransitionRetryScan(void)
         return NAV_MIXERAT_RETRY_SCAN_FAILED;
     }
 
+    if (posControl.flags.estPosStatus < EST_USABLE) {
+        return NAV_MIXERAT_RETRY_SCAN_IN_PROGRESS;
+    }
+
     const int32_t headingError = ABS(wrap_18000(navMixerATMissionTransition.retryTargetHeading - posControl.actualState.yaw));
     const bool headingReached = headingError <= NAV_MIXERAT_RETRY_HEADING_TOL_CD;
     const bool stepTimedOut = (nowMs - navMixerATMissionTransition.retryStepStartTimeMs) >= NAV_MIXERAT_RETRY_HEADING_STEP_TIMEOUT_MS;
@@ -3671,8 +3720,6 @@ static navMissionVtolTransitionDisposition_e prepareMissionVTOLTransition(const 
         return NAV_MISSION_VTOL_TRANSITION_CONTINUE;
     }
 
-    const uint16_t transitionMinAltitude = navConfig()->general.vtol_mission_transition_min_altitude;
-
     const navMissionVtolTransitionPrecondition_e precondition = navMissionVtolTransitionPreconditionDisposition(
         ARMING_FLAG(ARMED),
         FLIGHT_MODE(FAILSAFE_MODE),
@@ -3691,7 +3738,7 @@ static navMissionVtolTransitionDisposition_e prepareMissionVTOLTransition(const 
         return NAV_MISSION_VTOL_TRANSITION_REJECT;
     }
 
-    if (!missionVTOLTransitionPointReady(transitionToFixedWing, transitionMinAltitude)) {
+    if (!missionVTOLTransitionPointReady(transitionToFixedWing)) {
         return NAV_MISSION_VTOL_TRANSITION_WAIT;
     }
 
@@ -3832,6 +3879,10 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_WAYPOINT_PRE_ACTION(nav
 {
     /* A helper function to do waypoint-specific action */
     UNUSED(previousState);
+
+    if (!isActiveMissionWaypointValid()) {
+        return NAV_FSM_EVENT_SWITCH_TO_EMERGENCY_LANDING;
+    }
 
     switch ((navWaypointActions_e)posControl.waypointList[posControl.activeWaypointIndex].action) {
         case NAV_WP_ACTION_HOLD_TIME:
@@ -4368,11 +4419,11 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_MIXERAT_IN_PROGRESS(nav
         return NAV_FSM_EVENT_SWITCH_TO_IDLE;
     }
 
-    // Keep brief position-estimate losses inside RTH, but retain its normal
-    // timeout/heading-failure escape rather than leaving a transition orphaned.
-    if (navVtolRthTransitionHasSensorFailure(
-            navMixerATOwnerMode(),
-            posControl.flags.estHeadingStatus != EST_NONE,
+    // The departure budget must not mask a navigation failure. Preserve the
+    // normal position grace period, including during a heading scan.
+    const bool departing = STATE(MULTIROTOR) && isTransitionRetryToFixedWingRequest(required_action);
+    if (navVtolTransitionHasSensorFailure(navMixerATOwnerMode(), departing,
+            posControl.flags.estHeadingStatus != EST_NONE, posControl.flags.estAltStatus != EST_NONE,
             checkForPositionSensorTimeout())) {
         mixerATUpdateState(MIXERAT_REQUEST_ABORT);
         navMixerATRequestOverride = MIXERAT_REQUEST_NONE;
@@ -4383,9 +4434,20 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_MIXERAT_IN_PROGRESS(nav
     if (windDepartureActive() || navMixerATMissionTransition.retryStage != NAV_MIXERAT_RETRY_STAGE_IDLE) {
         const navMixerATRetryScanResult_e retryResult = windDepartureActive() ?
             updateWindDeparture() : updateMissionTransitionRetryScan();
-        if (retryResult == NAV_MIXERAT_RETRY_SCAN_FAILED) {
+        if (retryResult == NAV_MIXERAT_RETRY_SCAN_IN_PROGRESS) {
+            updateMissionTransitionGuidance();
+            return NAV_FSM_EVENT_NONE;
+        }
+        // Waypoint acceptance survives the first run. Authorization to start
+        // another run depends on the current altitude after braking or scanning.
+        const bool belowMinimum = required_action == MIXERAT_REQUEST_MISSION_TO_FW && !missionTransitionAltitudeAllowed();
+        // A return that has reached the MC approach area no longer needs FW.
+        // This also covers alignment before the first RTH acceleration.
+        const bool nearHome = required_action == MIXERAT_REQUEST_RTH && STATE(MULTIROTOR) &&
+            posControl.flags.estPosStatus >= EST_USABLE && !isRthDepartureFarEnough();
+        if (retryResult == NAV_MIXERAT_RETRY_SCAN_FAILED || belowMinimum || nearHome) {
             navMixerATRthCapture.drift = (vtolWvDrift_t){0};
-            const navigationFSMEvent_t nextEvent = getTransitionFailEvent(required_action);
+            const navigationFSMEvent_t nextEvent = nearHome ? continueRthInMc() : getTransitionFailEvent(required_action);
             resetPositionController();
             resetAltitudeController(false);     // Make sure surface tracking is not enabled uses global altitude, not AGL
             mixerATUpdateState(MIXERAT_REQUEST_ABORT);
@@ -4395,10 +4457,6 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_MIXERAT_IN_PROGRESS(nav
                 setupAltitudeController();
             }
             return nextEvent;
-        }
-        if (retryResult == NAV_MIXERAT_RETRY_SCAN_IN_PROGRESS) {
-            updateMissionTransitionGuidance();
-            return NAV_FSM_EVENT_NONE;
         }
         // A zero-duration transition can complete on this very call. Process
         // its result through the same completion path as the first attempt.
@@ -5057,6 +5115,7 @@ static void navProcessFSMEvents(navigationFSMEvent_t injectedEvent)
 #ifdef USE_AUTO_TRANSITION
     if (!ARMING_FLAG(ARMED)) {
         navRthLandingMcSelected = false;
+        failedDepartureRequest = DEPARTURE_REQUEST_NONE;
         navTransitionWind.valid = false;
     }
     if (!ARMING_FLAG(ARMED) || !STATE(MULTIROTOR)) {
@@ -6803,8 +6862,12 @@ static void calculateAndSetActiveWaypoint(const navWaypoint_t * waypoint)
 /* Checks if active waypoint is last in mission */
 bool isLastMissionWaypoint(void)
 {
-    return FLIGHT_MODE(NAV_WP_MODE) && (posControl.activeWaypointIndex >= (posControl.startWpIndex + posControl.waypointCount - 1) ||
-            (posControl.waypointList[posControl.activeWaypointIndex].flag == NAV_WP_FLAG_LAST));
+    // MIXERAT can advance the mission in the same FSM pass, before the flight
+    // modes have been mapped back from ALTHOLD to WP.
+    return (navFSM[posControl.navState].stateFlags & NAV_AUTO_WP) &&
+        (!isActiveMissionWaypointValid() ||
+         posControl.activeWaypointIndex + 1 == posControl.startWpIndex + posControl.waypointCount ||
+         posControl.waypointList[posControl.activeWaypointIndex].flag == NAV_WP_FLAG_LAST);
 }
 
 /* Checks if Nav hold position is active */
@@ -7399,6 +7462,32 @@ static navigationFSMEvent_t selectNavEventFromBoxModeInput(void)
             return NAV_FSM_EVENT_SWITCH_TO_EMERGENCY_LANDING;
         }
 
+#ifdef USE_AUTO_TRANSITION
+        // A held switch (including WP's RTH fallback) must not restart a failed
+        // departure. Keep processing timeouts so emergency descent can finish.
+        if (failedDepartureRequest != DEPARTURE_REQUEST_NONE) {
+            bool overridden = posControl.flags.forcedLandingActivated;
+#ifdef USE_GEOZONE
+            overridden |= posControl.flags.sendToActive || posControl.flags.forcedPosholdActive;
+#endif
+            if (!overridden && failedDepartureRequest == currentDepartureRequest()) {
+                if (navigationIsExecutingAnEmergencyLanding() || posControl.navState == NAV_STATE_IDLE) {
+                    return NAV_FSM_EVENT_NONE;
+                }
+                if (posControl.navState == NAV_STATE_POSHOLD_3D_IN_PROGRESS) {
+                    if (IS_RC_MODE_ACTIVE(BOXMANUAL)) {
+                        return NAV_FSM_EVENT_SWITCH_TO_IDLE;
+                    }
+                    if (!canActivateAltHold || posControl.flags.estHeadingStatus == EST_NONE || checkForPositionSensorTimeout()) {
+                        return NAV_FSM_EVENT_SWITCH_TO_EMERGENCY_LANDING;
+                    }
+                    return NAV_FSM_EVENT_NONE;
+                }
+            }
+            failedDepartureRequest = DEPARTURE_REQUEST_NONE;
+        }
+#endif
+
         /* Keep Emergency landing mode active once triggered.
          * If caused by sensor failure - landing auto cancelled if sensors working again or when WP and RTH deselected or if Althold selected.
          * If caused by RTH Sanity Checking - landing cancelled if RTH deselected.
@@ -7991,6 +8080,7 @@ void navigationInit(void)
     navMixerATRequestOverride = MIXERAT_REQUEST_NONE;
     navVtolFwToMcProtectionLatched = false;
     navRthLandingMcSelected = false;
+    failedDepartureRequest = DEPARTURE_REQUEST_NONE;
     clearMissionVTOLTransitionState();
 #endif
 
@@ -8184,6 +8274,9 @@ void abortForcedRTH(void)
     // Disable failsafe RTH and make sure we back out of navigation mode to IDLE
     // If any navigation mode was active prior to RTH it will be re-enabled with next RX update
     posControl.flags.forcedRTHActivated = false;
+#ifdef USE_AUTO_TRANSITION
+    failedDepartureRequest = DEPARTURE_REQUEST_NONE;
+#endif
 #ifdef USE_SAFE_HOME
     checkSafeHomeState(false);
 #endif
