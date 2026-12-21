@@ -62,6 +62,7 @@ bool pidInitFilters(void) { return true; }
 void pidResetErrorAccumulators(void) {}
 void schedulePidGainsUpdate(void) {}
 void navigationUsePIDs(void) {}
+void navigationReinitializeAltitudeHold(void) {}
 uint8_t getMotorCount(void) { return 5; }
 void servoMixerSetCarryoverOnNextLoad(bool enabled) { servoCarryover = enabled; }
 int32_t servoMixerGetVtolTransitionDebug(uint8_t) { return 0; }
