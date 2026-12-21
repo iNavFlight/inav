@@ -56,6 +56,9 @@ typedef struct {
     float north, east;
     bool pending, active, spent;
     uint8_t heightSource;
+    bool measured;
+    int16_t directionCd;
+    uint32_t measuredMs;
 } vtolWvDrift_t;
 
 typedef struct {
@@ -145,8 +148,8 @@ static inline bool vtolWvSampleUsable(const vtolWvSample_t *in)
         isfinite(in->slope[0]) && isfinite(in->slope[1]);
 }
 
-static inline void vtolWvObserve(vtolWvVector_t *s, const vtolWvSample_t *in, uint32_t now,
-    float minForce, float maxYawRate)
+static inline void vtolWvObserveMotion(vtolWvVector_t *s, const vtolWvSample_t *in, uint32_t now,
+    float minForce, float maxYawRate, bool drifting)
 {
     const uint32_t dt = now - s->sampleMs;
     if (!vtolWvSampleUsable(in) || fabsf(in->yawRate) > maxYawRate ||
@@ -173,7 +176,7 @@ static inline void vtolWvObserve(vtolWvVector_t *s, const vtolWvSample_t *in, ui
         s->force[i] += (in->slope[i] * (gravity + in->acceleration[2]) - in->acceleration[i]) * dt;
     }
     const uint32_t window = now - s->startMs;
-    if (window < VTOL_WV_WINDOW_MS) {
+    if (window < (drifting ? VTOL_WV_WINDOW_MS / 2 : VTOL_WV_WINDOW_MS)) {
         return;
     }
     const float inv = 1.0f / window;
@@ -185,10 +188,17 @@ static inline void vtolWvObserve(vtolWvVector_t *s, const vtolWvSample_t *in, ui
         s->force[i] *= inv;
     }
     const float threshold = fmaxf(minForce, VTOL_WV_MIN_FORCE_CMSS);
-    const bool valid = vtolWvNormSquared(accel[0], accel[1]) <= VTOL_WV_MAX_ACCEL_CMSS * VTOL_WV_MAX_ACCEL_CMSS &&
+    // At level in free drift, the opposite of the CHANGE of velocity must
+    // corroborate the external force. Ground track includes residual braking.
+    const float opposing[2] = {-accel[0], -accel[1]};
+    const float accelSq = vtolWvNormSquared(accel[0], accel[1]);
+    const bool consistent = drifting ?
+        (accelSq >= threshold * threshold && vtolWvSameDirection(opposing, residual)) :
+        (accelSq <= VTOL_WV_MAX_ACCEL_CMSS * VTOL_WV_MAX_ACCEL_CMSS && vtolWvSameDirection(s->slope, residual));
+    const bool valid = consistent &&
         vtolWvNormSquared(residual[0], residual[1]) >= threshold * threshold &&
         vtolWvNormSquared(s->force[0], s->force[1]) >= threshold * threshold &&
-        vtolWvSameDirection(s->slope, residual) && vtolWvSameDirection(s->force, residual);
+        vtolWvSameDirection(s->force, residual);
     s->ready = false;
     if (valid) {
         const int16_t direction = lrintf(atan2f(residual[1], residual[0]) * (18000.0f / 3.14159265f));
@@ -200,4 +210,10 @@ static inline void vtolWvObserve(vtolWvVector_t *s, const vtolWvSample_t *in, ui
     memcpy(s->startVelocity, in->velocity, sizeof(s->startVelocity));
     memset(s->force, 0, sizeof(s->force));
     memset(s->slope, 0, sizeof(s->slope));
+}
+
+static inline void vtolWvObserve(vtolWvVector_t *s, const vtolWvSample_t *in, uint32_t now,
+    float minForce, float maxYawRate)
+{
+    vtolWvObserveMotion(s, in, now, minForce, maxYawRate, false);
 }

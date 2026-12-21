@@ -25,6 +25,7 @@ typedef struct {
     uint8_t owner; // Actual navigation procedure, not a waypoint index or RC switch position.
     bool enabled, armed, vtolMc, tailsitter;
     bool transition, captureStop, captureAlign, recovery, xyReleased;
+    bool altitudeOnly;
     bool explicitHeading, pilotYaw, pilotXy, markerXy, touchdown, estimatesValid, controlValid;
     float yawCd, inheritedHeadingCd;
     float desiredTiltDeg[2]; // Limited navigation roll/pitch in the already aligned MC frame.
@@ -110,6 +111,23 @@ static inline void vtolWvResetVector(vtolWvControlState_t *s)
     memset(&s->vector, 0, sizeof(s->vector));
 }
 
+static inline bool vtolWvRecaptureTarget(const vtolWvControlState_t *s, const vtolWvDrift_t *drift,
+    uint32_t now, int32_t reference, bool hasFwTarget, int32_t *target)
+{
+    // Prefer a new stationary observation. A short-lived drift estimate only
+    // bridges the braking/settle interval, and can never override an FW fix.
+    if (vtolWvCaptureTarget(s, now, reference, hasFwTarget, target)) {
+        return true;
+    }
+    if (!s->capturing || s->cancelled || hasFwTarget || !drift->measured || drift->active ||
+        now - drift->measuredMs > VTOL_WV_DRIFT_TIME_MS + 2 * VTOL_WV_WINDOW_MS ||
+        (s->vector.previousValid && !vtolWvDirectionsAgree(s->vector.directionCd, drift->directionCd))) {
+        return false;
+    }
+    *target = lrintf(vtolWvHeadingForWind(drift->directionCd, reference, s->tailsitter));
+    return true;
+}
+
 static inline vtolWvControlOutput_t vtolWvControlUpdate(vtolWvControlState_t *s,
     const vtolWvControlInput_t *in, uint32_t now)
 {
@@ -138,14 +156,25 @@ static inline vtolWvControlOutput_t vtolWvControlUpdate(vtolWvControlState_t *s,
     const bool valid = !in->markerXy && !in->xyReleased && in->controlValid && in->estimatesValid &&
         isfinite(in->yawCd) &&
         isfinite(in->desiredTiltDeg[0]) && isfinite(in->desiredTiltDeg[1]);
+    if (in->xyReleased && !in->markerXy && !s->cancelled && !in->transition && in->vtolMc && !in->recovery &&
+        !in->pilotXy && in->estimatesValid && in->controlValid && elapsed <= VTOL_WV_CONTROL_GAP_MS) {
+        // The release ramp and the preceding brake must not enter this window.
+        vtolWvObserveMotion(&s->vector, &in->sample, now, in->deadbandDeg * 17.12f, 15, true);
+        s->aligning = false;
+        vtolWvClearTilt(s);
+        out.status = VTOL_WV_CONTROL_OBSERVING;
+        out.ownsHeading = s->wasOwner && !in->captureStop;
+        out.commandCd = (int32_t)lrintf(s->commandCd) % 36000;
+        return out;
+    }
     if (s->cancelled || in->transition || !in->vtolMc || s->tailsitter != in->tailsitter ||
         in->captureAlign || !valid || elapsed > VTOL_WV_CONTROL_GAP_MS || in->pilotXy || in->recovery ||
         (s->capturing && !in->captureStop)) {
         vtolWvResetVector(s);
     } else {
         // A degree of compensating tilt corresponds to about 17 cm/s^2 near hover.
-        vtolWvObserve(&s->vector, &in->sample, now, in->deadbandDeg * 17.12f,
-            s->aligning ? fmaxf(15, in->rateLimit) : 15);
+        vtolWvObserveMotion(&s->vector, &in->sample, now, in->deadbandDeg * 17.12f,
+            s->aligning ? fmaxf(15, in->rateLimit) : 15, in->altitudeOnly);
         if (!s->vector.ready) {
             s->aligning = false;
         }
@@ -154,6 +183,15 @@ static inline vtolWvControlOutput_t vtolWvControlUpdate(vtolWvControlState_t *s,
         vtolWvClearTilt(s);
         s->wasOwner = false;
         out.status = VTOL_WV_CONTROL_CANCELLED;
+        return out;
+    }
+    // ALTHOLD has no navigation tilt demand. Never infer wind from the pilot's
+    // bank angle or hold an old command while the pilot flies a manoeuvre.
+    if (in->altitudeOnly && !s->vector.ready) {
+        vtolWvClearTilt(s);
+        s->wasOwner = false;
+        s->suspended = true;
+        out.status = VTOL_WV_CONTROL_OBSERVING;
         return out;
     }
     if (in->transition || !in->vtolMc || s->tailsitter != in->tailsitter) {
@@ -206,7 +244,7 @@ static inline vtolWvControlOutput_t vtolWvControlUpdate(vtolWvControlState_t *s,
     } else if (elapsed) {
         const float alpha = elapsed / (float)(VTOL_WV_CONTROL_FILTER_MS + elapsed);
         for (unsigned axis = 0; axis < 2; axis++) {
-            const float tilt = in->desiredTiltDeg[axis];
+            const float tilt = in->altitudeOnly ? 0 : in->desiredTiltDeg[axis];
             if (fabsf(tilt) <= in->deadbandDeg) {
                 s->filteredTiltDeg[axis] = 0;
             } else {
@@ -220,7 +258,7 @@ static inline vtolWvControlOutput_t vtolWvControlUpdate(vtolWvControlState_t *s,
         }
         const float roll = s->filteredTiltDeg[0];
         float rate = copysignf(fmaxf(0, fabsf(roll) - in->deadbandDeg), roll);
-        if (in->tailsitter) {
+        if (in->tailsitter && !in->altitudeOnly) {
             // Choose the nearer side from significant lateral tilt. Around the
             // ambiguous front/rear direction retain the side, not noise's sign.
             const int8_t previousSide = s->tailsitterSide;
@@ -240,7 +278,8 @@ static inline vtolWvControlOutput_t vtolWvControlUpdate(vtolWvControlState_t *s,
         if (s->vector.ready) {
             const float reference = s->aligning ? s->vectorTargetCd : s->commandCd;
             const float target = vtolWvHeadingForWind(s->vector.directionCd, reference, in->tailsitter);
-            if (!s->aligning && fabsf(vtolWvError(target, s->commandCd)) > VTOL_WV_CONTROL_MAX_LEAD_CD) {
+            if (!s->aligning && (in->altitudeOnly ||
+                    fabsf(vtolWvError(target, s->commandCd)) > VTOL_WV_CONTROL_MAX_LEAD_CD)) {
                 s->vectorTargetCd = target;
                 s->aligning = true;
             }

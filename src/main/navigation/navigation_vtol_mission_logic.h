@@ -49,6 +49,7 @@ typedef enum {
     NAV_VTOL_MIXERAT_MODE_LAND,
     NAV_VTOL_MIXERAT_MODE_POSHOLD,
     NAV_VTOL_MIXERAT_MODE_EMERGENCY_LANDING,
+    NAV_VTOL_MIXERAT_MODE_ALTHOLD,
 } navVtolMixerATMode_e;
 
 // Procedure ownership outlives mixer activity during initialization and retry.
@@ -93,6 +94,12 @@ static inline bool navVtolAutomaticFwTransitionAllowed(
 {
     return !lowSpeedProtectionLatched &&
            !(rthLandingMcSelected && requestingMode == NAV_VTOL_MIXERAT_MODE_RTH);
+}
+
+static inline bool navVtolFinishRthInMc(bool rthRequest, bool forcedRth, bool configuredRth, bool stillMc)
+{
+    // A failsafe RTH must not hand a failed departure to an absent pilot.
+    return stillMc && (configuredRth || (rthRequest && forcedRth));
 }
 
 static inline bool navVtolMixerATModeRequestIsOwned(

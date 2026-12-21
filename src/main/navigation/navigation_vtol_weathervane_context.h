@@ -29,6 +29,9 @@ static inline bool navVtolDriftSameFinalHold(navigationFSMState_t from, navigati
 static inline navVtolMixerATMode_e navVtolWeathervaneOwnerForState(navigationFSMState_t state, bool forcedLanding)
 {
     switch (state) {
+    case NAV_STATE_ALTHOLD_INITIALIZE:
+    case NAV_STATE_ALTHOLD_IN_PROGRESS:
+        return NAV_VTOL_MIXERAT_MODE_ALTHOLD;
     case NAV_STATE_POSHOLD_3D_INITIALIZE:
     case NAV_STATE_POSHOLD_3D_IN_PROGRESS:
         return NAV_VTOL_MIXERAT_MODE_POSHOLD;
@@ -54,6 +57,11 @@ static inline navVtolMixerATMode_e navVtolWeathervaneOwnerForState(navigationFSM
     default:
         return NAV_VTOL_MIXERAT_MODE_NONE;
     }
+}
+
+static inline bool navVtolWindSamplingAllowed(bool failsafe, bool forcedRth, uint8_t owner, bool landing)
+{
+    return !landing && (!(failsafe || forcedRth) || owner == NAV_VTOL_MIXERAT_MODE_RTH);
 }
 
 static inline bool navVtolWeathervaneOwnerBoundary(uint8_t owner, navigationFSMState_t nextState, bool forcedLanding)

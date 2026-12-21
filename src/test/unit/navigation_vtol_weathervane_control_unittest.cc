@@ -4,6 +4,7 @@
 
 extern "C" {
 #include "navigation/navigation_vtol_heading_logic.h"
+#include "navigation/navigation_vtol_departure.h"
 #include "navigation/navigation_vtol_weathervane_control.h"
 }
 
@@ -57,6 +58,172 @@ protected:
         return out;
     }
 };
+
+TEST_F(VtolWvControl, AltitudeOnlyNeverFollowsStickTiltOrConstantDrift)
+{
+    in.altitudeOnly = true;
+    in.owner = NAV_VTOL_MIXERAT_MODE_ALTHOLD;
+    in.sample.valid = in.sample.fresh = true;
+    in.sample.velocity[1] = 90;
+    EXPECT_FALSE(run(2000).ownsHeading);
+    in.sample.acceleration[1] = -60;
+    for (int i = 0; i < 80; i++) {
+        in.sample.velocity[1] -= .6f;
+        tick();
+    }
+    ASSERT_TRUE(state.vector.ready);
+    EXPECT_GT(tick().rateDps, 0);
+    in.pilotXy = true;
+    EXPECT_FALSE(tick().ownsHeading);
+    in.pilotXy = false;
+    EXPECT_FALSE(tick().ownsHeading);
+    in.pilotYaw = true;
+    tick();
+    in.pilotYaw = false;
+    EXPECT_EQ(run().status, VTOL_WV_CONTROL_CANCELLED);
+}
+
+TEST_F(VtolWvControl, DriftObservesAccelerationNotCourseAndCannotTurnBeforeRecapture)
+{
+    in.captureStop = in.xyReleased = in.sample.valid = in.sample.fresh = true;
+    in.sample.velocity[0] = 50;
+    in.sample.acceleration[1] = -80;
+    for (int i = 0; i < 60; i++) {
+        in.sample.velocity[1] -= .8f;
+        EXPECT_FALSE(tick().ownsHeading);
+    }
+    ASSERT_TRUE(state.vector.ready);
+    EXPECT_NEAR(state.vector.directionCd, 9000, 1);
+    vtolWvDrift_t drift = {};
+    drift.measured = true;
+    drift.directionCd = state.vector.directionCd;
+    drift.measuredMs = now;
+    in.xyReleased = false;
+    in.sample.valid = false;
+    run(1100);
+    int32_t target = 0;
+    EXPECT_TRUE(vtolWvRecaptureTarget(&state, &drift, now, 0, false, &target));
+    EXPECT_EQ(target, 9000);
+    EXPECT_FALSE(vtolWvRecaptureTarget(&state, &drift, now, 0, true, &target));
+    EXPECT_FALSE(vtolWvRecaptureTarget(&state, &drift, now + 1000, 0, false, &target));
+    state.vector.previousValid = true;
+    state.vector.directionCd = 0;
+    EXPECT_FALSE(vtolWvRecaptureTarget(&state, &drift, now, 0, false, &target));
+}
+
+TEST_F(VtolWvControl, DriftRejectsCommandedBrakingAndDisagreeingAcceleration)
+{
+    in.captureStop = in.xyReleased = in.sample.valid = in.sample.fresh = true;
+    in.sample.velocity[0] = 110;
+    in.sample.acceleration[0] = -100;
+    in.sample.slope[0] = -100 / 981.f;
+    for (int i = 0; i < 65; i++) {
+        in.sample.velocity[0] -= 1;
+        tick();
+    }
+    EXPECT_FALSE(state.vector.ready);
+    in.sample.slope[0] = 0;
+    in.sample.acceleration[0] = 100;
+    for (int i = 0; i < 70; i++) {
+        in.sample.velocity[0] -= 1;
+        tick();
+    }
+    EXPECT_FALSE(state.vector.ready);
+}
+
+TEST_F(VtolWvControl, MarkerTakeoverInvalidatesDriftAndDoesNotResurrectWindAfterLoss)
+{
+    in.captureStop = in.xyReleased = in.sample.valid = in.sample.fresh = true;
+    in.sample.acceleration[1] = -70;
+    for (int i = 0; i < 60; i++) {
+        in.sample.velocity[1] -= .7f;
+        tick();
+    }
+    ASSERT_TRUE(state.vector.ready);
+    in.markerXy = true;
+    EXPECT_FALSE(tick().ownsHeading);
+    EXPECT_FALSE(state.vector.ready);
+    EXPECT_FALSE(state.cancelled);
+    in.xyReleased = in.captureStop = false;
+    in.explicitHeading = true;
+    EXPECT_FALSE(tick().ownsHeading);
+    in.markerXy = in.explicitHeading = false;
+    steadyWind(0, 150);
+    EXPECT_EQ(run(1500).status, VTOL_WV_CONTROL_CANCELLED);
+    in.explicitHeading = true;
+    EXPECT_FALSE(tick().ownsHeading);
+}
+
+TEST(VtolDeparture, StopRecaptureAlignAndRetryAcrossNorth)
+{
+    vtolDeparture_t s = {};
+    vtolDepartureInput_t in = {};
+    in.trusted = in.windValid = true;
+    in.rate = 5;
+    in.yaw = 35900;
+    in.windHeading = 100;
+    vtolDepartureBegin(&s, in.yaw, 0);
+    in.release = true;
+    in.yaw = 33500;
+    EXPECT_EQ(vtolDepartureUpdate(&s, &in, 1100), VTOL_DEPARTURE_STOP);
+    EXPECT_EQ(s.command, 35900);
+    in.release = false;
+    in.yaw = 35900;
+    EXPECT_EQ(vtolDepartureUpdate(&s, &in, 2010), VTOL_DEPARTURE_STOP);
+    in.settled = true;
+    EXPECT_EQ(vtolDepartureUpdate(&s, &in, 3100), VTOL_DEPARTURE_ALIGN);
+    in.settled = false;
+    for (uint32_t t = 3200; t <= 3600; t += 100) {
+        EXPECT_EQ(vtolDepartureUpdate(&s, &in, t), VTOL_DEPARTURE_ALIGN);
+        EXPECT_LE(abs(navVtolHeadingError(s.command, in.yaw)), 50);
+        in.yaw = s.command;
+    }
+    EXPECT_EQ(s.command, 100);
+    in.settled = true;
+    EXPECT_EQ(vtolDepartureUpdate(&s, &in, 4700), VTOL_DEPARTURE_READY);
+}
+
+TEST(VtolDeparture, NoTurnWithoutTrustOrWhileRecoveringOrCancelled)
+{
+    for (int reason = 0; reason < 4; reason++) {
+        vtolDeparture_t s = {};
+        vtolDepartureInput_t in = {};
+        in.trusted = in.windValid = in.settled = true;
+        in.windHeading = 18000;
+        in.rate = 5;
+        vtolDepartureBegin(&s, 0, 0);
+        EXPECT_EQ(vtolDepartureUpdate(&s, &in, 1100), VTOL_DEPARTURE_ALIGN);
+        EXPECT_EQ(s.budgetMs, 81000U);
+        in.settled = false;
+        in.yaw = 800;
+        in.trusted = reason != 0;
+        in.unstable = reason == 1;
+        in.recovery = reason == 2;
+        in.cancelTurn = reason == 3;
+        EXPECT_EQ(vtolDepartureUpdate(&s, &in, 1300), VTOL_DEPARTURE_STOP);
+        EXPECT_EQ(s.command, in.yaw);
+        EXPECT_FALSE(s.hasTarget);
+        EXPECT_EQ(vtolDepartureUpdate(&s, &in, 81001), VTOL_DEPARTURE_FAILED);
+    }
+}
+
+TEST(VtolDeparture, CalmAirAndWraparoundCannotTrapRetry)
+{
+    vtolDeparture_t s = {};
+    vtolDepartureInput_t in = {};
+    in.trusted = in.settled = true;
+    in.rate = 5;
+    vtolDepartureBegin(&s, 0, UINT32_MAX - 100);
+    EXPECT_EQ(vtolDepartureUpdate(&s, &in, 1000), VTOL_DEPARTURE_STOP);
+    EXPECT_EQ(vtolDepartureUpdate(&s, &in, 2000), VTOL_DEPARTURE_READY);
+    vtolDepartureBegin(&s, 0, 0);
+    in.windValid = true;
+    in.windHeading = 18000;
+    in.rate = 1;
+    EXPECT_EQ(vtolDepartureUpdate(&s, &in, 1500), VTOL_DEPARTURE_ALIGN);
+    EXPECT_EQ(s.budgetMs, 90000U);
+    EXPECT_EQ(vtolDepartureUpdate(&s, &in, 90000), VTOL_DEPARTURE_FAILED);
+}
 
 TEST_F(VtolWvControl, TailwindInMcOnlyMissionCanTurnWithoutRollAndLocksSideAt180)
 {

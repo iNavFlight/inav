@@ -190,6 +190,7 @@ protected:
         input.armed = ARMING_FLAG(ARMED);
         input.vtolMc = STATE(MULTIROTOR);
         input.owner = navVtolWeathervaneOwnerForState(posControl.navState, false);
+        input.altitudeOnly = input.owner == NAV_VTOL_MIXERAT_MODE_ALTHOLD;
         input.transition = transitionActive || outputsSettling || isMixerTransitionMixing;
         input.captureStop = transitionCaptureActive;
         input.recovery = recoveryActive || captureActive;
@@ -202,6 +203,10 @@ protected:
         input.inheritedHeadingCd = posControl.desiredState.yaw;
         input.controlValid = (currentFlags & (NAV_CTL_POS | NAV_CTL_ALT | NAV_CTL_YAW)) ==
             (NAV_CTL_POS | NAV_CTL_ALT | NAV_CTL_YAW);
+        if (input.altitudeOnly) {
+            input.controlValid = FLIGHT_MODE(ANGLE_MODE) && !FLIGHT_MODE(HEADING_MODE) &&
+                !FLIGHT_MODE(FAILSAFE_MODE) && !posControl.flags.forcedRTHActivated && (currentFlags & NAV_CTL_ALT);
+        }
         input.estimatesValid = posControl.flags.estPosStatus == EST_TRUSTED &&
             posControl.flags.estVelStatus == EST_TRUSTED && posControl.flags.estAltStatus == EST_TRUSTED;
         input.desiredTiltDeg[0] = 6;
@@ -502,7 +507,12 @@ TEST_F(MarkerGuidanceRuntimeTest, ActiveWindModeExitClearsBothOwnersAndStartsAtC
     posControl.navState = NAV_STATE_ALTHOLD_IN_PROGRESS;
     tick();
     EXPECT_FALSE(controlHeading().ownsHeading);
-    EXPECT_FALSE(activeWind.initialized);
+    // ALTHOLD starts an independent observer, not a continuation of LAND.
+    EXPECT_EQ(activeWind.owner, NAV_VTOL_MIXERAT_MODE_ALTHOLD);
+    EXPECT_FALSE(activeWind.wasOwner);
+    EXPECT_FALSE(activeWind.cancelled);
+    EXPECT_FALSE(activeWind.vector.ready);
+    EXPECT_EQ(activeWind.commandCd, 0);
     EXPECT_FALSE(markerGuidanceOwnsHeading());
     selectLanding();
     posControl.actualState.yaw = 27000;

@@ -1006,7 +1006,7 @@ The resulting sequence is:
 1. The mission starts while the aircraft is in MC.
 2. INAV flies and climbs to WP1 in MC without requesting a transition.
 3. After WP1 is accepted, the mission proceeds to WP2.
-4. When WP2 is accepted, INAV starts MC -> FW and aligns the transition heading toward WP3.
+4. When WP2 is accepted, INAV starts MC -> FW on the actual heading, not the bearing to WP3.
 5. After the target FW profile is reached, the mission continues toward WP3 in FW.
 
 This layout is recommended because the climb and transition are two explicit mission steps. It is easier to verify that the aircraft reached a safe altitude in MC before acceleration begins, and WP3 provides a clear fixed-wing departure direction. WP1 and WP2 may share the same coordinates when no horizontal MC segment is required, but both must use a safe transition altitude.
@@ -1038,7 +1038,14 @@ save
 
 In this example, WP1 must be within about `1m` of its requested altitude and the aircraft must be at least `12m` above the navigation altitude reference before MC -> FW can start.
 
-During mission MC -> FW, INAV pauses normal waypoint advancement and does not command the MC position controller to chase an XY point while the forward motor or tilt mechanism builds speed. Altitude control and ANGLE stabilisation remain active, and heading is aligned toward the following waypoint. The transition does not require the aircraft to have zero horizontal speed or to be perfectly level, so WP1 and WP2 should define a clear departure direction and should not require a sharp turn at the start of transition.
+During mission or RTH MC -> FW, INAV holds the actual heading at the start of
+acceleration, with or without weathervaning. ANGLE and altitude control remain
+active. Neither the wind controller nor the next waypoint steers the aircraft
+during this run. XY position control is off. Plan clearance **ahead of the
+aircraft**: if WP3 is 180 degrees behind, the turn starts in FW, not in MC.
+The first mission attempt does not require a stop. Manual transitions, including
+those requested through `vtol_autotransition_always`, retain pilot yaw and the
+separately selected HEADING HOLD behaviour. They do not enter NAV retry.
 
 A waypoint whose configured USER bit requests a different MC/FW platform does not
 anticipate a turn onto the following leg. This prevents the FW FLY_BY/FLY_INTO
@@ -1140,7 +1147,43 @@ FW -> MC fail action:
 
 Use `FORCE_SWITCH` only when you have tested the airframe carefully. It is intended as a last-resort choice for setups where staying in FW is more dangerous than switching.
 
-`nav_vtol_transition_retry_on_airspeed_timeout = ON` allows one retry after an airspeed timeout. If the retry also fails, the configured fail action is used.
+### MC departure, retry and failsafe
+
+These procedures apply to supported autonomous VTOL pairs, not the manual-only
+tailsitter transition. Switched and failsafe RTH can both fly **MC -> FW -> MC**
+when the profiles permit automated switching and landing is allowed. At HEAD_HOME,
+the outbound switch requires more than three FW loiter radii to the selected Home
+or SafeHome. For example, with a 75 m radius a return from 800 m can use FW;
+one from 200 m stays in MC. A fresh, confirmed MC direction from the RTH climb
+can be aligned before departure. No direction means no wait for wind. Near Home
+the normal FW approach predictor and MC landing capture take over. Neither a
+landing capture nor low-speed protection should send the aircraft back into FW.
+
+`nav_vtol_transition_retry_on_airspeed_timeout = ON` allows **one** further
+attempt after a mission or RTH airspeed timeout while still in MC. A zero
+`mixer_vtol_transition_airspeed_timeout_ms` disables the timeout. A timer-based
+switch is not a timeout. Usable airspeed is required at retry entry and again
+before restarting. The existing switch criteria apply to the second run.
+
+- **Weathervaning OFF:** scan 360 degrees in 20-degree steps, align to the best
+  measured airspeed heading, then retry. The scan and alignment share 45 s.
+- **ON:** brake and settle in MC. Observe compensation without commanding a turn.
+  If there is no direction and sustained saturation meets the release conditions
+  below, briefly release XY once. **Recapture XY and settle before turning**.
+  A confirmed direction permits rate-limited alignment. In calm air a stable
+  aircraft can retry on its actual heading without a scan. Instability interrupts
+  alignment and requires settling again. Final alignment requires actual yaw
+  within 5 degrees and a settled aircraft. The recovery budget is 45 s plus
+  nominal turn time at the allowed rate, capped at 90 s total, not per interruption.
+
+An accepted mode change cancels the previous procedure without its failure
+action. Ignored switch requests do not cancel it. A missed retry or exhausted
+budget uses `nav_vtol_transition_fail_action_mc_to_fw`. RTH fallback in MC
+inhibits further automatic departures for this return, not for the next one.
+Forced RTH does not hand a failed MC departure to an absent pilot via IDLE or
+POSH; it continues in MC unless emergency landing was selected. Loss of heading
+or a position timeout in RTH retains the emergency-landing path. Failsafe RTH
+can observe wind and align, but **never** initiates experimental XY release.
 
 ## 4. Adding VTOL stabilisation
 
@@ -1444,7 +1487,15 @@ The controller works in POSH, RTH (Home or SafeHome), and waypoint missions,
 including MC-only missions without a previous FW flight or a wind estimate.
 It requires the same MC/FW profile pairing used to recognize VTOL MC protection;
 it is independent of whether that protection is enabled. Ordinary single-profile
-copters, FW flight, ANGLE/ACRO, altitude-only and cruise/course hold are excluded.
+copters, FW flight, ANGLE alone, ACRO and cruise/course hold are excluded.
+
+**ANGLE with ALTHOLD:** there is no automatic XY hold. At low speed with
+centred sticks only a corroborated change of velocity can steer yaw, never
+the pilot's roll/pitch command. Constant drift alone is insufficient. Roll or
+pitch input suspends assistance until fresh confirmation. Yaw input cancels
+it for this mode session. Explicit HEADING HOLD takes priority. Moving the
+altitude stick does not itself cancel the observer. No assistance is applied
+in the altitude-only mode displayed during an actual mixer transition.
 
 The tilt follower on a 4+1 or tiltrotor uses navigation roll compensation to reduce
 sideways lean. A purely longitudinal load is invisible to this follower alone.
@@ -1480,13 +1531,14 @@ propwash and asymmetric drag can still bias this direction.
 STOP only observes. At the existing STOP to ALIGN boundary the MC direction
 can fill in a missing FW snapshot or refine one within 20 degrees. A conflicting
 FW snapshot wins at this boundary. Do not start a new vector turn in LAND or
-failsafe. In ordinary low-speed MC navigation a confirmed large change can
+emergency landing. In ordinary low-speed MC navigation a confirmed large change can
 replace the follower rate, never add to it. The selected bearing is held across
 north and 180-degree ties while supported. This includes MC-only POSH, RTH
 and missions. It does not force a stop or estimate wind from fast cruise.
 
 **Experimental XY release.** Enabling this feature permits one brief release
-per post-transition RTH or mission STOP without a wind target, or per stationary
+per post-transition RTH or mission STOP without a wind target, during a wind
+retry STOP after the mixer has returned to MC, or per stationary
 mission hold, including MC-only missions. Require motor mix saturation AND yaw
 error over 15 degrees for a continuous second at horizontal speed at most 1 m/s,
 VTOL NAV protection, trusted navigation and GPS. Time alone never triggers release.
@@ -1513,6 +1565,10 @@ braking after at most 1 s, 1 m measured displacement, 1.5 m/s horizontal speed,
 1 m/s vertical speed, recovered heading or loss of eligibility, whichever comes
 first. These are **exit thresholds, not bounds on total travel**. Allow clearance
 for sensing delay and braking. Re-settle before ALIGN; never move Home or a WP.
+During a capture or retry release, two consistent 250 ms windows after the
+level ramp compare the change in velocity against the tilt-compensated IMU
+residual. A candidate can bridge up to 2 s of recapture. A new stationary
+observation takes priority. This measures a disturbance, not absolute wind.
 No release in normal POSH, LAND, failsafe, geozone-enabled
 flight, terrain follow, during pilot takeover, transition, Z protection or
 route recovery. Attitude bailout including its entry condition takes priority.
@@ -1801,7 +1857,7 @@ Typical messages include:
 
 For display only, `MC SPEED HIGH` means the usable airspeed value is more than about `1 m/s` above the MC switch threshold. Inside that final `1 m/s` band, INAV shows `WAIT MC SPEED` until the actual threshold is reached. The real profile-switch condition remains `airspeed <= vtol_transition_to_mc_max_airspeed_cm_s`.
 - `VTOL RETRY SCAN`: mission/RTH MC -> FW timed out on airspeed and INAV is scanning headings for a better airspeed direction.
-- `VTOL RETRY ALIGN`: INAV is turning to the best heading found by the retry scan before trying again.
+- `VTOL RETRY ALIGN`: best-heading alignment after a scan, or wind retry recovery including braking and settling.
 - `VTOL FINISHING SWITCH`: the target profile is already active and old propulsion output is being moved to its safe final value.
 - `VTOL AIRSPEED TIMEOUT`: the requested pitot airspeed was not reached before `mixer_vtol_transition_airspeed_timeout_ms`.
 - `VTOL TRANSITION ABORTED`: the transition was cancelled before the profile switch.

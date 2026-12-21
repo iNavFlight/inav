@@ -2790,7 +2790,7 @@ groups:
         min: 0
         max: 50000
       - name: nav_vtol_transition_retry_on_airspeed_timeout
-        description: "If ON, INAV gets one extra MC->FW attempt after an airspeed timeout during mission or RTH. It pauses, yaws around to find the best airspeed direction, then tries once more. Available only on targets with more than 512 KB flash."
+        description: "Allow one extra MC->FW attempt after a mission or RTH airspeed timeout. With weathervaning ON, brake and recover before retrying instead of scanning headings. Requires usable airspeed. Available only on targets with more than 512 KB flash."
         condition: USE_AUTO_TRANSITION
         default_value: OFF
         field: general.vtol_transition_retry_on_airspeed_timeout
@@ -4439,7 +4439,7 @@ groups:
     condition: USE_AUTO_TRANSITION
     members:
       - name: vtol_weathervane
-        description: "Experimental VTOL MC heading assistance in POSH, RTH and missions. ON also permits brief XY release during saturated post-transition stops and mission holds, including MC-only missions. Without reliable AGL, height above Home may be used. Requires clear drift space and terrain clearance. See VTOL.md for limits."
+        description: "Experimental VTOL MC heading assistance in POSH, ANGLE with ALTHOLD, RTH and missions. ON also permits brief XY release during saturated post-transition stops, retry recovery and mission holds, never in failsafe. Without reliable AGL, height above Home may be used. Requires clear drift space and terrain clearance. See VTOL.md for limits."
         field: enabled
         type: bool
         default_value: OFF

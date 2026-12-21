@@ -5357,7 +5357,7 @@ What INAV should do if MC->FW transition still fails after the final attempt. Av
 
 ### nav_vtol_transition_retry_on_airspeed_timeout
 
-If ON, INAV gets one extra MC->FW attempt after an airspeed timeout during mission or RTH. It pauses, yaws around to find the best airspeed direction, then tries once more. Available only on targets with more than 512 KB flash.
+Allow one extra MC->FW attempt after a mission or RTH airspeed timeout. With weathervaning ON, brake and recover before retrying instead of scanning headings. Requires usable airspeed. Available only on targets with more than 512 KB flash.
 
 | Default | Min | Max |
 | --- | --- | --- |
@@ -7850,7 +7850,7 @@ When slowing down from FW to MC, the transition is considered complete once airs
 
 ### vtol_weathervane
 
-Experimental VTOL MC heading assistance in POSH, RTH and missions. ON also permits brief XY release during saturated post-transition stops and mission holds, including MC-only missions. Without reliable AGL, height above Home may be used. Requires clear drift space and terrain clearance. See VTOL.md for limits.
+Experimental VTOL MC heading assistance in POSH, ANGLE with ALTHOLD, RTH and missions. ON also permits brief XY release during saturated post-transition stops, retry recovery and mission holds, never in failsafe. Without reliable AGL, height above Home may be used. Requires clear drift space and terrain clearance. See VTOL.md for limits.
 
 | Default | Min | Max |
 | --- | --- | --- |
