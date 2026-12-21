@@ -36,6 +36,10 @@ static unsigned releaseTicks;
 static unsigned releaseCount;
 static unsigned attempts;
 static boxId_e selected = BOXNAVRTH;
+static bool profile2Selected;
+static bool transitionSelected;
+static bool surfaceSelected;
+static bool holdWpSwitch;
 
 #define CHECK(condition) do { \
     if (!(condition)) { \
@@ -155,10 +159,22 @@ static void tick(void)
     posControl.flags.verticalPositionDataNew = posControl.flags.estAltStatus != EST_NONE;
     rcCommand[ROLL] = rcCommand[PITCH] = 0;
     rcCommand[YAW] = pilotYaw;
-    rcCommand[THROTTLE] = 1500;
+    rcCommand[THROTTLE] = selected == BOXNAVALTHOLD ? currentBatteryProfile->nav.mc.hover_throttle : 1500;
     boxBitmask_t modes = {0};
     if (selected != BOXID_NONE) {
         bitArraySet(modes.bits, selected);
+    }
+    if (profile2Selected) {
+        bitArraySet(modes.bits, BOXMIXERPROFILE);
+    }
+    if (transitionSelected) {
+        bitArraySet(modes.bits, BOXMIXERTRANSITION);
+    }
+    if (surfaceSelected) {
+        bitArraySet(modes.bits, BOXSURFACE);
+    }
+    if (holdWpSwitch) {
+        bitArraySet(modes.bits, BOXNAVWP);
     }
     rcModeUpdate(&modes);
     const bool running = mixerProfileAT.phase == MIXERAT_PHASE_TRANSITIONING;
@@ -167,6 +183,7 @@ static void tick(void)
         outputProfileUpdateTask(now * 1000);
     }
     applyWaypointNavigationAndAltitudeHold();
+    mixerATUpdateOutputs();
     if (!running && mixerProfileAT.phase == MIXERAT_PHASE_TRANSITIONING) {
         attempts++;
     }
@@ -419,6 +436,132 @@ static void checkGate(bool mission, bool scan)
     CHECK(posControl.navState == (mission ? NAV_STATE_EMERGENCY_LANDING_IN_PROGRESS : NAV_STATE_RTH_HEAD_HOME));
 }
 
+static void checkAltHoldSwitch(const char *scenario)
+{
+    const bool separateSwitch = !strcmp(scenario, "alt_transition");
+    const bool protection = !strcmp(scenario, "alt_protection");
+    const bool abortFirst = !strcmp(scenario, "alt_abort");
+    surfaceSelected = !strcmp(scenario, "alt_terrain");
+    navConfigMutable()->mc.althold_throttle_type = MC_ALT_HOLD_HOVER;
+    systemConfigMutable()->vtolAutotransitionAlways = !separateSwitch;
+    systemConfigMutable()->vtolTransitionToFwMinAirspeed = 0;
+    for (int i = 0; i < 2; i++) {
+        mixerConfig_t *cfg = &mixerProfilesMutable(i)->mixer_config;
+        cfg->manualVtolTransitionController = true;
+        cfg->vtolTransitionDynamicMixer = true;
+        cfg->vtolTransitionScaleRampTimeMs = 400;
+        mixerProfilesMutable(i)->MotorMixers[i].throttle = 1;
+    }
+    mixerConfigInit();
+    posControl.navState = NAV_STATE_IDLE;
+    DISABLE_FLIGHT_MODE(NAV_RTH_MODE | NAV_ALTHOLD_MODE);
+    posControl.actualState.agl.pos.z = 700;
+    posControl.flags.estAglStatus = EST_TRUSTED;
+    selected = BOXNAVALTHOLD;
+    advance(20);
+    CHECK(posControl.navState == NAV_STATE_ALTHOLD_IN_PROGRESS);
+    CHECK(navigationTerrainFollowingEnabled() == surfaceSelected);
+    CHECK(!outputProfileDirectSwitchImmediate(1));
+    // Distinguish preserving a target from capturing the new actual altitude.
+    posControl.actualState.abs.pos.z = 4900;
+    if (abortFirst) {
+        profile2Selected = true;
+        advance(20);
+        CHECK(mixerATIsActive() && STATE(MULTIROTOR));
+        profile2Selected = false;
+        advance(20);
+        CHECK(!mixerATIsActive() && mixerATWasAborted() && STATE(MULTIROTOR));
+    }
+
+    // Holding either input past the timer must yield exactly one profile change.
+    for (int target = 1; target >= 0; target--) {
+        if (protection && !target) {
+            systemConfigMutable()->vtolFwToMcAutoSwitchAirspeed = 700;
+        } else if (separateSwitch) {
+            transitionSelected = true;
+        } else {
+            profile2Selected = target;
+        }
+        for (int i = 0; i < 330; i++) {
+            const int previous = getConfigMixerProfile();
+            tick();
+            CHECK(posControl.navState == NAV_STATE_ALTHOLD_IN_PROGRESS && FLIGHT_MODE(NAV_ALTHOLD_MODE));
+            if (previous != getConfigMixerProfile()) {
+                CHECK(getConfigMixerProfile() == target);
+                const int expectedZ = surfaceSelected ? (target ? 4900 : 700) : 5000;
+                CHECK(posControl.desiredState.pos.z == expectedZ);
+            }
+        }
+        CHECK(getConfigMixerProfile() == target && !mixerATIsActive());
+        CHECK(attempts == (unsigned)(2 - target + abortFirst));
+        CHECK(!mixerATWasAborted() && !releaseCount);
+        CHECK(navigationTerrainFollowingEnabled() == (surfaceSelected && !target));
+        if (separateSwitch) {
+            profile2Selected = target;
+            transitionSelected = false;
+            advance(20);
+        }
+    }
+}
+
+static void checkWpSwitch(const char *scenario)
+{
+    if (!strcmp(scenario, "wp_invalid")) {
+        selected = BOXNAVWP;
+        tick();
+        CHECK(!posControl.waypointListValid && mixerProfileAT.request == MIXERAT_REQUEST_RTH);
+        return;
+    }
+    const bool inbound = !strcmp(scenario, "wp_restart_capture");
+    startMission(0, 3, 1);
+    posControl.wpMissionRestart = false;
+    posControl.waypointList[1].alt = 5000;
+    posControl.actualState.abs.pos.z = 5000;
+    // A spurious RTH would start a fresh MC -> FW at this distance.
+    posControl.rthState.homePosition.pos.x = -80000;
+    if (inbound) {
+        CHECK(setConfigMixerProfile(1));
+        mixerConfigInit();
+        posControl.waypointList[1].p3 = posControl.waypointList[2].p3 = 0;
+        advance(70);
+        CHECK(STATE(MULTIROTOR) && posControl.navState == NAV_STATE_MIXERAT_MISSION_CAPTURE);
+    } else if (!strcmp(scenario, "wp_restart_release")) {
+        startRecovery();
+        saturated = true;
+        posControl.actualState.yaw = 24000;
+        advance(110);
+        CHECK(released);
+    } else {
+        advance(20);
+        CHECK(mixerProfileAT.request == MIXERAT_REQUEST_MISSION_TO_FW);
+    }
+    if (!strcmp(scenario, "wp_held_rth")) {
+        holdWpSwitch = true;
+        selected = BOXNAVRTH;
+        advance(20);
+        selected = BOXID_NONE;
+        airspeed = 1300;
+        advance(120);
+        CHECK(posControl.navState == NAV_STATE_RTH_HEAD_HOME);
+        return;
+    }
+
+    selected = !strcmp(scenario, "wp_restart_posh") ? BOXNAVPOSHOLD : BOXID_NONE;
+    saturated = false;
+    tick(); // A single deselected RX sample must rearm WP, even inside MIXERAT.
+    CHECK(!mixerATIsActive() && !(navGetCurrentStateFlags() & NAV_MIXERAT));
+    selected = BOXNAVWP;
+    airspeed = 1300;
+    posControl.actualState.yaw = 12300;
+    for (int i = 0; i < 200; i++) {
+        tick();
+        CHECK(!(navGetCurrentStateFlags() & NAV_AUTO_RTH) && mixerProfileAT.request != MIXERAT_REQUEST_RTH);
+        CHECK(mixerProfileAT.request != MIXERAT_REQUEST_MISSION_TO_FW || getHeadingHoldTarget() == 123);
+    }
+    CHECK(attempts == (inbound ? 1U : 2U));
+    CHECK(posControl.navState == NAV_STATE_WAYPOINT_IN_PROGRESS && posControl.activeWaypointIndex == 2);
+}
+
 int main(int argc, char **argv)
 {
     CHECK(argc == 2);
@@ -455,6 +598,10 @@ int main(int argc, char **argv)
         checkGate(true, !strcmp(scenario, "low_scan"));
     } else if (!strcmp(scenario, "near_retry") || !strcmp(scenario, "near_scan")) {
         checkGate(false, !strcmp(scenario, "near_scan"));
+    } else if (!strncmp(scenario, "alt_", 4)) {
+        checkAltHoldSwitch(scenario);
+    } else if (!strncmp(scenario, "wp_", 3)) {
+        checkWpSwitch(scenario);
     } else {
         return EXIT_FAILURE;
     }

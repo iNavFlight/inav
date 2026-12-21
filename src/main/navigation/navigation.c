@@ -6246,6 +6246,22 @@ static void setupAltitudeController(void)
     }
 }
 
+#ifdef USE_AUTO_TRANSITION
+void navigationReinitializeAltitudeHold(void)
+{
+    // A profile change in ALTHOLD skips the normal NAV entry handler. Keep
+    // a fixed target only if its altitude reference is still the same.
+    const bool terrain = navTerrainFollowingRequested();
+    const bool recapture = terrain != posControl.flags.isTerrainFollowEnabled ||
+        posControl.flags.rocToAltMode != ROC_TO_ALT_TARGET;
+    resetAltitudeController(terrain);
+    setupAltitudeController();
+    if (recapture) {
+        setDesiredPosition(&navGetCurrentActualPositionAndVelocity()->pos, 0, NAV_POS_UPDATE_Z);
+    }
+}
+#endif
+
 static bool adjustAltitudeFromRCInput(void)
 {
     if (STATE(FIXED_WING_LEGACY)) {
@@ -7581,6 +7597,11 @@ static navigationFSMEvent_t selectNavEventFromBoxModeInput(void)
          * WP mode must be deselected before it can be reactivated again
          * WP Mode also inhibited when Mission Planner is active */
         static bool waypointWasActivated = false;
+        // The first deselected RX sample can still belong to MIXERAT. Record
+        // the release before applying the restart guard for a held switch.
+        if (!IS_RC_MODE_ACTIVE(BOXNAVWP)) {
+            waypointWasActivated = false;
+        }
         bool canActivateWaypoint = isWaypointMissionValid();
         bool wpRthFallbackIsActive = false;
 
@@ -7589,11 +7610,6 @@ static navigationFSMEvent_t selectNavEventFromBoxModeInput(void)
         } else {
             if (waypointWasActivated && !FLIGHT_MODE(NAV_WP_MODE) && !waypointRestartGuardSuppressed) {
                 canActivateWaypoint = false;
-
-                if (!IS_RC_MODE_ACTIVE(BOXNAVWP)) {
-                    canActivateWaypoint = true;
-                    waypointWasActivated = false;
-                }
             }
 
             wpRthFallbackIsActive = IS_RC_MODE_ACTIVE(BOXNAVWP) && !canActivateWaypoint && !waypointFallbackToRthSuppressed;

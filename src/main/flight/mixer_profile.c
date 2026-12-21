@@ -51,6 +51,7 @@ bool isMixerTransitionMixing;
 bool isMixerTransitionMixing_requested;
 mixerProfileAT_t mixerProfileAT;
 int nextMixerProfileIndex;
+static bool tryOutputProfileHotSwitch(int profileIndex, bool allowAltHold);
 #ifdef USE_AUTO_TRANSITION
 static bool manualTransitionModeWasActive;
 static bool manualTransitionReadyForEdge = true;
@@ -1200,9 +1201,16 @@ bool mixerATUpdateState(mixerProfileATRequest_e required_action)
                     prepareServoHandoffFade(collectServoHandoffMask(nextMixerProfileIndex, true));
                 }
                 preparePostSwitchFade(nextMixerProfileIndex);
-                if (!outputProfileHotSwitch(nextMixerProfileIndex)) {
+                // ALTHOLD can own altitude throughout a manual transition. Keep
+                // direct switches and navigation-owned requests on their own path.
+                const bool allowAltHold = mixerTransitionRequestUsesManualSwitchAbort(mixerProfileAT.request) ||
+                    mixerProfileAT.request == MIXERAT_REQUEST_FW_TO_MC_PROTECTION;
+                if (!tryOutputProfileHotSwitch(nextMixerProfileIndex, allowAltHold)) {
                     abortTransition(false, false);
                     return true;
+                }
+                if (posControl.navState == NAV_STATE_ALTHOLD_IN_PROGRESS) {
+                    navigationReinitializeAltitudeHold();
                 }
                 mixerProfileAT.hotSwitchDone = true;
                 startServoHandoffFade();
@@ -1940,17 +1948,22 @@ bool isMixerTransitionModeReportedActive(void)
 // switch mixerprofile without reboot
 bool outputProfileHotSwitch(int profile_index)
 {
+    return tryOutputProfileHotSwitch(profile_index, false);
+}
+
+static bool tryOutputProfileHotSwitch(int profileIndex, bool allowAltHold)
+{
     static bool allow_hot_switch = true;
     // LOG_INFO(PWM, "OutputProfileHotSwitch");
     if (!allow_hot_switch)
     {
         return false;
     }
-    if (currentMixerProfileIndex == profile_index)
+    if (currentMixerProfileIndex == profileIndex)
     {
         return false;
     }
-    if (profile_index < 0 || profile_index >= MAX_MIXER_PROFILE_COUNT)
+    if (profileIndex < 0 || profileIndex >= MAX_MIXER_PROFILE_COUNT)
     { // sanity check
         // LOG_INFO(PWM, "invalid mixer profile index");
         return false;
@@ -1964,12 +1977,11 @@ bool outputProfileHotSwitch(int profile_index)
         // LOG_INFO(PWM, "mixer switch failed, checkMixerProfileHotSwitchAvalibility");
         return false;
     }
-    if  ((posControl.navState != NAV_STATE_IDLE) && (posControl.navState != NAV_STATE_MIXERAT_IN_PROGRESS))
-    {
-        // LOG_INFO(PWM, "mixer switch failed, navState != NAV_STATE_IDLE");
+    if (posControl.navState != NAV_STATE_IDLE && posControl.navState != NAV_STATE_MIXERAT_IN_PROGRESS &&
+        !(allowAltHold && posControl.navState == NAV_STATE_ALTHOLD_IN_PROGRESS)) {
         return false;
     }
-    if (!setConfigMixerProfile(profile_index))
+    if (!setConfigMixerProfile(profileIndex))
     {
         // LOG_INFO(PWM, "mixer switch failed to set config");
         return false;

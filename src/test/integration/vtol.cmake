@@ -21,7 +21,9 @@ set_property(TARGET vtol_navigation_test.elf PROPERTY INTERPROCEDURAL_OPTIMIZATI
 foreach(scenario marker_priority mission last sub_mission full_mission wind retry scan release failsafe_release bailout
         pilot_yaw distance_limit speed_limit vertical_limit low_height short_saturation
         forced_landing held_landing held_idle held_posh lost_heading lost_position brief_loss
-        lost_altitude lost_scan low_retry low_scan near_retry near_scan)
+        lost_altitude lost_scan low_retry low_scan near_retry near_scan
+        alt_endpoints alt_transition alt_terrain alt_protection alt_abort
+        wp_restart wp_restart_posh wp_restart_release wp_restart_capture wp_held_rth wp_invalid)
     add_test(NAME vtol.${scenario} COMMAND vtol_navigation_test.elf ${scenario})
     set_tests_properties(vtol.${scenario} PROPERTIES TIMEOUT 5)
 endforeach()

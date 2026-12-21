@@ -445,6 +445,8 @@ With this global option enabled, an armed manual switch from one VTOL mixer prof
 
 Leave `vtol_autotransition_always = OFF` if you want the pilot to keep the explicit choice between a direct profile switch and a separate `MIXER TRANSITION` request.
 
+In ALTHOLD, a controller-managed manual transition or a low-speed FW -> MC protection request can complete without leaving ALTHOLD. The new profile initializes its own altitude controller. A fixed altitude target carries over when the altitude reference stays the same. When the reference changes (for example, leaving MC terrain following for FW), the new controller captures the current altitude in its own reference. Direct profile switches remain blocked in ALTHOLD.
+
 After leaving a mission, RTH, or automatic landing while armed, the physical switch may disagree with the actual mixer profile. INAV keeps the actual profile until you move the switch to its matching endpoint with `MIXER TRANSITION` OFF. Passing through the middle position does not start a transition or confirm the switch, even if the profile bit happens to match there. This also applies if you interrupt an automatic transition: match the profile that is actually active, not the one the transition intended to reach. Output completion still in progress does not bypass this protection.
 
 Once the endpoint matches, subsequent switch movements work normally, including `vtol_autotransition_always = ON`. Starting another mission/RTH gives control back to navigation; disarming releases the switch-matching requirement for preflight checks. Active Modes reports the actual mixer profile and actual transition/mixing activity, not simply the physical switch position.
@@ -1078,6 +1080,8 @@ WP1 explicitly requires MC while the hold action is running. WP2 explicitly requ
 - waypoint after an MC hold: USER1 set only if another MC -> FW transition is required
 
 For MC -> FW mission transition, INAV uses a straight acceleration segment. It does not try to loiter to build airspeed. Normal waypoint advancement is paused until the transition is finished.
+
+To interrupt and reselect WP during a transition, the controller must process at least one RC update with WP off. The first such update counts even while the transition still controls navigation. Reselecting WP follows `nav_wp_mission_restart`. Holding WP throughout an explicit RTH request cannot restart the mission by itself. The usual fallback to RTH still applies when the mission is invalid.
 
 For either direction, a successful transition requested by an ordinary `WAYPOINT` finishes that waypoint and proceeds directly to the next one. This avoids an unwanted return to a point that the aircraft already reached before transition. For example, if MC -> FW starts at a `120m` waypoint and the aircraft temporarily climbs to `127m` or descends to `116m` while accelerating, INAV continues toward the next waypoint instead of commanding a high-speed turn back to the transition point.
 

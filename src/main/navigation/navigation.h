@@ -894,6 +894,7 @@ void navigationAcceptMarkerHeading(int32_t headingCd);
 #endif
 #ifdef USE_AUTO_TRANSITION
 navVtolTransitionOsdState_e navigationVtolTransitionOsdState(void);
+void navigationReinitializeAltitudeHold(void);
 bool hasUsableTransitionAirspeed(float *airspeedCmS);
 bool navigationVtolTransitionCaptureActive(void);
 #else
