@@ -1049,6 +1049,19 @@ The first mission attempt does not require a stop. Manual transitions, including
 those requested through `vtol_autotransition_always`, retain pilot yaw and the
 separately selected HEADING HOLD behaviour. They do not enter NAV retry.
 
+During automatic MC -> FW acceleration for a mission or RTH, the controller
+checks the motor range needed for roll, pitch and the current FW mixer preview.
+If returning to the departure heading would saturate the mix, it reduces the
+automatic yaw rate request for that control cycle. The heading target stays
+fixed. With enough motor range, heading hold runs normally.
+
+The rate controller keeps its gyro feedback and integrator history, including
+across an interrupted departure. Motor saturation can still occur when braking
+a rotation or when roll and pitch alone need the available range. The limiter
+does not apply during braking, wind alignment, XY release, FW -> MC, manual
+transitions or yaw overrides. Tailsitters and reversible motor configurations
+retain their existing behaviour. There is no new setting.
+
 A waypoint whose configured USER bit requests a different MC/FW platform does not
 anticipate a turn onto the following leg. This prevents the FW FLY_BY/FLY_INTO
 planner from declaring that transition point reached ahead of the normal waypoint

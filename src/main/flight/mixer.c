@@ -392,7 +392,7 @@ static void NOINLINE prepareAutoTransitionMotorMixState(autoTransitionMotorMixSt
 
 // This path is only used while a transition is active. Keep it out of the
 // always-running mixer body so constrained F7 targets retain ITCM headroom.
-static int16_t NOINLINE getAutoTransitionRpyMix(
+static float NOINLINE getAutoTransitionRpyMix(
     uint8_t motorIndex,
     const int16_t input[3],
     const autoTransitionMotorMixState_t *state)
@@ -427,6 +427,86 @@ static int16_t NOINLINE getAutoTransitionRpyMix(
     }
 
     return (activeRpyMix + targetRpyMix) * sharedRpyNormalizer * mixerScale;
+}
+
+static void scaleTransitionInputs(int16_t input[3], float authority)
+{
+    input[ROLL] = input[ROLL] * (currentMixerConfig.transition_PID_mmix_multiplier_roll / 1000.0f) * authority;
+    input[PITCH] = input[PITCH] * (currentMixerConfig.transition_PID_mmix_multiplier_pitch / 1000.0f) * authority;
+    input[YAW] = input[YAW] * (currentMixerConfig.transition_PID_mmix_multiplier_yaw / 1000.0f) * authority;
+}
+
+// Return the available yaw magnitude in PID units, in the requested direction.
+// The FW preview can contribute to the same motors, so use the configured mix
+// rather than assuming four identical lift motors or a particular motor order.
+int16_t NOINLINE mixerGetVtolYawLimit(int16_t yawDemand)
+{
+    const int magnitude = ABS(yawDemand);
+    if (!magnitude || !motorCount || feature(FEATURE_REVERSIBLE_MOTORS)) {
+        return magnitude;
+    }
+
+    autoTransitionMotorMixState_t transition = { 0 };
+    int16_t input[3] = { axisPID[ROLL], axisPID[PITCH], yawDemand };
+    float yawScale = 1.0f;
+    if (isMixerTransitionMixing) {
+        prepareAutoTransitionMotorMixState(&transition);
+        const float authority = mixerATGetMcAuthorityScale();
+        scaleTransitionInputs(input, authority);
+        yawScale = fabsf(currentMixerConfig.transition_PID_mmix_multiplier_yaw / 1000.0f) * authority;
+    }
+    const int scaledYaw = input[YAW];
+    if (!scaledYaw) {
+        return magnitude;
+    }
+
+    // Include zero just as mixTable does. Before the transition mix engages,
+    // only the active MC mixer contributes.
+    float base[MAX_SUPPORTED_MOTORS + 1] = { 0 };
+    float delta[MAX_SUPPORTED_MOTORS + 1] = { 0 };
+    int minMix = 0, maxMix = 0;
+    bool hasYaw = false;
+    for (unsigned i = 0; i < motorCount; i++) {
+        const motorMixer_t *motorMix = &currentMixer[i];
+        if (transition.active) {
+            input[YAW] = 0;
+            base[i] = getAutoTransitionRpyMix(i, input, &transition);
+            input[YAW] = scaledYaw;
+            delta[i] = getAutoTransitionRpyMix(i, input, &transition) - base[i];
+        } else if (motorMix->throttle > 0) {
+            base[i] = input[PITCH] * motorMix->pitch + input[ROLL] * motorMix->roll;
+            delta[i] = -motorYawMultiplier * scaledYaw * motorMix->yaw;
+        }
+        hasYaw |= delta[i] != 0;
+        const int mix = (int)(base[i] + delta[i]);
+        minMix = MIN(minMix, mix);
+        maxMix = MAX(maxMix, mix);
+    }
+    const int range = getMaxThrottle() - getThrottleIdleValue();
+    if (!hasYaw || range <= 0 || maxMix - minMix < range) {
+        return magnitude;
+    }
+
+    // Only on saturation, solve the linear span constraint between each pair
+    // of outputs. Leave one output count below the mixer's saturation threshold.
+    float fraction = 1.0f;
+    for (unsigned i = 0; i <= motorCount; i++) {
+        for (unsigned j = 0; j < i; j++) {
+            const float span = base[i] - base[j];
+            if (fabsf(span) >= range) {
+                return 0;
+            }
+            const float change = delta[i] - delta[j];
+            const float room = (range - 1) - (change > 0 ? span : -span);
+            if (change != 0 && fabsf(change) * fraction > room) {
+                fraction = MAX(0.0f, room / fabsf(change));
+            }
+        }
+    }
+    // mixTable truncates after scaling each axis. Find the largest input
+    // mapping to the permitted integer yaw contribution.
+    const int allowed = (int)(ABS(scaledYaw) * fraction);
+    return MIN(magnitude, (int)ceilf((allowed + 1) / yawScale) - 1);
 }
 #endif
 
@@ -697,9 +777,7 @@ void FAST_CODE mixTable(float dT)
             const float activeAuthorityScale = mixerProfileAT.tailSitterManualTransition ? 1.0f :
                 (isMultirotorTypePlatform(currentMixerConfig.platformType) ?
                     mixerATGetMcAuthorityScale() : mixerATGetFwAuthorityScale());
-            input[ROLL] = input[ROLL] * (currentMixerConfig.transition_PID_mmix_multiplier_roll / 1000.0f) * activeAuthorityScale;
-            input[PITCH] = input[PITCH] * (currentMixerConfig.transition_PID_mmix_multiplier_pitch / 1000.0f) * activeAuthorityScale;
-            input[YAW] = input[YAW] * (currentMixerConfig.transition_PID_mmix_multiplier_yaw / 1000.0f) * activeAuthorityScale;
+            scaleTransitionInputs(input, activeAuthorityScale);
 #else
             input[ROLL] = input[ROLL] * (currentMixerConfig.transition_PID_mmix_multiplier_roll / 1000.0f);
             input[PITCH] = input[PITCH] * (currentMixerConfig.transition_PID_mmix_multiplier_pitch / 1000.0f);

@@ -1779,14 +1779,10 @@ static float FAST_CODE applyItermRelax(const int axis, float currentPidSetpoint,
     return itermErrorRate;
 }
 
-static void FAST_CODE NOINLINE pidApplyMulticopterRateController(pidState_t *pidState, float dT, float dT_inv)
+static void FAST_CODE NOINLINE applyMulticopterRateOutput(pidState_t *pidState, float rateTarget, float newDTerm, float dT)
 {
-
-    const float rateTarget = getFlightAxisRateOverride(pidState->axis, pidState->rateTarget);
-
     const float rateError = rateTarget - pidState->gyroRate;
     const float newPTerm = pTermProcess(pidState, rateError, dT);
-    const float newDTerm = dTermProcess(pidState, rateTarget, dT, dT_inv);
 
     const float rateTargetDelta = rateTarget - pidState->previousRateTarget;
     const float rateTargetDeltaFiltered = pt3FilterApply(&pidState->rateTargetFilter, rateTargetDelta);
@@ -1798,7 +1794,6 @@ static void FAST_CODE NOINLINE pidApplyMulticopterRateController(pidState_t *pid
 
     const uint16_t limit = pidState->pidSumLimit;
 
-    // TODO: Get feedback from mixer on available correction range for each axis
     const float newOutput = newPTerm + newDTerm + pidState->errorGyroIf + newCDTerm;
     const float newOutputLimited = constrainf(newOutput, -limit, +limit);
 
@@ -1832,6 +1827,13 @@ static void FAST_CODE NOINLINE pidApplyMulticopterRateController(pidState_t *pid
 
     pidState->previousRateTarget = rateTarget;
     pidState->previousRateGyro = pidState->gyroRate;
+}
+
+static void FAST_CODE pidApplyMulticopterRateController(pidState_t *pidState, float dT, float dT_inv)
+{
+    const float rateTarget = getFlightAxisRateOverride(pidState->axis, pidState->rateTarget);
+    const float dTerm = dTermProcess(pidState, rateTarget, dT, dT_inv);
+    applyMulticopterRateOutput(pidState, rateTarget, dTerm, dT);
 }
 
 void updateHeadingHoldTarget(int16_t heading)
@@ -2088,6 +2090,50 @@ void updateAngleHold(float *angleTarget, uint8_t axis)
     }
 }
 
+#ifdef USE_AUTO_TRANSITION
+static float previewYawSum(const pidState_t *yaw, float target, float dTerm, float dT)
+{
+    pt1Filter_t pFilter = yaw->ptermLpfState;
+    pt3Filter_t cdFilter = yaw->rateTargetFilter;
+    const float p = yaw->ptermFilterApplyFn(&pFilter, (target - yaw->gyroRate) * yaw->kP, dT);
+    const float cd = pt3FilterApply(&cdFilter, target - yaw->previousRateTarget) * yaw->kCD;
+    return p + dTerm + yaw->errorGyroIf + cd;
+}
+
+static void NOINLINE limitVtolDepartureYaw(pidState_t *yaw, rateLimitFilter_t previousSlew, float dTerm, float dT)
+{
+    // ROLL and PITCH have already run this tick. Evaluate what the normal
+    // controller would request without advancing P, CD or the integrator.
+    const float full = previewYawSum(yaw, yaw->rateTarget, dTerm, dT);
+    const int demand = constrainf(full, -yaw->pidSumLimit, yaw->pidSumLimit);
+    const int room = mixerGetVtolYawLimit(demand);
+    if (ABS(demand) <= room) {
+        return;
+    }
+
+    // Removing automatic heading correction must still leave the rate loop
+    // free to oppose rotation, even when that alone saturates the mixer.
+    const uint32_t acceleration = pidProfile()->axisAccelerationLimitYaw;
+    const float neutral = acceleration > AXIS_ACCEL_MIN_LIMIT ?
+        rateLimitFilterApply4(&previousSlew, 0, acceleration, dT) : 0;
+    const float base = previewYawSum(yaw, neutral, dTerm, dT);
+    const int direction = SIGN(demand);
+    const int limit = MAX(room, (int)(direction * base));
+    if (ABS(demand) <= limit) {
+        return;
+    }
+
+    // P and CD are affine in the rate target for fixed filter history. Stay
+    // just inside the next integer since the mixer truncates the PID sum.
+    const float boundary = direction * (limit + 0.999f);
+    const float fraction = constrainf((boundary - base) / (full - base), 0.0f, 1.0f);
+    yaw->rateTarget = neutral + fraction * (yaw->rateTarget - neutral);
+    if (acceleration > AXIS_ACCEL_MIN_LIMIT) {
+        yaw->axisAccelFilter.state = yaw->rateTarget;
+    }
+}
+#endif
+
 void FAST_CODE pidController(float dT)
 {
     const float dT_inv = 1.0f / dT;
@@ -2189,6 +2235,14 @@ void FAST_CODE pidController(float dT)
     // Prevent strong Iterm accumulation during stick inputs
     antiWindupScaler = constrainf((1.0f - getMotorMixRange()) * motorItermWindupPoint, 0.0f, 1.0f);
 
+#ifdef USE_AUTO_TRANSITION
+    const bool limitDepartureYaw = mixerProfileAT.phase == MIXERAT_PHASE_TRANSITIONING &&
+        headingHoldState == HEADING_HOLD_ENABLED && pidControllerApplyFn == pidApplyMulticopterRateController &&
+        navigationIsVtolDepartureHeadingActive() && !isFlightAxisAngleOverrideActive(FD_YAW) &&
+        !isFlightAxisRateOverrideActive(FD_YAW) && !FLIGHT_MODE(TURN_ASSISTANT) && !STATE(TAILSITTER);
+    const rateLimitFilter_t previousYawSlew = pidState[FD_YAW].axisAccelFilter;
+#endif
+
     for (int axis = 0; axis < 3; axis++) {
         // Apply setpoint rate of change limits
         pidApplySetpointRateLimiting(&pidState[axis], axis, dT);
@@ -2197,11 +2251,24 @@ void FAST_CODE pidController(float dT)
         checkItermLimitingActive(&pidState[axis]);
         checkItermFreezingActive(&pidState[axis], axis);
 
+#ifdef USE_AUTO_TRANSITION
+        if (axis == FD_YAW && limitDepartureYaw) {
+            // Include this tick's FW contribution on shared motors. Advance
+            // gyro D and D boost only once and retain their full correction.
+            updateAutoTransitionTargetAxisPID(dT);
+            pidState_t *yaw = &pidState[FD_YAW];
+            const float dTerm = dTermProcess(yaw, yaw->rateTarget, dT, dT_inv);
+            limitVtolDepartureYaw(yaw, previousYawSlew, dTerm, dT);
+            applyMulticopterRateOutput(yaw, yaw->rateTarget, dTerm, dT);
+            continue;
+        }
+#endif
         pidControllerApplyFn(&pidState[axis], dT, dT_inv);
     }
-
 #ifdef USE_AUTO_TRANSITION
-    updateAutoTransitionTargetAxisPID(dT);
+    if (!limitDepartureYaw) {
+        updateAutoTransitionTargetAxisPID(dT);
+    }
 #endif
 }
 

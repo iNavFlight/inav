@@ -23,12 +23,14 @@
 #include "navigation/navigation.h"
 #include "navigation/navigation_private.h"
 #include "sensors/battery.h"
+#include "sensors/gyro.h"
 #include "sensors/pitotmeter.h"
 #include "sensors/sensors.h"
 
 static timeMs_t now = 10000;
 static int airspeed = 200;
 static bool saturated;
+static bool useMotorMixRange;
 static int16_t pilotYaw;
 static fpVector3_t acceleration;
 static bool released;
@@ -59,7 +61,8 @@ bool __wrap_areSensorsCalibrating(void) { return false; }
 bool __wrap_pitotIsValidForAirspeed(bool required) { UNUSED(required); return airspeed >= 0; }
 bool __wrap_pitotHardwareHasFailed(void) { return false; }
 float __wrap_getAirspeedEstimate(void) { return airspeed; }
-bool __wrap_mixerIsOutputSaturated(void) { return saturated; }
+bool __real_mixerIsOutputSaturated(void);
+bool __wrap_mixerIsOutputSaturated(void) { return useMotorMixRange ? __real_mixerIsOutputSaturated() : saturated; }
 const fpVector3_t *__wrap_navVtolAccelerationNEU(void) { return &acceleration; }
 
 // Observe the actual controller bypass, including its early exit conditions.
@@ -229,9 +232,11 @@ static void checkMarkerPriority(void)
     }
     CHECK(markerGuidanceOwnsPositionTarget());
     CHECK(markerGuidanceOwnsHeading() && getHeadingHoldTarget() == 130);
+    CHECK(!navigationIsVtolDepartureHeadingActive());
     // Keep the wind signal present after the sample expires, during the PL hold.
     advance(65);
     CHECK(markerGuidanceOwnsHeading() && getHeadingHoldTarget() == 130);
+    CHECK(!navigationIsVtolDepartureHeadingActive());
     CHECK(releaseCount == 0);
 }
 
@@ -258,6 +263,7 @@ static void startRecovery(void)
     CHECK(attempts == 1 && STATE(MULTIROTOR));
     CHECK(posControl.navState == NAV_STATE_MIXERAT_IN_PROGRESS && !mixerATIsActive());
     CHECK(navigationGetHeadingControlState() == NAV_HEADING_CONTROL_AUTO);
+    CHECK(!navigationIsVtolDepartureHeadingActive());
 }
 
 // Model an aircraft that follows only commands sent to heading hold.
@@ -265,6 +271,9 @@ static void followUntilRetry(int ticks)
 {
     for (int i = 0; i < ticks && attempts == 1; i++) {
         tick();
+        if (attempts == 1) {
+            CHECK(!navigationIsVtolDepartureHeadingActive());
+        }
         if (navigationGetHeadingControlState() == NAV_HEADING_CONTROL_AUTO) {
             posControl.actualState.yaw = DEGREES_TO_CENTIDEGREES(getHeadingHoldTarget());
         }
@@ -287,6 +296,7 @@ static void checkRetry(bool wind, bool scan)
     }
     followUntilRetry(1800);
     CHECK(attempts == 2 && !(navGetCurrentStateFlags() & NAV_CTL_POS));
+    CHECK(navigationIsVtolDepartureHeadingActive());
     CHECK(navigationGetHeadingControlState() == NAV_HEADING_CONTROL_AUTO);
     if (wind) {
         CHECK(ABS(wrap_18000(posControl.actualState.yaw)) <= 500);
@@ -327,6 +337,7 @@ static void checkRelease(const char *scenario)
         return;
     }
     CHECK(released);
+    CHECK(!navigationIsVtolDepartureHeadingActive());
     if (!strcmp(scenario, "bailout")) {
         attitude.values.roll = 650;
     } else if (!strcmp(scenario, "pilot_yaw")) {
@@ -486,6 +497,7 @@ static void checkAltHoldSwitch(const char *scenario)
             const int previous = getConfigMixerProfile();
             tick();
             CHECK(posControl.navState == NAV_STATE_ALTHOLD_IN_PROGRESS && FLIGHT_MODE(NAV_ALTHOLD_MODE));
+            CHECK(!navigationIsVtolDepartureHeadingActive());
             if (previous != getConfigMixerProfile()) {
                 CHECK(getConfigMixerProfile() == target);
                 const int expectedZ = surfaceSelected ? (target ? 4900 : 700) : 5000;
@@ -562,6 +574,130 @@ static void checkWpSwitch(const char *scenario)
     CHECK(posControl.navState == NAV_STATE_WAYPOINT_IN_PROGRESS && posControl.activeWaypointIndex == 2);
 }
 
+static void checkDepartureYaw(const char *scenario)
+{
+    const bool mission = !strcmp(scenario, "yaw_wp_pitch");
+    const bool rateOnly = !strcmp(scenario, "yaw_rate");
+    const bool freeMix = !strcmp(scenario, "yaw_free");
+    const int axis = mission ? PITCH : ROLL;
+    const bool shared = !strcmp(scenario, "yaw_shared");
+    const motorMixer_t lift[] = {
+        {1, -1, 1, -1}, {1, -1, -1, 1}, {1, 1, 1, 1}, {1, 1, -1, -1},
+    };
+    gyroConfigMutable()->looptime = 1000;
+    gyro.targetLooptime = 1000;
+    for (int i = 0; i < 2; i++) {
+        mixerConfig_t *cfg = &mixerProfilesMutable(i)->mixer_config;
+        cfg->vtolTransitionDynamicMixer = true;
+        cfg->vtolTransitionScaleRampTimeMs = 400;
+        cfg->transition_PID_mmix_multiplier_roll = 1000;
+        cfg->transition_PID_mmix_multiplier_pitch = 1000;
+        cfg->transition_PID_mmix_multiplier_yaw = 1000;
+        cfg->motorstopOnLow = false;
+        memset(mixerProfilesMutable(i)->MotorMixers, 0, sizeof(mixerProfilesMutable(i)->MotorMixers));
+    }
+    memcpy(mixerProfilesMutable(0)->MotorMixers, lift, sizeof(lift));
+    mixerProfilesMutable(1)->MotorMixers[4].throttle = 1;
+    if (shared) {
+        mixerProfilesMutable(1)->MotorMixers[0] = (motorMixer_t){1, -1, 0, 0};
+    }
+    mixerConfigInit();
+    CHECK(getMotorCount() == 5);
+    ENABLE_STATE(AIRMODE_ACTIVE);
+    useMotorMixRange = true;
+    if (mission) {
+        startMission(0, 3, 1);
+    }
+    // A constant gyro input drives the real lateral PID. Avoid a derivative
+    // spike on the first sample. The integrators retain their normal setup.
+    pidBankMutable()->pid[axis].P = FP_PID_RATE_P_MULTIPLIER;
+    pidBankMutable()->pid[axis].D = 0;
+    if (!strcmp(scenario, "yaw_dterm")) {
+        pidBankMutable()->pid[PID_YAW].D = 15;
+    }
+    CHECK(pidInitFilters());
+    schedulePidGainsUpdate();
+    resetHeadingHoldTarget(270);
+    advance(10);
+    CHECK(navigationIsVtolDepartureHeadingActive() && isMixerTransitionMixing);
+    if (!strcmp(scenario, "yaw_pilot")) {
+        pilotYaw = 155;
+        tick();
+        CHECK(!navigationIsVtolDepartureHeadingActive());
+        pilotYaw = 0;
+        tick();
+        CHECK(navigationIsVtolDepartureHeadingActive());
+        return;
+    }
+    if (shared) {
+        // A shared lift motor carries a FW roll contribution as well. The
+        // limit must be directional and agree with the actual mixed span.
+        axisPID[ROLL] = 400;
+        autoTransitionTargetAxisPID[ROLL] = 500;
+        const int positive = mixerGetVtolYawLimit(200);
+        const int negative = mixerGetVtolYawLimit(-200);
+        CHECK(positive > negative && negative > 0);
+        axisPID[YAW] = -negative;
+        mixTable(0.001f);
+        CHECK(!mixerIsOutputSaturated());
+        axisPID[YAW] = -200;
+        mixTable(0.001f);
+        CHECK(mixerIsOutputSaturated());
+        return;
+    }
+    if (!strcmp(scenario, "yaw_mixer")) {
+        axisPID[ROLL] = 400;
+        const int room = (getMaxThrottle() - getThrottleIdleValue() - 1) / 2 - 400;
+        CHECK(mixerGetVtolYawLimit(200) == room && mixerGetVtolYawLimit(-200) == room);
+        currentMixerConfig.transition_PID_mmix_multiplier_yaw = 500;
+        CHECK(mixerGetVtolYawLimit(200) == 2 * room + 1);
+        currentMixerConfig.transition_PID_mmix_multiplier_yaw = 0;
+        CHECK(mixerGetVtolYawLimit(200) == 200);
+        return;
+    }
+    posControl.actualState.yaw = rateOnly ? 27000 : (mission ? 30000 : 24000);
+    attitude.values.yaw = posControl.actualState.yaw / 10;
+    gyro.gyroADCf[axis] = freeMix ? 0 : (rateOnly ? -450 : -400);
+    gyro.gyroADCf[YAW] = rateOnly ? 20 : 0;
+    unsigned saturationMs = 0;
+    for (int ms = 0; ms < 200; ms++) {
+        if (ms % 10 == 9) {
+            tick();
+        }
+        rcCommand[THROTTLE] = 1500;
+        updatePIDCoefficients();
+        pidController(0.001f);
+        mixTable(0.001f);
+        saturationMs += mixerIsOutputSaturated();
+    }
+    CHECK(navigationIsVtolDepartureHeadingActive() && !releaseCount && getHeadingHoldTarget() == 270);
+    if (rateOnly) {
+        // A final PID clamp would suppress gyro braking in this case.
+        CHECK(axisPID[YAW] < -30 && saturationMs > 0);
+    } else if (freeMix) {
+        CHECK(axisPID[YAW] < -100 && !saturationMs);
+    } else {
+        CHECK(axisPID[axis] >= 395 && !saturationMs);
+        CHECK(mission ? axisPID[YAW] > 0 : axisPID[YAW] < 0);
+    }
+    if (!strcmp(scenario, "yaw_abort")) {
+        const float integral = getAxisIterm(YAW);
+        CHECK(integral != 0);
+        selected = BOXID_NONE;
+        tick();
+        CHECK(!navigationIsVtolDepartureHeadingActive() && !mixerATIsActive());
+        selected = BOXNAVRTH;
+        posControl.actualState.yaw = 12300;
+        advance(10);
+        CHECK(navigationIsVtolDepartureHeadingActive() && getHeadingHoldTarget() == 123 && attempts == 2);
+        // No intervening PID tick, so changing NAV ownership must not clear I.
+        CHECK(getAxisIterm(YAW) == integral);
+        airspeed = 1300;
+        advance(150);
+        CHECK(STATE(AIRPLANE) && !navigationIsVtolDepartureHeadingActive());
+    }
+}
+
 int main(int argc, char **argv)
 {
     CHECK(argc == 2);
@@ -602,6 +738,8 @@ int main(int argc, char **argv)
         checkAltHoldSwitch(scenario);
     } else if (!strncmp(scenario, "wp_", 3)) {
         checkWpSwitch(scenario);
+    } else if (!strncmp(scenario, "yaw_", 4)) {
+        checkDepartureYaw(scenario);
     } else {
         return EXIT_FAILURE;
     }
