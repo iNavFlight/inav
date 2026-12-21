@@ -2,6 +2,29 @@
 
 #include "navigation/navigation_private.h"
 #include "navigation/navigation_vtol_mission_logic.h"
+#include "navigation/navigation_vtol_wind_capture.h"
+
+static inline bool navVtolDriftMissionHold(navigationFSMState_t state, uint8_t action, int16_t holdSeconds,
+    uint32_t elapsedMs, bool altitudeReady, bool lastWaypoint)
+{
+    if (!altitudeReady) {
+        return false;
+    }
+    if (state == NAV_STATE_WAYPOINT_FINISHED) {
+        return lastWaypoint && (action == NAV_WP_ACTION_WAYPOINT || action == NAV_WP_ACTION_HOLD_TIME);
+    }
+    // HOLD_TIME is also used while climbing to an ordinary WP's altitude.
+    // Leave room for braking before the mission moves on, without pausing its clock.
+    const uint32_t holdMs = holdSeconds > 0 ? (uint32_t)holdSeconds * 1000U : 0;
+    return state == NAV_STATE_WAYPOINT_HOLD_TIME && action == NAV_WP_ACTION_HOLD_TIME &&
+        elapsedMs < holdMs && holdMs - elapsedMs > VTOL_WV_DRIFT_TIME_MS;
+}
+
+static inline bool navVtolDriftSameFinalHold(navigationFSMState_t from, navigationFSMState_t to)
+{
+    return (from == NAV_STATE_WAYPOINT_HOLD_TIME && to == NAV_STATE_WAYPOINT_NEXT) ||
+        (from == NAV_STATE_WAYPOINT_NEXT && to == NAV_STATE_WAYPOINT_FINISHED);
+}
 
 static inline navVtolMixerATMode_e navVtolWeathervaneOwnerForState(navigationFSMState_t state, bool forcedLanding)
 {

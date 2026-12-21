@@ -1473,24 +1473,35 @@ replace the follower rate, never add to it. The selected bearing is held across
 north and 180-degree ties while supported. This includes MC-only POSH, RTH
 and missions. It does not force a stop or estimate wind from fast cruise.
 
-**Experimental XY release.** Enabling this feature also permits **one** brief
-release in a struggling post-transition RTH or mission STOP without a wind
-target. This is not a timeout for ordinary braking. Require motor mix saturation
-AND yaw error over 15 degrees for a continuous second at horizontal speed at
-most 1 m/s. Require VTOL NAV protection, trusted navigation, GPS and reliable,
-in-range ground clearance above both 5 m and `nav_land_slowdown_minalt`.
-The default 2 m `inav_max_surface_altitude` cannot satisfy this requirement.
-Without suitable AGL sensing, heading assistance still works but XY stays on.
-Do not raise a range limit beyond reliable sensor performance.
+**Experimental XY release.** Enabling this feature permits one brief release
+per post-transition RTH or mission STOP without a wind target, or per stationary
+mission hold, including MC-only missions. Require motor mix saturation AND yaw
+error over 15 degrees for a continuous second at horizontal speed at most 1 m/s,
+VTOL NAV protection, trusted navigation and GPS. Time alone never triggers release.
+
+For a mission hold, the wind controller must own yaw. Remain inside `nav_wp_radius`
+with speed demand at most 1 m/s and satisfy any enforced WP altitude. Only timed
+holds with more than 1 s remaining and final holds at a WP or HOLD_TIME qualify.
+Do not pause the mission clock or rearm relief when the last timed hold becomes
+the final hold. Flying a leg, crossing a WP or waiting only for altitude does not qualify.
+
+Use reliable AGL above both 5 m and `nav_land_slowdown_minalt` when available.
+A low range return vetoes release even before AGL converges. A failed configured
+rangefinder also blocks release. Without a rangefinder, or without reliable AGL
+(e.g. beyond sensor range), require valid height above Home exceeding both 20 m
+and `nav_land_slowdown_maxalt`, with no GPS/estimator altitude mismatch flag.
+A source change restarts confirmation or ends an active release.
+**Height above Home is not terrain clearance.** Do not enable this on routes
+where rising ground, obstacles or insufficient lateral space make drift unsafe.
 
 The XY controller resets on entry and stops integrating. Its tilt demand ramps
-to level in 250 ms. Altitude control and STOP heading remain active. Do not use
+to level in 250 ms. Altitude control and the held heading remain active. Do not use
 drift course as a compass or turn while freely drifting. Return to ordinary
 braking after at most 1 s, 1 m measured displacement, 1.5 m/s horizontal speed,
 1 m/s vertical speed, recovered heading or loss of eligibility, whichever comes
 first. These are **exit thresholds, not bounds on total travel**. Allow clearance
 for sensing delay and braking. Re-settle before ALIGN; never move Home or a WP.
-No release in MC-only flight, normal POSH, LAND, failsafe, geozone-enabled
+No release in normal POSH, LAND, failsafe, geozone-enabled
 flight, terrain follow, during pilot takeover, transition, Z protection or
 route recovery. Attitude bailout including its entry condition takes priority.
 
@@ -1539,7 +1550,8 @@ With `vtol_weathervane = ON`, `VTOL_WEATHERVANE` debug fields are:
 | `debug[5..6]` | Filtered navigation roll/pitch demands, decidegrees. |
 | `debug[7]` | When bit 9 is set: signed local compensation bearing in decidegrees. Otherwise tailsitter side: 0 unselected, +1 right, -1 left. |
 
-Mixer saturation in bit 8 alone does not trigger a release. These
+During pending or active release, bit 12 of `debug[0]` selects the height
+source (1 = Home-relative, 0 = AGL). Mixer saturation in bit 8 alone does not trigger a release. These
 active fields differ from the earlier experimental residual-controller layout.
 With the feature OFF, the original passive debug layout below is unchanged.
 

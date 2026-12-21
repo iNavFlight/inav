@@ -8,6 +8,29 @@ extern "C" {
 #include "navigation/navigation_vtol_weathervane_control.h"
 }
 
+TEST(VtolWvContext, OnlyDeliberateMissionStopsPermitRelief)
+{
+    for (auto state : {NAV_STATE_WAYPOINT_IN_PROGRESS, NAV_STATE_WAYPOINT_REACHED,
+            NAV_STATE_WAYPOINT_NEXT, NAV_STATE_WAYPOINT_RTH_LAND, NAV_STATE_POSHOLD_3D_IN_PROGRESS,
+            NAV_STATE_MIXERAT_IN_PROGRESS, NAV_STATE_RTH_HEAD_HOME}) {
+        EXPECT_FALSE(navVtolDriftMissionHold(state, NAV_WP_ACTION_HOLD_TIME, 10, 0, true, true));
+    }
+    const auto hold = NAV_STATE_WAYPOINT_HOLD_TIME;
+    EXPECT_TRUE(navVtolDriftMissionHold(hold, NAV_WP_ACTION_HOLD_TIME, 5, 2000, true, false));
+    EXPECT_FALSE(navVtolDriftMissionHold(hold, NAV_WP_ACTION_WAYPOINT, 5, 2000, true, false));
+    EXPECT_FALSE(navVtolDriftMissionHold(hold, NAV_WP_ACTION_HOLD_TIME, 5, 2000, false, false));
+    for (unsigned elapsed : {4000U, 5000U, UINT32_MAX}) {
+        EXPECT_FALSE(navVtolDriftMissionHold(hold, NAV_WP_ACTION_HOLD_TIME, 5, elapsed, true, false));
+    }
+    const auto end = NAV_STATE_WAYPOINT_FINISHED;
+    EXPECT_TRUE(navVtolDriftMissionHold(end, NAV_WP_ACTION_WAYPOINT, 0, 0, true, true));
+    EXPECT_FALSE(navVtolDriftMissionHold(end, NAV_WP_ACTION_WAYPOINT, 0, 0, true, false));
+    EXPECT_FALSE(navVtolDriftMissionHold(end, NAV_WP_ACTION_LAND, 0, 0, true, true));
+    EXPECT_TRUE(navVtolDriftSameFinalHold(hold, NAV_STATE_WAYPOINT_NEXT));
+    EXPECT_TRUE(navVtolDriftSameFinalHold(NAV_STATE_WAYPOINT_NEXT, end));
+    EXPECT_FALSE(navVtolDriftSameFinalHold(NAV_STATE_WAYPOINT_NEXT, NAV_STATE_WAYPOINT_PRE_ACTION));
+}
+
 TEST(VtolWvContext, McMissionWaypointHoldJumpAndLandShareOwner)
 {
     for (auto state : {NAV_STATE_WAYPOINT_INITIALIZE, NAV_STATE_WAYPOINT_PRE_ACTION,
@@ -96,6 +119,25 @@ protected:
         return vtolWvControlUpdate(&runtime,&input,now);
     }
 };
+
+TEST_F(VtolWvProcedure, McOnlyHoldFreezesWindTurnDuringReleaseAndHonorsPilot)
+{
+    enter(NAV_STATE_WAYPOINT_HOLD_TIME);
+    for (int i = 0; i < 100; ++i) tick();
+    const auto command = tick().commandCd;
+    ASSERT_GT(command, 0);
+    input.xyReleased = true;
+    input.yawCd = 33000;
+    for (int i = 0; i < 100; ++i) {
+        const auto out = tick();
+        ASSERT_TRUE(out.ownsHeading);
+        EXPECT_EQ(command, out.commandCd);
+    }
+    input.pilotYaw = true;
+    EXPECT_FALSE(tick().ownsHeading);
+    input.xyReleased = input.pilotYaw = false;
+    EXPECT_FALSE(tick().ownsHeading);
+}
 
 TEST_F(VtolWvProcedure, MissionHoldNextJumpAndLandPreserveCommandUntilExplicitYaw)
 {

@@ -17,19 +17,51 @@
 // Exit thresholds, NOT a guarantee of available stopping distance.
 #define VTOL_WV_DRIFT_LIMIT_CM 100
 #define VTOL_WV_DRIFT_FLOOR_CM 500
+#define VTOL_WV_DRIFT_HOME_FLOOR_CM 2000
 #define VTOL_WV_DRIFT_TIME_MS 1000U
 #define VTOL_WV_DRIFT_LEVEL_MS 250U
 #define VTOL_WV_YAW_LEAD_CD 1500
+
+typedef enum {
+    VTOL_WV_HEIGHT_BLOCKED,
+    VTOL_WV_HEIGHT_AGL,
+    VTOL_WV_HEIGHT_HOME,
+} vtolWvHeight_e;
+
+typedef struct {
+    float agl, aboveHome;
+    int32_t range, maxRange;
+    uint16_t landMin, landMax;
+    bool aglTrusted, homeValid, rangeFault;
+} vtolWvHeightInput_t;
+
+static inline vtolWvHeight_e vtolWvDriftHeight(const vtolWvHeightInput_t *in)
+{
+    const int32_t floorCm = in->landMin > VTOL_WV_DRIFT_FLOOR_CM ? in->landMin : VTOL_WV_DRIFT_FLOOR_CM;
+    // A close return vetoes release even before the AGL filter converges.
+    if (in->rangeFault || (in->range >= 0 && in->range <= floorCm)) {
+        return VTOL_WV_HEIGHT_BLOCKED;
+    }
+    if (in->aglTrusted) {
+        return isfinite(in->agl) && in->agl > floorCm && in->range > floorCm && in->range <= in->maxRange ?
+            VTOL_WV_HEIGHT_AGL : VTOL_WV_HEIGHT_BLOCKED;
+    }
+    // Home-relative altitude is not terrain clearance. Require extra margin.
+    return in->homeValid && isfinite(in->aboveHome) && in->aboveHome > VTOL_WV_DRIFT_HOME_FLOOR_CM &&
+        in->aboveHome > in->landMax ? VTOL_WV_HEIGHT_HOME : VTOL_WV_HEIGHT_BLOCKED;
+}
 
 typedef struct {
     uint32_t sinceMs, lastMs;
     float north, east;
     bool pending, active, spent;
+    uint8_t heightSource;
 } vtolWvDrift_t;
 
 typedef struct {
     bool allowed, saturated, zProtection, pilot, failsafe, restricted;
-    float north, east, speed, verticalSpeed, clearance;
+    float north, east, speed, verticalSpeed;
+    vtolWvHeight_e heightSource;
     int32_t yawErrorCd;
 } vtolWvDriftInput_t;
 
@@ -40,11 +72,12 @@ static inline bool vtolWvDriftUpdate(vtolWvDrift_t *s, const vtolWvDriftInput_t 
     s->lastMs = now;
     const bool safe = in->allowed && !in->zProtection && !in->pilot && !in->failsafe && !in->restricted &&
         isfinite(in->north) && isfinite(in->east) &&
-        isfinite(in->clearance) && in->clearance > VTOL_WV_DRIFT_FLOOR_CM &&
+        in->heightSource != VTOL_WV_HEIGHT_BLOCKED &&
         fabsf(in->verticalSpeed) < 100 && in->speed >= 0 && in->speed < VTOL_WV_MAX_SPEED_CMS;
     if (s->active) {
         const float dn = in->north - s->north, de = in->east - s->east;
-        s->active = safe && gap <= VTOL_WV_SAMPLE_GAP_MS && elapsed < VTOL_WV_DRIFT_TIME_MS &&
+        s->active = safe && s->heightSource == in->heightSource &&
+            gap <= VTOL_WV_SAMPLE_GAP_MS && elapsed < VTOL_WV_DRIFT_TIME_MS &&
             dn * dn + de * de < VTOL_WV_DRIFT_LIMIT_CM * VTOL_WV_DRIFT_LIMIT_CM &&
             (in->yawErrorCd > VTOL_WV_YAW_LEAD_CD || in->yawErrorCd < -VTOL_WV_YAW_LEAD_CD);
         return s->active;
@@ -57,8 +90,9 @@ static inline bool vtolWvDriftUpdate(vtolWvDrift_t *s, const vtolWvDriftInput_t 
         s->pending = false;
         return false;
     }
-    if (!s->pending || gap > VTOL_WV_SAMPLE_GAP_MS) {
+    if (!s->pending || gap > VTOL_WV_SAMPLE_GAP_MS || s->heightSource != in->heightSource) {
         s->pending = true;
+        s->heightSource = in->heightSource;
         s->sinceMs = now;
     } else if (elapsed >= VTOL_WV_DRIFT_TIME_MS) {
         s->pending = false;
