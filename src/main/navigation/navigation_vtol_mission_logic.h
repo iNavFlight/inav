@@ -68,13 +68,16 @@ static inline bool navVtolTransitionBlocksHomeReset(const navVtolMixerATMode_e t
            transitionOwner == NAV_VTOL_MIXERAT_MODE_LAND;
 }
 
-static inline bool navVtolRthTransitionHasSensorFailure(
+static inline bool navVtolTransitionHasSensorFailure(
     const navVtolMixerATMode_e transitionOwner,
+    const bool departing,
     const bool headingAvailable,
+    const bool altitudeAvailable,
     const bool positionTimedOut)
 {
-    return transitionOwner == NAV_VTOL_MIXERAT_MODE_RTH &&
-           (!headingAvailable || positionTimedOut);
+    return (transitionOwner == NAV_VTOL_MIXERAT_MODE_RTH ||
+            (departing && transitionOwner == NAV_VTOL_MIXERAT_MODE_WAYPOINT)) &&
+           (!headingAvailable || (departing && !altitudeAvailable) || positionTimedOut);
 }
 
 static inline bool navVtolRthLandingMcSelectionRetained(
