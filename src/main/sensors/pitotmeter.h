@@ -20,6 +20,7 @@
 #include "config/parameter_group.h"
 #include "common/filter.h"
 #include "common/calibration.h"
+#include "common/time.h"
 
 #include "drivers/pitotmeter/pitotmeter.h"
 
@@ -68,11 +69,15 @@ extern pitot_t pitot;
 #define PITOT_UPDATE_RATE_HZ        50
 #define PITOT_UPDATE_PERIOD_US      (1000000 / PITOT_UPDATE_RATE_HZ)
 #define PITOT_READ_RETRY_US         1000
+// Added to the sensor delay when the next read is scheduled. The scheduler counts the period from the start of its loop,
+// the task gets the time only after the loop's own work, which varies from run to run, so a run can start a little
+// before the time asked for
+#define PITOT_SCHEDULE_SLACK_US     100
 
 bool pitotInit(void);
 bool pitotIsCalibrationComplete(void);
 void pitotStartCalibration(void);
-uint32_t pitotUpdate(void);   // returns the delay until the next call [us]
+uint32_t pitotUpdate(timeUs_t currentTimeUs);   // currentTimeUs as the scheduler passes it, returns the delay until the next call [us]
 float getAirspeedEstimate(void);
 bool pitotIsHealthy(void);
 bool pitotIsValidForAirspeed(bool requireAccuratePitot);

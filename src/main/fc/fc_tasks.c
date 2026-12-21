@@ -220,14 +220,12 @@ void taskUpdateBaro(timeUs_t currentTimeUs)
 #ifdef USE_PITOT
 void taskUpdatePitot(timeUs_t currentTimeUs)
 {
-    UNUSED(currentTimeUs);
-
     if (!sensors(SENSOR_PITOT)) {
         return;
     }
 
-    // A non-blocking read asks to be revisited shortly, otherwise the regular period is restored
-    rescheduleTask(TASK_SELF, pitotUpdate());
+    // A non-blocking read asks for the time of its next step, otherwise the regular period is restored
+    rescheduleTask(TASK_SELF, pitotUpdate(currentTimeUs));
 }
 #endif
 

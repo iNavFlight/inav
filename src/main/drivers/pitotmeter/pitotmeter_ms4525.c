@@ -48,7 +48,12 @@ static bool ms4525_start(pitotDev_t * pitot)
     return busReadBufStart(pitot->busDev, 0xFF, &ms4525MeasurementRequest, 1);
 }
 
-// Two data frames per sample, read back to back: the first step fetches frame 0, the second one frame 1
+/*
+ * Two data frames per sample: the first step fetches frame 0, the second one frame 1. They are no longer read back to
+ * back but one task run (about 1 ms) apart. That does not change what is compared: the sensor converts once per
+ * measurement request and keeps the result, so both frames carry the same measurement (frame 1 with the stale status)
+ * and a difference between them can only come from the bus.
+ */
 static busReadStepResult_e ms4525_read_start(pitotDev_t * pitot, bool firstStep)
 {
     uint8_t * const frame = ms4525Frames[firstStep ? 0 : 1];
