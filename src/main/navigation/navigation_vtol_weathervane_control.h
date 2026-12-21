@@ -24,7 +24,7 @@ typedef enum {
 typedef struct {
     uint8_t owner; // Actual navigation procedure, not a waypoint index or RC switch position.
     bool enabled, armed, vtolMc, tailsitter;
-    bool transition, captureStop, captureAlign, recovery;
+    bool transition, captureStop, captureAlign, recovery, xyReleased;
     bool explicitHeading, pilotYaw, pilotXy, markerXy, touchdown, estimatesValid, controlValid;
     float yawCd, inheritedHeadingCd;
     float desiredTiltDeg[2]; // Limited navigation roll/pitch in the already aligned MC frame.
@@ -133,9 +133,10 @@ static inline vtolWvControlOutput_t vtolWvControlUpdate(vtolWvControlState_t *s,
     // Neither an internal transition nor a temporary loss of an explicit heading
     // source may resurrect a turn which the pilot/mission has cancelled.
     s->cancelled |= in->pilotYaw || in->explicitHeading;
-    // PL can already be centering without a yaw lock. Hold, but do not
-    // interpret that correction as wind or latch a heading cancellation.
-    const bool valid = !in->markerXy && in->controlValid && in->estimatesValid && isfinite(in->yawCd) &&
+    // Neither marker centering before yaw lock nor leveling for XY relief
+    // represents wind compensation. Hold without latching cancellation.
+    const bool valid = !in->markerXy && !in->xyReleased && in->controlValid && in->estimatesValid &&
+        isfinite(in->yawCd) &&
         isfinite(in->desiredTiltDeg[0]) && isfinite(in->desiredTiltDeg[1]);
     if (s->cancelled || in->transition || !in->vtolMc || s->tailsitter != in->tailsitter ||
         in->captureAlign || !valid || elapsed > VTOL_WV_CONTROL_GAP_MS || in->pilotXy || in->recovery ||

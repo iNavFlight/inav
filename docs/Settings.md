@@ -7850,7 +7850,7 @@ When slowing down from FW to MC, the transition is considered complete once airs
 
 ### vtol_weathervane
 
-Experimental VTOL MC heading assistance from compensating tilt and acceleration in POSH, RTH and missions, including MC-only flights. ON also permits one brief XY release during a struggling post-transition RTH or mission stop with trusted ground clearance. Requires clear drift space. OFF preserves existing behavior. See VTOL.md for limits and tests.
+Experimental VTOL MC heading assistance in POSH, RTH and missions. ON also permits brief XY release during saturated post-transition stops and mission holds, including MC-only missions. Without reliable AGL, height above Home may be used. Requires clear drift space and terrain clearance. See VTOL.md for limits.
 
 | Default | Min | Max |
 | --- | --- | --- |

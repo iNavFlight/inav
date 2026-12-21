@@ -2943,7 +2943,7 @@ static bool vtolWindEstimatesTrusted(void)
         posControl.flags.estAltStatus == EST_TRUSTED && posControl.flags.estHeadingStatus == EST_TRUSTED;
 }
 
-static bool postSwitchWindContextValid(void)
+static bool vtolWindContextValid(void)
 {
 #ifdef USE_MARKER_GUIDANCE
     if (markerGuidanceOwnsPositionTarget() || markerGuidanceOwnsHeading() ||
@@ -2952,7 +2952,7 @@ static bool postSwitchWindContextValid(void)
     }
 #endif
     const timeMs_t now = millis();
-    return weathervaneEnabled() && postSwitchHeadingIsActive() && !navMixerATRthCapture.windCancelled &&
+    return weathervaneEnabled() &&
         !navWeathervane.cancelled && !navPostSwitchHeading.recovering && !navPostSwitchHeading.followTarget &&
         !navPostSwitchHeading.landing && !posControl.flags.forcedLandingActivated &&
         now - posControl.lastValidPositionTimeMs <= VTOL_WV_SAMPLE_GAP_MS &&
@@ -2962,50 +2962,90 @@ static bool postSwitchWindContextValid(void)
         navIsCalibrationComplete() && !accIsClipped();
 }
 
+static bool postSwitchWindContextValid(void)
+{
+    return postSwitchHeadingIsActive() && !navMixerATRthCapture.windCancelled && vtolWindContextValid();
+}
+
 static bool postSwitchWindAllowed(void)
 {
     return postSwitchWindContextValid() && !FLIGHT_MODE(FAILSAFE_MODE) && !posControl.flags.forcedRTHActivated &&
         !navigationVtolMcProtectionShouldFreezeAltitudeIntegrator() && !postSwitchPilotInputActive();
 }
 
-static bool vtolDriftGroundClearanceValid(void)
+static vtolWvHeight_e vtolDriftHeight(void)
 {
+    vtolWvHeightInput_t in = {
+        .landMin = navConfig()->general.land_slowdown_minalt,
+        .landMax = navConfig()->general.land_slowdown_maxalt,
+        .range = -1,
+        .aboveHome = posControl.actualState.abs.pos.z - posControl.rthState.homePosition.pos.z,
+        .homeValid = STATE(GPS_FIX_HOME) && (posControl.rthState.homeFlags & NAV_HOME_VALID_Z) &&
+            !posControl.flags.gpsCfEstimatedAltitudeMismatch,
+    };
 #ifdef USE_RANGEFINDER
-    // EST_TRUSTED alone includes SURFACE_QUAL_MID (a propagated estimate).
-    const int32_t floorCm = MAX(VTOL_WV_DRIFT_FLOOR_CM, navConfig()->general.land_slowdown_minalt);
-    const int32_t range = rangefinderGetLatestAltitude();
-    return posControl.flags.estAglStatus == EST_TRUSTED && isEstimatedAglTrusted() &&
-        rangefinderIsHealthy() && range > floorCm && range <= positionEstimationConfig()->max_surface_altitude &&
-        posControl.actualState.agl.pos.z > floorCm;
-#else
-    return false;
+    if (sensors(SENSOR_RANGEFINDER)) {
+        in.range = rangefinderGetLatestAltitude();
+        in.maxRange = positionEstimationConfig()->max_surface_altitude;
+        in.rangeFault = !rangefinderIsHealthy() || rangefinderGetLatestRawAltitude() == RANGEFINDER_HARDWARE_FAILURE ||
+            (in.range < 0 && rangefinderGetLatestRawAltitude() >= 0);
+        in.agl = posControl.actualState.agl.pos.z;
+        in.aglTrusted = posControl.flags.estAglStatus == EST_TRUSTED && isEstimatedAglTrusted();
+    } else {
+        in.rangeFault = rangefinderConfig()->rangefinder_hardware != RANGEFINDER_NONE;
+    }
 #endif
+    return vtolWvDriftHeight(&in);
+}
+
+static bool vtolMissionHoldAllowsDrift(void)
+{
+    int16_t index;
+    if (!navWeathervaneOwnsHeading || navWeathervane.owner != NAV_VTOL_MIXERAT_MODE_WAYPOINT ||
+        wpHeadingControl.mode != NAV_WP_HEAD_MODE_NONE || !posControl.waypointListValid ||
+        !navMissionRelativeWaypointIndexToAbsolute(posControl.activeWaypointIndex - posControl.startWpIndex,
+            posControl.startWpIndex, posControl.waypointCount, NAV_MAX_WAYPOINTS, &index)) {
+        return false;
+    }
+    const navWaypoint_t *wp = &posControl.waypointList[index];
+    const float radius = navConfig()->general.waypoint_radius;
+    const fpVector3_t *pos = &posControl.actualState.abs.pos;
+    const float distanceSq = vtolWvNormSquared(pos->x - posControl.activeWaypoint.pos.x,
+        pos->y - posControl.activeWaypoint.pos.y);
+    return navVtolDriftMissionHold(posControl.navState, wp->action, wp->p1, millis() - posControl.wpReachedTime,
+            !navConfig()->general.waypoint_enforce_altitude || (posControl.wpAltitudeReached && isWaypointAltitudeReached()),
+            isLastMissionWaypoint()) &&
+        distanceSq <= radius * radius &&
+        vtolWvNormSquared(posControl.desiredState.vel.x, posControl.desiredState.vel.y) <= sq(VTOL_WV_MAX_DEMAND_CMS);
 }
 
 // Called after the vertical protection update, before consuming this cycle's XY command.
 bool navigationApplyVtolDrift(void)
 {
     vtolWvDrift_t *s = &navMixerATRthCapture.drift;
-    if (navMixerATRthCapture.stage != NAV_MIXERAT_RTH_CAPTURE_STOP || (s->spent && !s->active) ||
-        (!s->active && !weathervaneEnabled())) {
+    const bool stop = navMixerATRthCapture.stage == NAV_MIXERAT_RTH_CAPTURE_STOP &&
+        (posControl.navState == NAV_STATE_RTH_HEAD_HOME || posControl.navState == NAV_STATE_MIXERAT_MISSION_CAPTURE);
+    const bool missionHold = navMixerATRthCapture.stage == NAV_MIXERAT_RTH_CAPTURE_IDLE &&
+        (posControl.navState == NAV_STATE_WAYPOINT_HOLD_TIME || posControl.navState == NAV_STATE_WAYPOINT_FINISHED);
+    if (!s->active && !s->pending && (s->spent || !weathervaneEnabled() || (!stop && !missionHold))) {
         return false;
     }
     const navEstimatedPosVel_t *actual = navGetCurrentActualPositionAndVelocity();
     vtolWvDriftInput_t in = {
-        .allowed = (posControl.navState == NAV_STATE_RTH_HEAD_HOME ||
-                    posControl.navState == NAV_STATE_MIXERAT_MISSION_CAPTURE) &&
-            postSwitchWindContextValid() && !navPostSwitchHeading.windAlignment &&
+        .allowed = ((stop && postSwitchWindContextValid() && !navPostSwitchHeading.windAlignment) ||
+                    (missionHold && vtolWindContextValid() && vtolMissionHoldAllowsDrift())) &&
             navigationVtolMcProtectionIsNavActive() && !navigationVtolMcProtectionIsCapturingPosition() &&
-            vtolDriftGroundClearanceValid() && STATE(GPS_FIX) && !STATE(LANDING_DETECTED),
+            STATE(GPS_FIX) && !STATE(LANDING_DETECTED),
         .saturated = mixerIsOutputSaturated(),
         .zProtection = navigationVtolMcProtectionShouldFreezeAltitudeIntegrator(),
-        .pilot = postSwitchPilotInputActive(),
+        .pilot = postSwitchPilotInputActive() || posControl.flags.isAdjustingHeading,
         .failsafe = FLIGHT_MODE(FAILSAFE_MODE) || posControl.flags.forcedRTHActivated,
         .restricted = posControl.flags.isTerrainFollowEnabled,
         .north = actual->pos.x, .east = actual->pos.y,
         .speed = posControl.actualState.velXY, .verticalSpeed = actual->vel.z,
-        .clearance = posControl.actualState.agl.pos.z,
-        .yawErrorCd = wrap_18000(navPostSwitchHeading.command - posControl.actualState.yaw),
+        .heightSource = vtolDriftHeight(),
+        .yawErrorCd = wrap_18000((missionHold ? posControl.desiredState.yaw : navPostSwitchHeading.command) -
+            posControl.actualState.yaw),
     };
 #ifdef USE_GEOZONE
     in.restricted |= feature(FEATURE_GEOZONE);
@@ -4847,7 +4887,8 @@ static navigationFSMState_t navSetNewFSMState(navigationFSMState_t newState)
         if (newState != NAV_STATE_RTH_HEAD_HOME && newState != NAV_STATE_MIXERAT_MISSION_CAPTURE && !returningToLanding) {
             navMixerATRthCapture.stage = NAV_MIXERAT_RTH_CAPTURE_IDLE;
             navMixerATRthCapture.mcAlignment = false;
-            navMixerATRthCapture.drift = (vtolWvDrift_t){0};
+            const bool spent = navMixerATRthCapture.drift.spent && navVtolDriftSameFinalHold(previousState, newState);
+            navMixerATRthCapture.drift = (vtolWvDrift_t){ .spent = spent };
             navMixerATRthCapture.settle = (vtolMcProtectionSettleState_t){0};
             navPostSwitchHeading.recovering = NAV_VTOL_HEADING_RECOVERY_NONE;
         }
@@ -6820,6 +6861,7 @@ void navigationUpdateVtolWeathervane(void)
     in.transition = (flags & NAV_MIXERAT) || mixerATIsActive() || mixerATOutputsAreSettling();
     in.captureStop = navMixerATRthCapture.stage == NAV_MIXERAT_RTH_CAPTURE_STOP;
     in.captureAlign = navMixerATRthCapture.stage == NAV_MIXERAT_RTH_CAPTURE_ALIGN;
+    in.xyReleased = navMixerATRthCapture.drift.active;
     in.recovery = navigationVtolMcProtectionIsRecoveringAttitude() ||
         navigationVtolMcProtectionIsCapturingPosition() || navPostSwitchHeading.recovering;
     // Route-facing recovery is a deliberate safety handoff, not a second yaw loop.
@@ -6873,7 +6915,9 @@ void navigationUpdateVtolWeathervane(void)
             (out.ownsHeading ? 0x20 : 0) | (in.transition ? 0x40 : 0) |
             (in.captureStop || in.captureAlign ? 0x80 : 0) | (mixerIsOutputSaturated() ? 0x100 : 0) |
             (navWeathervane.vector.ready ? 0x200 : 0) | (navMixerATRthCapture.drift.active ? 0x400 : 0) |
-            (navMixerATRthCapture.drift.pending ? 0x800 : 0));
+            (navMixerATRthCapture.drift.pending ? 0x800 : 0) |
+            ((navMixerATRthCapture.drift.pending || navMixerATRthCapture.drift.active) &&
+                navMixerATRthCapture.drift.heightSource == VTOL_WV_HEIGHT_HOME ? 0x1000 : 0));
         DEBUG_SET(DEBUG_VTOL_WEATHERVANE, 1, posControl.rcAdjustment[ROLL]);
         DEBUG_SET(DEBUG_VTOL_WEATHERVANE, 2, posControl.rcAdjustment[PITCH]);
         DEBUG_SET(DEBUG_VTOL_WEATHERVANE, 3, lrintf(navWeathervane.commandCd / 10));

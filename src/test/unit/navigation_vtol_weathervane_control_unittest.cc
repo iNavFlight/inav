@@ -214,10 +214,62 @@ TEST(VtolWvCapture, HigherRateOnlyForEnabledWindAlignment)
     EXPECT_EQ(navVtolHeadingStep(0, 9000, 0, 100, 90), 150);
 }
 
+TEST(VtolWvHeight, HomeFallbackNeedsValidReferenceAndExtraMargin)
+{
+    vtolWvHeightInput_t in = {};
+    in.range = -1;
+    in.aboveHome = 2500;
+    EXPECT_EQ(VTOL_WV_HEIGHT_BLOCKED, vtolWvDriftHeight(&in));
+    in.homeValid = true;
+    EXPECT_EQ(VTOL_WV_HEIGHT_HOME, vtolWvDriftHeight(&in));
+    in.landMax = 2500;
+    EXPECT_EQ(VTOL_WV_HEIGHT_BLOCKED, vtolWvDriftHeight(&in));
+    in.landMax = 1000;
+    for (float height : {2000.f, 0.f, -500.f, NAN, INFINITY}) {
+        in.aboveHome = height;
+        EXPECT_EQ(VTOL_WV_HEIGHT_BLOCKED, vtolWvDriftHeight(&in));
+    }
+}
+
+TEST(VtolWvHeight, LowReturnAndFaultVetoHomeEvenOutsideConfiguredRange)
+{
+    vtolWvHeightInput_t in = {};
+    in.maxRange = 200;
+    in.homeValid = true;
+    in.aboveHome = 5000;
+    for (int range : {0, 100, 500}) {
+        in.range = range;
+        EXPECT_EQ(VTOL_WV_HEIGHT_BLOCKED, vtolWvDriftHeight(&in));
+    }
+    in.landMin = 700;
+    in.range = 650;
+    EXPECT_EQ(VTOL_WV_HEIGHT_BLOCKED, vtolWvDriftHeight(&in));
+    in.range = -1;
+    in.rangeFault = true;
+    EXPECT_EQ(VTOL_WV_HEIGHT_BLOCKED, vtolWvDriftHeight(&in));
+}
+
+TEST(VtolWvHeight, TrustedAglTakesPriorityAndCannotFallThroughWhenLow)
+{
+    vtolWvHeightInput_t in = {};
+    in.aglTrusted = true;
+    in.maxRange = 900;
+    in.range = 700;
+    in.agl = 650;
+    EXPECT_EQ(VTOL_WV_HEIGHT_AGL, vtolWvDriftHeight(&in));
+    in.homeValid = true;
+    in.aboveHome = 5000;
+    in.agl = 500;
+    EXPECT_EQ(VTOL_WV_HEIGHT_BLOCKED, vtolWvDriftHeight(&in));
+    in.agl = 650;
+    in.range = -1;
+    EXPECT_EQ(VTOL_WV_HEIGHT_BLOCKED, vtolWvDriftHeight(&in));
+}
+
 class VtolWvDrift : public ::testing::Test {
 protected:
     vtolWvDrift_t state = {};
-    vtolWvDriftInput_t in = {true, true, false, false, false, false, 0, 0, 50, 0, 800, 2000};
+    vtolWvDriftInput_t in = {true, true, false, false, false, false, 0, 0, 50, 0, VTOL_WV_HEIGHT_AGL, 2000};
     uint32_t now = UINT32_MAX - 500;
     bool tick(unsigned dt = 10)
     {
@@ -264,7 +316,7 @@ TEST_F(VtolWvDrift, AbortIsImmediateAndCannotRetryAfterInterruption)
         trigger();
         switch (reason) {
             case 0: in.allowed = false; break;
-            case 1: in.clearance = 500; break;
+            case 1: in.heightSource = VTOL_WV_HEIGHT_BLOCKED; break;
             case 2: in.north = 80; in.east = 60; break;
             case 3: in.speed = 150; break;
             case 4: in.verticalSpeed = -100; break;
@@ -282,6 +334,18 @@ TEST_F(VtolWvDrift, AbortIsImmediateAndCannotRetryAfterInterruption)
             EXPECT_FALSE(tick());
         }
     }
+}
+
+TEST_F(VtolWvDrift, HeightSourceChangeRestartsQualificationAndEndsActiveRelease)
+{
+    for (int i = 0; i < 99; ++i) {
+        ASSERT_FALSE(tick());
+    }
+    in.heightSource = VTOL_WV_HEIGHT_HOME;
+    trigger();
+    in.heightSource = VTOL_WV_HEIGHT_AGL;
+    EXPECT_FALSE(tick());
+    EXPECT_TRUE(state.spent);
 }
 
 TEST_F(VtolWvDrift, NoCreditFromTimeSpentInBailoutOrFailsafe)
