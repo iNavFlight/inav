@@ -178,7 +178,7 @@ protected:
         posControl.navState = mission ? NAV_STATE_WAYPOINT_RTH_LAND : NAV_STATE_RTH_LANDING;
     }
 
-    vtolWvControlOutput_t controlHeading(bool windEnabled = true)
+    vtolWvControlOutput_t controlHeading(bool windEnabled = true, bool vector = false)
     {
         // Same order as applyMulticopterNavigationController: apply the live PL
         // target before active weathervaning observes ownership and recovery.
@@ -194,6 +194,7 @@ protected:
         input.captureStop = transitionCaptureActive;
         input.recovery = recoveryActive || captureActive;
         input.explicitHeading = markerGuidanceOwnsHeading();
+        input.markerXy = markerGuidanceOwnsPositionTarget();
         input.pilotYaw = !FLIGHT_MODE(FAILSAFE_MODE) && posControl.flags.isAdjustingHeading;
         input.pilotXy = !FLIGHT_MODE(FAILSAFE_MODE) && posControl.flags.isAdjustingPosition;
         input.touchdown = STATE(LANDING_DETECTED) || (currentFlags & NAV_CTL_EMERG);
@@ -204,6 +205,10 @@ protected:
         input.estimatesValid = posControl.flags.estPosStatus == EST_TRUSTED &&
             posControl.flags.estVelStatus == EST_TRUSTED && posControl.flags.estAltStatus == EST_TRUSTED;
         input.desiredTiltDeg[0] = 6;
+        if (vector) {
+            input.sample.valid = input.sample.fresh = true;
+            input.sample.slope[0] = -0.12f;
+        }
         input.rateLimit = 5;
         input.deadbandDeg = 1;
         const auto output = vtolWvControlUpdate(&activeWind, &input, nowMs);
@@ -715,6 +720,44 @@ TEST_F(MarkerGuidanceRuntimeTest, LandingGateAndControllerUseMarkerHeadingInstea
     tick();
     EXPECT_FALSE(markerGuidanceApplyHeadingOverride(&controllerHeading));
     EXPECT_EQ(9000, navVtolHeadingSelect(&retainedHeading, true, 0));
+}
+
+TEST_F(MarkerGuidanceRuntimeTest, PrelandingMarkerXyStopsWindVectorBeforeYawLock)
+{
+    flightModeFlags = NAV_RTH_MODE;
+    posControl.navState = NAV_STATE_RTH_LOITER_PRIOR_TO_LANDING;
+    posControl.actualState.yaw = 9000;
+    for (unsigned i = 0; i < 60; i++) {
+        tick();
+        controlHeading(true, true);
+    }
+    ASSERT_TRUE(activeWind.aligning);
+    const int32_t before = posControl.desiredState.yaw;
+    for (unsigned i = 0; i < 15; i++) {
+        sample();
+        const auto out = controlHeading(true, true);
+        ASSERT_FALSE(markerGuidanceOwnsHeading());
+        if (markerGuidanceOwnsPositionTarget()) {
+            EXPECT_EQ(out.status, VTOL_WV_CONTROL_OBSERVING);
+            EXPECT_TRUE(out.ownsHeading);
+            EXPECT_FALSE(activeWind.aligning);
+            EXPECT_FALSE(activeWind.vector.started);
+            EXPECT_FALSE(activeWind.cancelled);
+            EXPECT_EQ(activeWind.filteredTiltDeg[0], 0);
+        }
+    }
+    ASSERT_TRUE(markerGuidanceOwnsPositionTarget());
+    EXPECT_LE(abs(posControl.desiredState.yaw - before), 100); // At most two unconfirmed samples at 5 deg/s.
+    posControl.actualState.abs.pos.x = posControl.actualState.abs.pos.y = 100;
+    sample();
+    ASSERT_EQ(controlHeading(true, true).status, VTOL_WV_CONTROL_CANCELLED);
+    EXPECT_EQ(posControl.desiredState.yaw, 9000);
+    tick(2001);
+    EXPECT_FALSE(controlHeading(true, true).ownsHeading);
+    sample(100, 100, 100, 400);
+    EXPECT_FALSE(controlHeading(true, true).ownsHeading);
+    EXPECT_TRUE(activeWind.cancelled);
+    EXPECT_FALSE(activeWind.vector.started);
 }
 
 TEST_F(MarkerGuidanceRuntimeTest, PrelandingWaitsForXyBeforeTakingMarkerHeading)

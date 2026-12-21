@@ -5,10 +5,11 @@
 #include <stdint.h>
 #include <math.h>
 #include <string.h>
+#include "navigation/navigation_vtol_wind_capture.h"
 
-#define VTOL_WV_CONTROL_FILTER_MS 500U
-#define VTOL_WV_CONTROL_GAP_MS 250U
-#define VTOL_WV_CONTROL_MAX_LEAD_CD 1500.0f
+#define VTOL_WV_CONTROL_FILTER_MS VTOL_WV_WINDOW_MS
+#define VTOL_WV_CONTROL_GAP_MS VTOL_WV_SAMPLE_GAP_MS
+#define VTOL_WV_CONTROL_MAX_LEAD_CD VTOL_WV_YAW_LEAD_CD
 
 typedef enum {
     VTOL_WV_CONTROL_INACTIVE = 0,
@@ -17,16 +18,18 @@ typedef enum {
     VTOL_WV_CONTROL_TURN,
     VTOL_WV_CONTROL_CANCELLED,
     VTOL_WV_CONTROL_RECOVERY,
+    VTOL_WV_CONTROL_VECTOR,
 } vtolWvControlStatus_e;
 
 typedef struct {
     uint8_t owner; // Actual navigation procedure, not a waypoint index or RC switch position.
     bool enabled, armed, vtolMc, tailsitter;
     bool transition, captureStop, captureAlign, recovery;
-    bool explicitHeading, pilotYaw, pilotXy, touchdown, estimatesValid, controlValid;
+    bool explicitHeading, pilotYaw, pilotXy, markerXy, touchdown, estimatesValid, controlValid;
     float yawCd, inheritedHeadingCd;
     float desiredTiltDeg[2]; // Limited navigation roll/pitch in the already aligned MC frame.
     float rateLimit, deadbandDeg;
+    vtolWvSample_t sample;
 } vtolWvControlInput_t;
 
 typedef struct {
@@ -36,6 +39,9 @@ typedef struct {
     uint32_t lastMs;
     float commandCd;
     float filteredTiltDeg[2];
+    vtolWvVector_t vector;
+    float vectorTargetCd;
+    bool aligning;
 } vtolWvControlState_t;
 
 typedef struct {
@@ -67,8 +73,7 @@ static inline uint8_t vtolWvCaptureRateLimit(bool enabled, bool windAlignment, u
     return enabled && windAlignment && windRate < profileRate ? windRate : profileRate;
 }
 
-// Used only by the existing FW-wind capture alignment. MC Z is the tailsitter's
-// physical nose, so the wing plane MC Y-Z is 90 degrees from this heading axis.
+// MC Z is the tailsitter's physical nose; the MC Y-Z wing plane is 90 degrees from this axis.
 static inline float vtolWvHeadingForWind(float windFromCd, float referenceCd, bool tailsitter)
 {
     if (!tailsitter) {
@@ -83,6 +88,26 @@ static inline void vtolWvClearTilt(vtolWvControlState_t *s)
 {
     s->filteredTiltDeg[0] = s->filteredTiltDeg[1] = 0;
     s->tailsitterSide = 0;
+}
+
+static inline bool vtolWvCaptureTarget(const vtolWvControlState_t *s, uint32_t now,
+    int32_t reference, bool hasFwTarget, int32_t *target)
+{
+    if (!s->capturing || s->cancelled || !s->vector.ready || now - s->vector.sampleMs > VTOL_WV_SAMPLE_GAP_MS) {
+        return false;
+    }
+    const int32_t candidate = lrintf(vtolWvHeadingForWind(s->vector.directionCd, reference, s->tailsitter));
+    if (hasFwTarget && !vtolWvDirectionsAgree(candidate, *target)) {
+        return false;
+    }
+    *target = candidate;
+    return true;
+}
+
+static inline void vtolWvResetVector(vtolWvControlState_t *s)
+{
+    s->aligning = false;
+    memset(&s->vector, 0, sizeof(s->vector));
 }
 
 static inline vtolWvControlOutput_t vtolWvControlUpdate(vtolWvControlState_t *s,
@@ -108,6 +133,22 @@ static inline vtolWvControlOutput_t vtolWvControlUpdate(vtolWvControlState_t *s,
     // Neither an internal transition nor a temporary loss of an explicit heading
     // source may resurrect a turn which the pilot/mission has cancelled.
     s->cancelled |= in->pilotYaw || in->explicitHeading;
+    // PL can already be centering without a yaw lock. Hold, but do not
+    // interpret that correction as wind or latch a heading cancellation.
+    const bool valid = !in->markerXy && in->controlValid && in->estimatesValid && isfinite(in->yawCd) &&
+        isfinite(in->desiredTiltDeg[0]) && isfinite(in->desiredTiltDeg[1]);
+    if (s->cancelled || in->transition || !in->vtolMc || s->tailsitter != in->tailsitter ||
+        in->captureAlign || !valid || elapsed > VTOL_WV_CONTROL_GAP_MS || in->pilotXy || in->recovery ||
+        (s->capturing && !in->captureStop)) {
+        vtolWvResetVector(s);
+    } else {
+        // A degree of compensating tilt corresponds to about 17 cm/s^2 near hover.
+        vtolWvObserve(&s->vector, &in->sample, now, in->deadbandDeg * 17.12f,
+            s->aligning ? fmaxf(15, in->rateLimit) : 15);
+        if (!s->vector.ready) {
+            s->aligning = false;
+        }
+    }
     if (s->cancelled) {
         vtolWvClearTilt(s);
         s->wasOwner = false;
@@ -132,8 +173,6 @@ static inline vtolWvControlOutput_t vtolWvControlUpdate(vtolWvControlState_t *s,
         out.status = VTOL_WV_CONTROL_OBSERVING;
         return out;
     }
-    const bool valid = in->controlValid && in->estimatesValid && isfinite(in->yawCd) &&
-        isfinite(in->desiredTiltDeg[0]) && isfinite(in->desiredTiltDeg[1]);
     if (!valid || elapsed > VTOL_WV_CONTROL_GAP_MS || in->pilotXy || in->recovery) {
         vtolWvClearTilt(s);
         s->suspended = true;
@@ -195,14 +234,34 @@ static inline vtolWvControlOutput_t vtolWvControlUpdate(vtolWvControlState_t *s,
             const float pitch = s->filteredTiltDeg[1];
             rate = -s->tailsitterSide * copysignf(fmaxf(0, fabsf(pitch) - in->deadbandDeg), pitch);
         }
-        // Fixed unity conversion: one excess degree of tilt requests one deg/s.
+        // One owner: replace, never add to, the tilt-follower rate. Latch the
+        // chosen side across the +/-180 discontinuity while support persists.
+        if (s->vector.ready) {
+            const float reference = s->aligning ? s->vectorTargetCd : s->commandCd;
+            const float target = vtolWvHeadingForWind(s->vector.directionCd, reference, in->tailsitter);
+            if (!s->aligning && fabsf(vtolWvError(target, s->commandCd)) > VTOL_WV_CONTROL_MAX_LEAD_CD) {
+                s->vectorTargetCd = target;
+                s->aligning = true;
+            }
+            if (s->aligning && !vtolWvDirectionsAgree(lrintf(target), lrintf(s->vectorTargetCd))) {
+                vtolWvResetVector(s);
+            }
+            if (s->aligning) {
+                const float error = vtolWvError(s->vectorTargetCd, s->commandCd);
+                rate = error * 10.0f / elapsed;
+                out.status = VTOL_WV_CONTROL_VECTOR;
+                if (fabsf(error) < 1) {
+                    s->aligning = false;
+                }
+            }
+        }
         rate = vtolWvBound(rate, in->rateLimit);
         const float delta = rate * elapsed * 0.1f;
         const float lead = vtolWvError(s->commandCd, in->yawCd);
         if (fabsf(lead + delta) <= VTOL_WV_CONTROL_MAX_LEAD_CD || fabsf(lead + delta) < fabsf(lead)) {
             s->commandCd = vtolWvWrap(s->commandCd + delta);
             out.rateDps = rate;
-            if (delta != 0) {
+            if (delta != 0 && !s->aligning) {
                 out.status = VTOL_WV_CONTROL_TURN;
             }
         }

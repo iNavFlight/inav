@@ -146,7 +146,7 @@ static inline void navVtolHeadingCaptureHandoff(navVtolHeadingState_t *state,
     }
 }
 
-static inline int32_t navVtolHeadingStep(int32_t command, int32_t target, int32_t actual,
+static inline int32_t navVtolHeadingStepLimited(int32_t command, int32_t target, int32_t actual,
     uint32_t elapsedMs, uint8_t configuredRateDegS)
 {
     // Do not accumulate a large heading error when the airframe cannot follow.
@@ -154,10 +154,8 @@ static inline int32_t navVtolHeadingStep(int32_t command, int32_t target, int32_
     if (lead > NAV_VTOL_WIND_HEADING_MAX_LEAD_CD || lead < -NAV_VTOL_WIND_HEADING_MAX_LEAD_CD) {
         return command;
     }
-    const uint32_t rate = configuredRateDegS < NAV_VTOL_WIND_HEADING_RATE_DEG_S ?
-        configuredRateDegS : NAV_VTOL_WIND_HEADING_RATE_DEG_S;
     const uint32_t dt = elapsedMs < 100U ? elapsedMs : 100U;
-    const int32_t step = rate * dt / 10U;
+    const int32_t step = configuredRateDegS * dt / 10U;
     const int32_t error = navVtolHeadingError(target, command);
     const int32_t delta = error > step ? step : (error < -step ? -step : error);
     const int32_t nextLead = lead + delta;
@@ -165,4 +163,12 @@ static inline int32_t navVtolHeadingStep(int32_t command, int32_t target, int32_
         return command;
     }
     return navVtolHeadingWrap(command + delta);
+}
+
+static inline int32_t navVtolHeadingStep(int32_t command, int32_t target, int32_t actual,
+    uint32_t elapsedMs, uint8_t configuredRateDegS)
+{
+    const uint8_t rate = configuredRateDegS < NAV_VTOL_WIND_HEADING_RATE_DEG_S ?
+        configuredRateDegS : NAV_VTOL_WIND_HEADING_RATE_DEG_S;
+    return navVtolHeadingStepLimited(command, target, actual, elapsedMs, rate);
 }

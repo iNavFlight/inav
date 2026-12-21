@@ -1022,3 +1022,10 @@ bool navIsCalibrationComplete(void)
 {
     return gravityCalibrationComplete();
 }
+
+#ifdef USE_AUTO_TRANSITION
+const fpVector3_t *navVtolAccelerationNEU(void)
+{
+    return &posEstimator.imu.accelNEU;
+}
+#endif

@@ -7850,7 +7850,7 @@ When slowing down from FW to MC, the transition is considered complete once airs
 
 ### vtol_weathervane
 
-Experimental VTOL MC navigation heading assistance from filtered navigation tilt, not a wind measurement. OFF preserves existing behavior. ON enables weathervaning in POSH, RTH and waypoint missions, including MC-only flights. Ordinary copters are excluded. Tailsitters aim to put airflow in the wing plane. Explicit mission heading and accepted pilot yaw cancel it for the current navigation procedure. See VTOL.md for limitations and bench tests.
+Experimental VTOL MC heading assistance from compensating tilt and acceleration in POSH, RTH and missions, including MC-only flights. ON also permits one brief XY release during a struggling post-transition RTH or mission stop with trusted ground clearance. Requires clear drift space. OFF preserves existing behavior. See VTOL.md for limits and tests.
 
 | Default | Min | Max |
 | --- | --- | --- |
@@ -7870,11 +7870,11 @@ Minimum navigation-requested compensating tilt in degrees for experimental VTOL 
 
 ### vtol_weathervane_rate
 
-Maximum heading target slew in degrees/s for experimental VTOL weathervaning, also bounded by heading_hold_rate_limit. This is not a PID gain or additional yaw authority. Further target advance is blocked when it would increase heading lead beyond 15 degrees.
+Maximum heading target slew in degrees/s for initial wind alignment and subsequent weathervaning, also bounded by heading_hold_rate_limit. Not a PID gain. Heading lead is limited to 15 degrees.
 
 | Default | Min | Max |
 | --- | --- | --- |
-| 5 | 1 | 30 |
+| 5 | 1 | 90 |
 
 ---
 
