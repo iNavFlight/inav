@@ -841,7 +841,7 @@ static bool gpsParseFrameUBLOX(void)
                 }
 
                 for (int j = 40; j < _payload_length; j += 30) {
-                    if (strnstr((const char *)(_buffer.bytes + j), "L1L5", 30)) {
+                    if (sl_strnstr((const char *)(_buffer.bytes + j), "L1L5", 30)) {
                         ubxDualBand = true;
                         break;
                     }
