@@ -1,0 +1,25 @@
+name: Cleanup old artifacts
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete artifacts older than 7 days
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cutoff=$(date -d '7 days ago' +%s)
+          gh api --paginate "/repos/${{ github.repository }}/actions/artifacts" \
+            --jq '.artifacts[] | select((.created_at | fromdateiso8601) < '"$cutoff"') | .id' \
+            | while read id; do
+                echo "Deleting $id"
+                gh api -X DELETE "/repos/${{ github.repository }}/actions/artifacts/$id" || true
+              done
