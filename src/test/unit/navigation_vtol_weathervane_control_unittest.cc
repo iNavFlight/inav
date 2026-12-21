@@ -300,6 +300,28 @@ TEST_F(VtolWvDrift, NoCreditFromTimeSpentInBailoutOrFailsafe)
     }
 }
 
+TEST_F(VtolWvDrift, ShortInterruptionRequiresAFullNewConfirmation)
+{
+    for (unsigned reason = 0; reason < 4; reason++) {
+        state = {};
+        const auto initial = in;
+        for (int i = 0; i < 99; i++) {
+            ASSERT_FALSE(tick());
+        }
+        ASSERT_TRUE(state.pending);
+        switch (reason) {
+        case 0: in.allowed = false; break;
+        case 1: in.saturated = false; break;
+        case 2: in.zProtection = true; break;
+        case 3: in.yawErrorCd = 1500; break;
+        }
+        ASSERT_FALSE(tick());
+        EXPECT_FALSE(state.pending);
+        in = initial;
+        trigger();
+    }
+}
+
 TEST_F(VtolWvControl, DisabledAndOrdinaryCoptersNeverOwnHeading)
 {
     in.enabled = false;
