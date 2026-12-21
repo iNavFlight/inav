@@ -25,6 +25,13 @@ protected:
     vtolWvControlState_t state = {};
     vtolWvControlInput_t in = {};
     uint32_t now = 0;
+    void steadyWind(float north, float east)
+    {
+        in.desiredTiltDeg[0] = in.desiredTiltDeg[1] = 0;
+        in.sample.valid = in.sample.fresh = true;
+        in.sample.slope[0] = north / 981;
+        in.sample.slope[1] = east / 981;
+    }
     void SetUp() override
     {
         in.enabled = in.armed = in.vtolMc = in.estimatesValid = in.controlValid = true;
@@ -50,6 +57,248 @@ protected:
         return out;
     }
 };
+
+TEST_F(VtolWvControl, TailwindInMcOnlyMissionCanTurnWithoutRollAndLocksSideAt180)
+{
+    in.owner = NAV_VTOL_MIXERAT_MODE_WAYPOINT;
+    steadyWind(-120, 0);
+    in.rateLimit = 90;
+    EXPECT_EQ(run(1000).commandCd, 0);
+    auto turn = tick();
+    ASSERT_EQ(turn.status, VTOL_WV_CONTROL_VECTOR);
+    EXPECT_FLOAT_EQ(turn.rateDps, -90);
+    steadyWind(-120, 1);
+    EXPECT_LT(run(600, true).rateDps, 0);
+    run(1600, true);
+    EXPECT_NEAR(in.yawCd, 18000, 1);
+}
+
+TEST_F(VtolWvControl, ReversalInLongPosholdRequiresFreshEvidence)
+{
+    in.owner = NAV_VTOL_MIXERAT_MODE_POSHOLD;
+    steadyWind(100, 0);
+    EXPECT_EQ(run(2000).commandCd, 0);
+    steadyWind(-100, 0);
+    EXPECT_EQ(run(500).commandCd, 0);
+    EXPECT_EQ(run(600).status, VTOL_WV_CONTROL_VECTOR);
+    EXPECT_LE(fabsf(vtolWvError(run(5000).commandCd, in.yawCd)), 1500);
+}
+
+TEST_F(VtolWvControl, TailsitterUsesNearestWingPlaneAndDoesNotFlipAtTie)
+{
+    in.tailsitter = true;
+    in.yawCd = 35000;
+    steadyWind(100, 0);
+    EXPECT_LT(run(1100).rateDps, 0);
+    EXPECT_EQ(state.vectorTargetCd, 27000);
+    state = {};
+    in.yawCd = 0;
+    steadyWind(100, 0);
+    ASSERT_GT(run(1050).rateDps, 0);
+    steadyWind(100, 5);
+    EXPECT_GT(run(500).rateDps, 0);
+    EXPECT_EQ(state.vectorTargetCd, 9000);
+}
+
+TEST_F(VtolWvControl, TwoWindowsMustAgreeAndGapCannotCompleteConfirmation)
+{
+    steadyWind(0, 100);
+    run(510);
+    EXPECT_TRUE(state.vector.previousValid);
+    steadyWind(0, -100);
+    EXPECT_EQ(run(500).rateDps, 0);
+    EXPECT_FALSE(state.vector.ready);
+    tick(300);
+    EXPECT_EQ(run(600).rateDps, 0);
+    EXPECT_LT(run(500).rateDps, 0);
+    in.sample.yawRate = 70;
+    EXPECT_EQ(tick().rateDps, 0);
+    EXPECT_FALSE(state.vector.ready);
+}
+
+TEST_F(VtolWvControl, BrakingAndNavigationAccelerationAreNotAReversedWind)
+{
+    steadyWind(-200, 0);
+    in.sample.acceleration[0] = -200;
+    for (unsigned i = 0; i < 120; i++) {
+        in.sample.velocity[0] = 120 - 2 * (int)i;
+        EXPECT_EQ(tick().commandCd, 0);
+    }
+    in.sample.acceleration[0] = 0;
+    in.sample.speedDemand = 500;
+    EXPECT_EQ(run(2000).commandCd, 0);
+    in.sample.speedDemand = 0;
+    in.sample.acceleration[0] = -300;
+    EXPECT_EQ(run(2000).commandCd, 0);
+    EXPECT_FALSE(state.vector.ready);
+}
+
+TEST_F(VtolWvControl, StopObservesButNeverSteersAndConflictingFwWins)
+{
+    steadyWind(0, 100);
+    in.captureStop = true;
+    EXPECT_FALSE(run(1200).ownsHeading);
+    int32_t target = 20000;
+    EXPECT_FALSE(vtolWvCaptureTarget(&state, now, 0, true, &target));
+    EXPECT_EQ(target, 20000);
+    EXPECT_TRUE(vtolWvCaptureTarget(&state, now, 0, false, &target));
+    EXPECT_EQ(target, 9000);
+    target = 8400;
+    EXPECT_TRUE(vtolWvCaptureTarget(&state, now, 0, true, &target));
+    EXPECT_EQ(target, 9000);
+    EXPECT_FALSE(vtolWvCaptureTarget(&state, now + 251, 0, false, &target));
+    in.captureStop = false;
+    in.captureAlign = true;
+    EXPECT_FALSE(tick().ownsHeading);
+    EXPECT_FALSE(state.vector.ready);
+    in.captureAlign = false;
+    EXPECT_EQ(run(500).commandCd, 0);
+}
+
+TEST_F(VtolWvControl, PilotYawAndExplicitHeadingCancelEvenAcrossInternalTransitions)
+{
+    for (auto block : {&in.pilotYaw, &in.explicitHeading}) {
+        state = {};
+        in.owner = NAV_VTOL_MIXERAT_MODE_WAYPOINT;
+        steadyWind(0, 100);
+        ASSERT_GT(run(1200).rateDps, 0);
+        *block = true;
+        EXPECT_FALSE(tick().ownsHeading);
+        *block = false;
+        in.transition = true;
+        tick();
+        in.transition = false;
+        EXPECT_FALSE(run(2000).ownsHeading);
+        in.owner = NAV_VTOL_MIXERAT_MODE_RTH;
+        in.yawCd = 27000;
+        EXPECT_EQ(tick().commandCd, 27000);
+        EXPECT_FALSE(state.vector.ready);
+        in.yawCd = 0;
+    }
+}
+
+TEST_F(VtolWvControl, BailoutPilotPositionTransitionOrLostConfidenceDiscardTurn)
+{
+    for (auto block : {&in.pilotXy, &in.recovery, &in.transition, &in.touchdown, &in.estimatesValid,
+                       &in.sample.valid, &in.armed, &in.vtolMc}) {
+        state = {};
+        steadyWind(0, 120);
+        ASSERT_TRUE(run(1200).rateDps > 0);
+        *block = !*block;
+        EXPECT_EQ(tick().rateDps, 0);
+        EXPECT_FALSE(state.vector.ready);
+        EXPECT_FALSE(state.aligning);
+        *block = !*block;
+        EXPECT_EQ(run(500).rateDps, 0);
+    }
+}
+
+TEST_F(VtolWvControl, StaleAndNonfiniteVectorIsNeverReused)
+{
+    now = UINT32_MAX - 100;
+    steadyWind(0, 120);
+    ASSERT_TRUE(run(1100).rateDps > 0);
+    in.sample.fresh = false;
+    EXPECT_EQ(run(300).rateDps, 0);
+    in.sample.fresh = true;
+    in.sample.acceleration[2] = NAN;
+    EXPECT_EQ(run(2000).rateDps, 0);
+    EXPECT_FALSE(state.vector.ready);
+}
+
+TEST(VtolWvCapture, HigherRateOnlyForEnabledWindAlignment)
+{
+    EXPECT_EQ(navVtolHeadingStepLimited(0, 9000, 0, 100, vtolWvCaptureRateLimit(true, true, 90, 60)), 600);
+    EXPECT_EQ(navVtolHeadingStepLimited(0, 9000, 0, 100, vtolWvCaptureRateLimit(true, true, 90, 100)), 900);
+    EXPECT_EQ(navVtolHeadingStepLimited(900, 9000, 0, 100, 90), 900);
+    EXPECT_EQ(navVtolHeadingStep(0, 9000, 0, 100, 90), 150);
+}
+
+class VtolWvDrift : public ::testing::Test {
+protected:
+    vtolWvDrift_t state = {};
+    vtolWvDriftInput_t in = {true, true, false, false, false, false, 0, 0, 50, 0, 800, 2000};
+    uint32_t now = UINT32_MAX - 500;
+    bool tick(unsigned dt = 10)
+    {
+        now += dt;
+        return vtolWvDriftUpdate(&state, &in, now);
+    }
+    void trigger()
+    {
+        for (int i = 0; i < 100; i++) {
+            ASSERT_FALSE(tick());
+        }
+        ASSERT_TRUE(tick());
+    }
+};
+
+TEST_F(VtolWvDrift, TimeOrSingleSymptomsAloneNeverReleasePosition)
+{
+    for (int i = 0; i < 300; i++) {
+        in.saturated = i < 150;
+        in.yawErrorCd = i < 150 ? 0 : -2000;
+        EXPECT_FALSE(tick());
+    }
+    in.saturated = true;
+    in.speed = 120;
+    for (int i = 0; i < 150; i++) {
+        EXPECT_FALSE(tick());
+    }
+    in.speed = 50;
+    trigger();
+    for (int i = 0; i < 99; i++) {
+        EXPECT_TRUE(tick());
+    }
+    EXPECT_FALSE(tick());
+    for (int i = 0; i < 200; i++) {
+        EXPECT_FALSE(tick());
+    }
+}
+
+TEST_F(VtolWvDrift, AbortIsImmediateAndCannotRetryAfterInterruption)
+{
+    for (unsigned reason = 0; reason < 12; reason++) {
+        state = {};
+        const auto initial = in;
+        trigger();
+        switch (reason) {
+            case 0: in.allowed = false; break;
+            case 1: in.clearance = 500; break;
+            case 2: in.north = 80; in.east = 60; break;
+            case 3: in.speed = 150; break;
+            case 4: in.verticalSpeed = -100; break;
+            case 5: in.yawErrorCd = 1500; break;
+            case 6: in.east = NAN; break;
+            case 7: now += 300; break;
+            case 8: in.zProtection = true; break;
+            case 9: in.pilot = true; break;
+            case 10: in.failsafe = true; break;
+            case 11: in.restricted = true; break;
+        }
+        EXPECT_FALSE(tick());
+        in = initial;
+        for (int i = 0; i < 150; i++) {
+            EXPECT_FALSE(tick());
+        }
+    }
+}
+
+TEST_F(VtolWvDrift, NoCreditFromTimeSpentInBailoutOrFailsafe)
+{
+    for (auto block : {&in.zProtection, &in.pilot, &in.failsafe, &in.restricted}) {
+        state = {};
+        for (int i = 0; i < 80; i++) {
+            EXPECT_FALSE(tick());
+        }
+        *block = true;
+        for (int i = 0; i < 150; i++) {
+            EXPECT_FALSE(tick());
+        }
+        *block = false;
+        trigger();
+    }
+}
 
 TEST_F(VtolWvControl, DisabledAndOrdinaryCoptersNeverOwnHeading)
 {

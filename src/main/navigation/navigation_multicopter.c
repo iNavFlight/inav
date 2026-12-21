@@ -827,6 +827,15 @@ static void updatePositionAccelController_MC(timeDelta_t deltaMicros, float maxA
 
 static void applyMulticopterPositionController(timeUs_t currentTimeUs)
 {
+#ifdef USE_AUTO_TRANSITION
+    // Z protection has already run. Bypass both XY loops, not just their outputs.
+    if (navigationApplyVtolDrift()) {
+        posControl.flags.horizontalPositionDataConsumed = true;
+        rcCommand[PITCH] = pidAngleToRcCommand(posControl.rcAdjustment[PITCH], pidProfile()->max_angle_inclination[FD_PITCH]);
+        rcCommand[ROLL] = pidAngleToRcCommand(posControl.rcAdjustment[ROLL], pidProfile()->max_angle_inclination[FD_ROLL]);
+        return;
+    }
+#endif
     // Apply controller only if position source is valid. In absence of valid pos sensor (GPS loss), we'd stick in forced ANGLE mode
     // and pilots input would be passed thru to PID controller
     if (posControl.flags.estPosStatus < EST_USABLE) {
