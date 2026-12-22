@@ -6,7 +6,7 @@
 
 ## Flashing firmware
 
-We often see reports of users having problems flashing new firmware with this baord. The following sugestions usually seem to fix the issues.
+We often see reports of users having problems flashing new firmware with this baord. The following suggestions usually seem to fix the issues.
 
 * Remove SD Card
 * Disconnect devices from UART1 and UART3
