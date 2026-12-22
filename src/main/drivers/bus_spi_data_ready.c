@@ -126,7 +126,7 @@ bool spiDataReadyInit(const busDevice_t *dev, uint8_t reg, uint8_t len, spiDataR
     return true;
 }
 
-void spiDataReadyRequest(const busDevice_t *dev)
+void spiDataReadyRequest(const busDevice_t *dev, bool laterIfBusy)
 {
     const SPIDevice device = dev->busdev.spi.spiBus;
     spiDataReadyState_t *r = &spiDataReady[device];
@@ -136,7 +136,9 @@ void spiDataReadyRequest(const busDevice_t *dev)
         return;
     }
     if (r->mainLoopHolds || r->running) {
-        r->pending = true;
+        if (laterIfBusy) {
+            r->pending = true;
+        }
         return;
     }
     spiDataReadyStart(device);
