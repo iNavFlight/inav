@@ -49,6 +49,7 @@ typedef enum {
     NAV_VTOL_MIXERAT_MODE_LAND,
     NAV_VTOL_MIXERAT_MODE_POSHOLD,
     NAV_VTOL_MIXERAT_MODE_EMERGENCY_LANDING,
+    NAV_VTOL_MIXERAT_MODE_ALTHOLD,
 } navVtolMixerATMode_e;
 
 // Procedure ownership outlives mixer activity during initialization and retry.
@@ -67,13 +68,16 @@ static inline bool navVtolTransitionBlocksHomeReset(const navVtolMixerATMode_e t
            transitionOwner == NAV_VTOL_MIXERAT_MODE_LAND;
 }
 
-static inline bool navVtolRthTransitionHasSensorFailure(
+static inline bool navVtolTransitionHasSensorFailure(
     const navVtolMixerATMode_e transitionOwner,
+    const bool departing,
     const bool headingAvailable,
+    const bool altitudeAvailable,
     const bool positionTimedOut)
 {
-    return transitionOwner == NAV_VTOL_MIXERAT_MODE_RTH &&
-           (!headingAvailable || positionTimedOut);
+    return (transitionOwner == NAV_VTOL_MIXERAT_MODE_RTH ||
+            (departing && transitionOwner == NAV_VTOL_MIXERAT_MODE_WAYPOINT)) &&
+           (!headingAvailable || (departing && !altitudeAvailable) || positionTimedOut);
 }
 
 static inline bool navVtolRthLandingMcSelectionRetained(
@@ -93,6 +97,12 @@ static inline bool navVtolAutomaticFwTransitionAllowed(
 {
     return !lowSpeedProtectionLatched &&
            !(rthLandingMcSelected && requestingMode == NAV_VTOL_MIXERAT_MODE_RTH);
+}
+
+static inline bool navVtolFinishRthInMc(bool rthRequest, bool forcedRth, bool configuredRth, bool stillMc)
+{
+    // A failsafe RTH must not hand a failed departure to an absent pilot.
+    return stillMc && (configuredRth || (rthRequest && forcedRth));
 }
 
 static inline bool navVtolMixerATModeRequestIsOwned(

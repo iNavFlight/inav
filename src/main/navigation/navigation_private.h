@@ -618,6 +618,11 @@ bool navigationMulticopterBrakingBoostActive(void);
 
 bool adjustMulticopterAltitudeFromRCInput(void);
 bool adjustMulticopterHeadingFromRCInput(void);
+#ifdef USE_AUTO_TRANSITION
+void navigationUpdateVtolWeathervane(void);
+const fpVector3_t *navVtolAccelerationNEU(void);
+bool navigationApplyVtolDrift(void);
+#endif
 bool adjustMulticopterPositionFromRCInput(int16_t rcPitchAdjustment, int16_t rcRollAdjustment);
 
 void applyMulticopterNavigationController(navigationFSMStateFlags_t navStateFlags, timeUs_t currentTimeUs);

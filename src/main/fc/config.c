@@ -139,6 +139,15 @@ PG_RESET_TEMPLATE(systemConfig_t, systemConfig,
 
 PG_REGISTER_WITH_RESET_TEMPLATE(beeperConfig_t, beeperConfig, PG_BEEPER_CONFIG, 2);
 
+#ifdef USE_AUTO_TRANSITION
+PG_REGISTER_WITH_RESET_TEMPLATE(vtolWeathervaneConfig_t, vtolWeathervaneConfig, PG_VTOL_WEATHERVANE_CONFIG, 1);
+PG_RESET_TEMPLATE(vtolWeathervaneConfig_t, vtolWeathervaneConfig,
+    .enabled = SETTING_VTOL_WEATHERVANE_DEFAULT,
+    .rate = SETTING_VTOL_WEATHERVANE_RATE_DEFAULT,
+    .deadband = SETTING_VTOL_WEATHERVANE_DEADBAND_DEFAULT,
+);
+#endif
+
 PG_RESET_TEMPLATE(beeperConfig_t, beeperConfig,
                   .beeper_off_flags = 0,
                   .preferred_beeper_off_flags = 0,

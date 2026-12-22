@@ -827,6 +827,21 @@ static void updatePositionAccelController_MC(timeDelta_t deltaMicros, float maxA
 
 static void applyMulticopterPositionController(timeUs_t currentTimeUs)
 {
+    static timeUs_t previousTimePositionUpdate;
+#ifdef USE_AUTO_TRANSITION
+    // Z protection has already run. Bypass both XY loops, not just their outputs.
+    if (navigationApplyVtolDrift()) {
+        // Keep the sample clock running, so an early return to braking does
+        // not integrate the whole release or bypass the normal jerk limit.
+        if (posControl.flags.horizontalPositionDataNew) {
+            previousTimePositionUpdate = currentTimeUs;
+            posControl.flags.horizontalPositionDataConsumed = true;
+        }
+        rcCommand[PITCH] = pidAngleToRcCommand(posControl.rcAdjustment[PITCH], pidProfile()->max_angle_inclination[FD_PITCH]);
+        rcCommand[ROLL] = pidAngleToRcCommand(posControl.rcAdjustment[ROLL], pidProfile()->max_angle_inclination[FD_ROLL]);
+        return;
+    }
+#endif
     // Apply controller only if position source is valid. In absence of valid pos sensor (GPS loss), we'd stick in forced ANGLE mode
     // and pilots input would be passed thru to PID controller
     if (posControl.flags.estPosStatus < EST_USABLE) {
@@ -853,7 +868,6 @@ static void applyMulticopterPositionController(timeUs_t currentTimeUs)
         // Indicate that information is no longer usable
         posControl.flags.horizontalPositionDataConsumed = true;
 
-        static timeUs_t previousTimePositionUpdate = 0;     // Occurs @ GPS update rate
         const timeDeltaLarge_t deltaMicrosPositionUpdate = currentTimeUs - previousTimePositionUpdate;
         previousTimePositionUpdate = currentTimeUs;
 
@@ -1221,6 +1235,9 @@ static void applyMulticopterHeadingController(void)
 void applyMulticopterNavigationController(navigationFSMStateFlags_t navStateFlags, timeUs_t currentTimeUs)
 {
     if (navStateFlags & NAV_CTL_EMERG) {
+#ifdef USE_AUTO_TRANSITION
+        navigationUpdateVtolWeathervane();
+#endif
         applyMulticopterEmergencyLandingController(currentTimeUs);
     }
     else {
@@ -1230,6 +1247,11 @@ void applyMulticopterNavigationController(navigationFSMStateFlags_t navStateFlag
         if (navStateFlags & NAV_CTL_POS)
             applyMulticopterPositionController(currentTimeUs);
 
+#ifdef USE_AUTO_TRANSITION
+        // Observe the limited tilt demand and protection state, and arbitrate
+        // heading only once after XY/altitude but before the heading controller.
+        navigationUpdateVtolWeathervane();
+#endif
         if (navStateFlags & NAV_CTL_YAW)
             applyMulticopterHeadingController();
     }

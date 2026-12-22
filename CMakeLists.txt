@@ -11,6 +11,7 @@ set(DOWNLOADS_DIR "${MAIN_DIR}/downloads")
 set(TOOLS_DIR "${MAIN_DIR}/tools")
 
 option(SITL "SITL build for host system" OFF)
+option(VTOL_INTEGRATION_TESTS "Build Linux SITL navigation integration tests" OFF)
 
 set(TOOLCHAIN_OPTIONS none arm-none-eabi host)
 if (SITL)
@@ -55,6 +56,9 @@ endif()
 
 project(INAV VERSION 10.0.0)
 
+if(SITL AND VTOL_INTEGRATION_TESTS)
+    enable_testing()
+endif()
 
 enable_language(ASM)
 
