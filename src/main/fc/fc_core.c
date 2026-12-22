@@ -205,7 +205,7 @@ int16_t FAST_CODE getAxisRcCommand(int16_t rawData, int16_t rate, int16_t deadba
     return rcLookup(stickDeflection, rate);
 }
 
-static void updateArmingStatus(void)
+static RP2350_FAST_CODE void updateArmingStatus(void)
 {
     if (ARMING_FLAG(ARMED)) {
         LED0_ON;
@@ -985,7 +985,7 @@ static void processBlackbox(void)
     blackboxUpdate(micros());
 }
 #endif
-void taskMainPidLoop(timeUs_t currentTimeUs)
+RP2350_FAST_CODE void taskMainPidLoop(timeUs_t currentTimeUs)
 {
 
     cycleTime = getTaskDeltaTime(TASK_SELF);

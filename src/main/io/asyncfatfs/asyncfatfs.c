@@ -3247,7 +3247,7 @@ uint32_t afatfs_fileSize(afatfsFilePtr_t file)
  * Write a single character to the file at the current cursor position. If the cache is too busy to accept the write,
  * it is silently dropped.
  */
-void afatfs_fputc(afatfsFilePtr_t file, uint8_t c)
+RP2350_FAST_CODE void afatfs_fputc(afatfsFilePtr_t file, uint8_t c)
 {
     uint32_t cursorOffsetInSector = file->cursorOffset % AFATFS_SECTOR_SIZE;
 
