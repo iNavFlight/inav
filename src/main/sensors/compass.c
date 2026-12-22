@@ -491,6 +491,17 @@ uint32_t compassUpdate(timeUs_t currentTimeUs)
                 transferPending = true;
                 lastTransferStarted = (result == BUS_READ_STEP_LAST);
             }
+            else if (!transferPending && mag.dev.busDev) {
+                // A refused first step has no transfer to wait for, the failure the bus recorded for it (a held bus)
+                // is picked up here. Plain contention reports the previous transfer: an error left there has zeroed
+                // the vector already
+                busIsBusy(mag.dev.busDev, &busError);
+                if (busError) {
+                    mag.magADC[X] = 0;
+                    mag.magADC[Y] = 0;
+                    mag.magADC[Z] = 0;
+                }
+            }
             return COMPASS_READ_RETRY_US;       // wait for the transfer, or for the bus to free up
         }
 
