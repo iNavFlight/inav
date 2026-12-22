@@ -38,7 +38,6 @@
 #include "drivers/barometer/barometer_lps25h.h"
 #include "drivers/barometer/barometer_fake.h"
 #include "drivers/barometer/barometer_ms56xx.h"
-#include "drivers/barometer/barometer_spl06.h"
 #include "drivers/barometer/barometer_dps310.h"
 #include "drivers/barometer/barometer_2smpb_02b.h"
 #include "drivers/barometer/barometer_msp.h"
@@ -146,8 +145,8 @@ bool baroDetect(baroDev_t *dev, baroSensor_e baroHardwareToUse)
         FALLTHROUGH;
 
     case BARO_SPL06:
-#if defined(USE_BARO_SPL06) || defined(USE_BARO_SPI_SPL06)
-        if (spl06Detect(dev)) {
+#if defined(USE_BARO_SPL06)
+        if (baroSPL06Detect(dev)) {
             baroHardware = BARO_SPL06;
             break;
         }
@@ -288,9 +287,9 @@ uint32_t baroUpdate(bool *newSampleReady)
 
 #ifdef USE_SIMULATOR
     if (ARMING_FLAG(SIMULATOR_MODE_HITL)) {
-        // Pressure and temperature are injected over MSP, keep publishing them at the sensor's pace. The two delays
-        // together are one measurement cycle; up_delay alone is a 1 ms scheduler step for some drivers (DPS310).
-        // Without a physical sensor both are 0 and the task keeps its default period
+        // Pressure and temperature are injected over MSP, keep publishing them at about the sensor's pace (the DPS310
+        // family sets ut_delay at each sample, which gives 32 to 60 Hz). Without a physical sensor both are 0 and the
+        // task keeps its default period
         *newSampleReady = true;
         return dev->ut_delay + dev->up_delay;
     }

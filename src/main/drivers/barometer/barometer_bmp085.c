@@ -216,7 +216,7 @@ static bool bmp085_get_up(baroDev_t *baro)
     return ack;
 }
 
-STATIC_UNIT_TESTED bool bmp085_calculate(baroDev_t *baro, int32_t *pressure, int32_t *temperature)
+STATIC_UNIT_TESTED bool bmp085_calculate(baroDev_t *baro, float *pressure, int32_t *temperature)
 {
     UNUSED(baro);
     int32_t temp, press;

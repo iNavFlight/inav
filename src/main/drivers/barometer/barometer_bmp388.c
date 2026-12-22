@@ -169,7 +169,7 @@ static bool bmp388GetUT(baroDev_t *baro);
 static bool bmp388StartUP(baroDev_t *baro);
 static bool bmp388GetUP(baroDev_t *baro);
 
-static bool bmp388Calculate(baroDev_t *baro, int32_t *pressure, int32_t *temperature);
+static bool bmp388Calculate(baroDev_t *baro, float *pressure, int32_t *temperature);
 
 static bool bmp388BeginForcedMeasurement(busDevice_t *busdev)
 {
@@ -276,7 +276,7 @@ static uint64_t bmp388CompensatePressure(uint32_t uncomp_pressure)
     return comp_press;
 }
 
-STATIC_UNIT_TESTED bool bmp388Calculate(baroDev_t *baro, int32_t *pressure, int32_t *temperature)
+STATIC_UNIT_TESTED bool bmp388Calculate(baroDev_t *baro, float *pressure, int32_t *temperature)
 {
     UNUSED(baro);
 
@@ -288,7 +288,7 @@ STATIC_UNIT_TESTED bool bmp388Calculate(baroDev_t *baro, int32_t *pressure, int3
     p = bmp388CompensatePressure(bmp388_up);
 
     if (pressure)
-        *pressure = (int32_t)(p / 256);
+        *pressure = (int32_t)p / 256.0f;
     if (temperature)
         *temperature = t;
 
