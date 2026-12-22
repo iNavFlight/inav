@@ -26,7 +26,6 @@
 #include "common/axis.h"
 #include "common/maths.h"
 #include "common/utils.h"
-#include "common/log.h"
 
 #include "drivers/system.h"
 #include "drivers/time.h"
@@ -38,6 +37,9 @@
 #include "drivers/accgyro/accgyro_data_ready.h"
 
 #if defined(USE_IMU_ICM42605)
+
+#define ICM426XX_RA_DEVICE_CONFIG                   0x11
+#define ICM426XX_DEVICE_CONFIG_SOFT_RESET           (1 << 0)
 
 #define ICM42605_RA_PWR_MGMT0                       0x4E
 
@@ -74,10 +76,7 @@
 #define ICM42605_INT1_POLARITY_ACTIVE_HIGH          (1 << 0)
 
 #define ICM42605_RA_INT_CONFIG0                     0x63
-#define ICM42605_UI_DRDY_INT_CLEAR_ON_SBR           ((0 << 5) || (0 << 4))
-#define ICM42605_UI_DRDY_INT_CLEAR_ON_SBR_DUPLICATE ((0 << 5) || (0 << 4)) // duplicate settings in datasheet, Rev 1.2.
-#define ICM42605_UI_DRDY_INT_CLEAR_ON_F1BR          ((1 << 5) || (0 << 4))
-#define ICM42605_UI_DRDY_INT_CLEAR_ON_SBR_AND_F1BR  ((1 << 5) || (1 << 4))
+#define ICM42605_UI_DRDY_INT_CLEAR_ON_SBR           (0 << 4)
 
 #define ICM42605_RA_INT_CONFIG1                     0x64
 #define ICM42605_INT_ASYNC_RESET_BIT                4
@@ -108,51 +107,30 @@ typedef enum {
     ICM42605_VARIANT_42605 = 0,
     ICM42605_VARIANT_42686P,
     ICM42605_VARIANT_42688P,
+    ICM42605_VARIANT_IIM42652,
+    ICM42605_VARIANT_IIM42653,
 } icm42605Variant_e;
 
 static icm42605Variant_e icm42605DetectedVariant = ICM42605_VARIANT_42605;
 
+// WHO_AM_I of each variant; they share the register map
+static const uint8_t icm426xxWhoAmI[] = {
+    [ICM42605_VARIANT_42605] = ICM42605_WHO_AM_I_CONST,
+    [ICM42605_VARIANT_42686P] = ICM42686P_WHO_AM_I_CONST,
+    [ICM42605_VARIANT_42688P] = ICM42688P_WHO_AM_I_CONST,
+    [ICM42605_VARIANT_IIM42652] = IIM42652_WHO_AM_I_CONST,
+    [ICM42605_VARIANT_IIM42653] = IIM42653_WHO_AM_I_CONST,
+};
+
 typedef struct aafConfig_s {
-    uint16_t freq;
     uint8_t delt;
     uint16_t deltSqr;
     uint8_t bitshift;
 } aafConfig_t;
 
-// Possible gyro Anti-Alias Filter (AAF) cutoffs for ICM-42688P
-static aafConfig_t aafLUT42688[] = {  // see table in section 5.3 https://invensense.tdk.com/wp-content/uploads/2020/04/ds-000347_icm-42688-p-datasheet.pdf
-    // freq, delt, deltSqr, bitshift
-    { 42,  1,    1, 15 },
-    { 84,  2,    4, 13 },
-    {126,  3,    9, 12 },
-    {170,  4,   16, 11 },
-    {213,  5,   25, 10 },
-    {258,  6,   36, 10 },
-    {303,  7,   49,  9 },
-    {536, 12,  144,  8 },
-    {997, 21,  440,  6 },
-    {1962, 37, 1376,  4 },
-    { 0, 0, 0, 0}, // 42HZ
-};
-
-// Possible gyro Anti-Alias Filter (AAF) cutoffs for ICM-42688P
-static aafConfig_t aafLUT42605[] = {  // see table in section 5.3 https://invensense.tdk.com/wp-content/uploads/2022/09/DS-000292-ICM-42605-v1.7.pdf
-    // freq, delt, deltSqr, bitshift
-    {  10,  1,    1, 15 },
-    {  21,  2,    4, 13 },
-    {  32,  3,    9, 12 },
-    {  42,  4,   16, 11 },
-    {  99,  9,   81,  9 },
-    { 171, 15,  224,  7 },
-    { 184, 16,  256,  7 },
-    { 196, 17,  288,  7 },
-    { 249, 21,  440,  6 },
-    { 524, 39, 1536,  4 },
-    { 995, 63, 3968,  3 },
-    {   0,  0,    0,  0 }
-};
-
-static const aafConfig_t *getGyroAafConfig(icm42605Variant_e variant, const uint16_t desiredLpf);
+// Anti-alias filters for the 256 Hz the gyro task always asks: 258 Hz, or 249 Hz on the ICM-42605 (datasheets 5.3)
+static const aafConfig_t aaf42688 = { 6, 36, 10 };
+static const aafConfig_t aaf42605 = { 21, 440, 6 };
 
 static void setUserBank(const busDevice_t *dev, const uint8_t user_bank)
 {
@@ -240,11 +218,11 @@ bool icm42605AccDetect(accDev_t *acc)
 
 static const gyroFilterAndRateConfig_t icm42605GyroConfigs[] = {
     /*                            DLPF  ODR */
-    { GYRO_LPF_256HZ,   8000,   { 6,    3  } }, /* 400 Hz LPF */
-    { GYRO_LPF_256HZ,   4000,   { 5,    4  } }, /* 250 Hz LPF */
-    { GYRO_LPF_256HZ,   2000,   { 3,    5  } }, /* 250 Hz LPF */
-    { GYRO_LPF_256HZ,   1000,   { 1,    6  } }, /* 250 Hz LPF */
-    { GYRO_LPF_256HZ,    500,   { 0,    15 } }, /* 250 Hz LPF */
+    { GYRO_LPF_256HZ,   8000,   { 6,    3  } },
+    { GYRO_LPF_256HZ,   4000,   { 5,    4  } },
+    { GYRO_LPF_256HZ,   2000,   { 3,    5  } },
+    { GYRO_LPF_256HZ,   1000,   { 1,    6  } },
+    { GYRO_LPF_256HZ,    500,   { 0,    15 } },
 };
 
 static void icm42605AccAndGyroInit(gyroDev_t *gyro)
@@ -256,49 +234,35 @@ static void icm42605AccAndGyroInit(gyroDev_t *gyro)
 
     busSetSpeed(dev, BUS_SPEED_INITIALIZATION);
 
+    // Only ODR, full scale and mode may change while the sensors run ("Register values modification"), so configure them off
     setUserBank(dev, ICM426XX_BANK_SELECT0);
-    busWrite(dev, ICM42605_RA_PWR_MGMT0, ICM42605_PWR_MGMT0_TEMP_DISABLE_OFF | ICM42605_PWR_MGMT0_ACCEL_MODE_LN | ICM42605_PWR_MGMT0_GYRO_MODE_LN);
-    delay(15);
+    busWrite(dev, ICM42605_RA_PWR_MGMT0, 0);
 
-    uint8_t fsSel = 0;
-    if (icm42605DetectedVariant == ICM42605_VARIANT_42686P) {
-        fsSel = 1; // ICM-42686-P normal range: 2000 deg/s, 16G.
-    }
+    // FS_SEL 0 is 4000 deg/s and 32G on the ICM-42686-P and IIM-42653
+    const uint8_t fsSel = (((1 << ICM42605_VARIANT_42686P) | (1 << ICM42605_VARIANT_IIM42653)) >> icm42605DetectedVariant) & 1;
 
     /* ODR and dynamic range */
     busWrite(dev, ICM42605_RA_GYRO_CONFIG0, fsSel << 5 | (config->gyroConfigValues[1] & 0x0F));    /* 2000 deg/s */
-    delay(15);
-
     busWrite(dev, ICM42605_RA_ACCEL_CONFIG0, fsSel << 5 | (config->gyroConfigValues[1] & 0x0F));    /* 16 G deg/s */
-    delay(15);
 
     /* LPF bandwidth */
     // low latency, same as BF
     busWrite(dev, ICM42605_RA_GYRO_ACCEL_CONFIG0, ICM42605_ACCEL_UI_FILT_BW_LOW_LATENCY | ICM42605_GYRO_UI_FILT_BW_LOW_LATENCY);
-    delay(15);
 
-    if (gyro->lpf != GYRO_LPF_NONE) {
-        // Configure gyro Anti-Alias Filter (see section 5.3 "ANTI-ALIAS FILTER")
-        const aafConfig_t *aafConfig = getGyroAafConfig(icm42605DetectedVariant, gyro->lpf);
-    
-        setUserBank(dev, ICM426XX_BANK_SELECT1);
-        busWrite(dev, ICM426XX_RA_GYRO_CONFIG_STATIC3, aafConfig->delt);
-        busWrite(dev, ICM426XX_RA_GYRO_CONFIG_STATIC4, aafConfig->deltSqr & 0xFF);
-        busWrite(dev, ICM426XX_RA_GYRO_CONFIG_STATIC5, (aafConfig->deltSqr >> 8) | (aafConfig->bitshift << 4));
+    const aafConfig_t *aafConfig = icm42605DetectedVariant == ICM42605_VARIANT_42605 ? &aaf42605 : &aaf42688;
+    setUserBank(dev, ICM426XX_BANK_SELECT1);
+    busWrite(dev, ICM426XX_RA_GYRO_CONFIG_STATIC3, aafConfig->delt);
+    busWrite(dev, ICM426XX_RA_GYRO_CONFIG_STATIC4, aafConfig->deltSqr & 0xFF);
+    busWrite(dev, ICM426XX_RA_GYRO_CONFIG_STATIC5, (aafConfig->deltSqr >> 8) | (aafConfig->bitshift << 4));
 
-        aafConfig = getGyroAafConfig(icm42605DetectedVariant, 256);  // This was hard coded on BF
-        setUserBank(dev, ICM426XX_BANK_SELECT2);
-        busWrite(dev, ICM426XX_RA_ACCEL_CONFIG_STATIC2, aafConfig->delt << 1);
-        busWrite(dev, ICM426XX_RA_ACCEL_CONFIG_STATIC3, aafConfig->deltSqr & 0xFF);
-        busWrite(dev, ICM426XX_RA_ACCEL_CONFIG_STATIC4, (aafConfig->deltSqr >> 8) | (aafConfig->bitshift << 4));
-    }
+    setUserBank(dev, ICM426XX_BANK_SELECT2);
+    busWrite(dev, ICM426XX_RA_ACCEL_CONFIG_STATIC2, aafConfig->delt << 1);
+    busWrite(dev, ICM426XX_RA_ACCEL_CONFIG_STATIC3, aafConfig->deltSqr & 0xFF);
+    busWrite(dev, ICM426XX_RA_ACCEL_CONFIG_STATIC4, (aafConfig->deltSqr >> 8) | (aafConfig->bitshift << 4));
 
     setUserBank(dev, ICM426XX_BANK_SELECT0);
     busWrite(dev, ICM42605_RA_INT_CONFIG, ICM42605_INT1_MODE_PULSED | ICM42605_INT1_DRIVE_CIRCUIT_PP | ICM42605_INT1_POLARITY_ACTIVE_HIGH);
-    delay(15);
-
     busWrite(dev, ICM42605_RA_INT_CONFIG0, ICM42605_UI_DRDY_INT_CLEAR_ON_SBR);
-    delay(100);
 
     uint8_t intConfig1Value;
 
@@ -311,7 +275,6 @@ static void icm42605AccAndGyroInit(gyroDev_t *gyro)
     intConfig1Value |= (ICM42605_INT_TPULSE_DURATION_8 | ICM42605_INT_TDEASSERT_DISABLED);
 
     busWrite(dev, ICM42605_RA_INT_CONFIG1, intConfig1Value);
-    delay(15);
 
     //Disable AFSR as in BF and Ardupilot
     uint8_t intfConfig1Value;
@@ -320,7 +283,9 @@ static void icm42605AccAndGyroInit(gyroDev_t *gyro)
     intfConfig1Value |= ICM42605_INTF_CONFIG1_AFSR_DISABLE;
     busWrite(dev, ICM42605_INTF_CONFIG1, intfConfig1Value);
 
-    delay(15);
+    busWrite(dev, ICM42605_RA_PWR_MGMT0, ICM42605_PWR_MGMT0_TEMP_DISABLE_OFF | ICM42605_PWR_MGMT0_ACCEL_MODE_LN | ICM42605_PWR_MGMT0_GYRO_MODE_LN);
+    // The gyro gives valid data 30 ms after it is turned on (the datasheet asks no writes for the first 200 us)
+    delay(30);
 
     busSetSpeed(dev, BUS_SPEED_FAST);
 
@@ -331,32 +296,35 @@ static void icm42605AccAndGyroInit(gyroDev_t *gyro)
 
 static bool icm42605DeviceDetect(busDevice_t * dev)
 {
-    uint8_t tmp;
-
     busSetSpeed(dev, BUS_SPEED_INITIALIZATION);
 
-    busWrite(dev, ICM42605_RA_PWR_MGMT0, 0x00);
+    // Registers answer 1 ms after power-up
+    for (int attempt = 0; attempt < 20; attempt++) {
+        delay(1);
 
-    for (int attempt = 0; attempt < 5; attempt++) {
-        delay(150);
+        uint8_t whoAmI = 0;
+        busRead(dev, MPU_RA_WHO_AM_I, &whoAmI);
 
-        busRead(dev, MPU_RA_WHO_AM_I, &tmp);
+        unsigned variant = 0;
+        while (variant < ARRAYLEN(icm426xxWhoAmI) && whoAmI != icm426xxWhoAmI[variant]) {
+            variant++;
+        }
 
-        switch (tmp) {
-            /* ICM42605, ICM42686P and ICM42688P share the register structure */
-            case ICM42605_WHO_AM_I_CONST:
-                icm42605DetectedVariant = ICM42605_VARIANT_42605;
-                return true;
-            case ICM42686P_WHO_AM_I_CONST:
-                icm42605DetectedVariant = ICM42605_VARIANT_42686P;
-                return true;
-            case ICM42688P_WHO_AM_I_CONST:
-                icm42605DetectedVariant = ICM42605_VARIANT_42688P;
-                return true;
+        if (variant == ARRAYLEN(icm426xxWhoAmI)) {
+            // A warm restart can leave the chip on bank 1 to 4; only then select bank 0, so another chip on this CS is left alone
+            uint8_t bank = 0;
+            busRead(dev, ICM426XX_RA_REG_BANK_SEL, &bank);
+            if (bank >= ICM426XX_BANK_SELECT1 && bank <= ICM426XX_BANK_SELECT4) {
+                setUserBank(dev, ICM426XX_BANK_SELECT0);
+            }
+            continue;
+        }
 
-            default:
-                // Retry detection
-                break;
+        icm42605DetectedVariant = variant;
+        // Start from the reset values, not from what the last run left, so a failed write is sent again
+        if (busWrite(dev, ICM426XX_RA_DEVICE_CONFIG, ICM426XX_DEVICE_CONFIG_SOFT_RESET)) {
+            delay(1);
+            return true;
         }
     }
 
@@ -379,12 +347,18 @@ static bool icm42605GyroRead(gyroDev_t *gyro)
     return true;
 }
 
+// Tenths of degC from TEMP_DATA / 132.48 + 25, with 13.248 = 1656 / 125
+static int16_t icm42605TemperatureDeci(int16_t raw)
+{
+    return (raw * 125 + 250 * 1656) / 1656;
+}
+
 static bool icm42605ReadTemperature(gyroDev_t *gyro, int16_t * temp)
 {
 #if defined(USE_SPI_DATA_READY)
     int16_t raw;
     if (gyroDataReadyTemperature(gyro->busDev, &raw)) {
-        *temp = (raw / 13.248) + 250; // as below, degC*10
+        *temp = icm42605TemperatureDeci(raw);
         return true;
     }
 #endif
@@ -395,8 +369,7 @@ static bool icm42605ReadTemperature(gyroDev_t *gyro, int16_t * temp)
     if (!ack) {
         return false;
     }
-    // From datasheet: Temperature in Degrees Centigrade = (TEMP_DATA / 132.48) + 25 
-    *temp = ( int16_val_big_endian(data, 0) / 13.248 ) + 250; // Temperature stored as degC*10
+    *temp = icm42605TemperatureDeci(int16_val_big_endian(data, 0));
 
     return true;
 }
@@ -425,72 +398,6 @@ bool icm42605GyroDetect(gyroDev_t *gyro)
     gyro->gyroAlign = gyro->busDev->param;
 
     return true;
-}
-
-static uint16_t getAafFreq(const uint8_t gyroLpf)
-{
-    switch (gyroLpf) {
-        default:
-        case GYRO_LPF_256HZ:
-            return 256;
-        case GYRO_LPF_188HZ:
-            return 188;
-        case GYRO_LPF_98HZ:
-            return 98;
-        case GYRO_LPF_42HZ:
-            return 42;
-        case GYRO_LPF_20HZ:
-            return 20;
-        case GYRO_LPF_10HZ:
-            return 10;
-        case GYRO_LPF_5HZ:
-            return 5;
-        case GYRO_LPF_NONE:
-            return 0;
-    }
-}
-
-static const char *icm42605VariantName(icm42605Variant_e variant)
-{
-    switch (variant) {
-    case ICM42605_VARIANT_42686P:
-        return "42686P";
-    case ICM42605_VARIANT_42688P:
-        return "42688P";
-    case ICM42605_VARIANT_42605:
-    default:
-        return "42605";
-    }
-}
-
-static const aafConfig_t *getGyroAafConfig(icm42605Variant_e variant, const uint16_t desiredLpf)
-{
-    uint16_t desiredFreq = getAafFreq(desiredLpf);
-    const aafConfig_t *aafConfigs = NULL;
-    if (variant == ICM42605_VARIANT_42686P || variant == ICM42605_VARIANT_42688P) {
-        aafConfigs = aafLUT42688;
-    } else {
-        aafConfigs = aafLUT42605;
-    }
-    int i;
-    uint16_t selectedFreq = aafConfigs[0].freq;
-    const aafConfig_t * candidate = &aafConfigs[0];
-
-    // Choose closest supported LPF value
-    for (i = 1; aafConfigs[i].freq != 0; i++) {
-        if (ABS(desiredFreq - aafConfigs[i].freq) < ABS(desiredFreq - selectedFreq)) {
-            selectedFreq = aafConfigs[i].freq;
-            candidate = &aafConfigs[i];
-        }
-    }
-
-    LOG_VERBOSE(GYRO, "ICM%s AAF CONFIG { %d, %d } -> { %d }; delt: %d deltSqr: %d, shift: %d",
-                icm42605VariantName(variant),
-                desiredLpf, desiredFreq,
-                candidate->freq,
-                candidate->delt, candidate->deltSqr, candidate->bitshift);
-
-    return candidate;
 }
 
 #endif
