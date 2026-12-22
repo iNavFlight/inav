@@ -142,15 +142,13 @@ produced, the 1 ms steps bring it nothing.
 
 Converted so far:
 
-* **DPS310 / SPL07-003**: the sensor runs in continuous mode. The temperature
-  phase reads `MEAS_CFG` every `ut_delay` and `get_ut` checks `PRS_RDY`; a
-  clear flag restarts the phase, a set flag moves on to the pressure phase,
-  which reads the six result bytes one scheduler step later. Same sample
-  rate as before, the sensor's 32 per second.
-* **SPL06-001**: command mode, two phases. `start_ut` fires the temperature
-  command, the temperature bytes are read after `ut_delay`, then the same for
-  the pressure. A sample takes `ut_delay + up_delay` plus two 1 ms steps,
-  practically the previous cadence.
+* **DPS310 / DPS368 / SPL06 / SPA06-003 / SPL07-003**: one driver, selected
+  by `baro_hardware` DPS310 or SPL06. The sensor runs in background mode, 32
+  pressure and 4 temperature results per second. The temperature phase only
+  waits, `ut_delay`; the pressure phase reads `MEAS_CFG` every `up_delay`
+  plus one step until `PRS_RDY` (`get_up` returns false meanwhile), then the
+  result, with the temperature bytes only when `TMP_RDY` was set. The status
+  reads start about 3 ms before the next result is due.
 * **BMP280 / BME280**: forced mode. `start_up` fires the one-byte trigger
   write, the pressure phase reads the six-byte frame after `up_delay`, and
   the next trigger follows right after the parse. Note the cadence: a sample
