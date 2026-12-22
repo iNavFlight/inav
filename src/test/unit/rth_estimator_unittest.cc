@@ -42,7 +42,7 @@ extern "C" {
 
 // ---- stub state ------------------------------------------------------------
 static float s_climbMeters = 0;        // required climb (RTH alt - current alt)
-static float s_windZ_NED_cms = 0;      // getEstimatedWindSpeed(Z), NED: negative = up
+static float s_windZ_NEU_cms = 0;      // getEstimatedWindSpeed(Z), NEU: positive = updraft, negative = downdraft
 static float s_windHoriz_cms = 0;
 static uint32_t s_remainingCapacity_mWh = 100000; // 100 Wh, never runs out
 static int32_t s_averagePower_cW = 10000;         // 100 W
@@ -68,7 +68,7 @@ extern "C" {
 
     float getEstimatedActualPosition(int axis) { (void)axis; return 0; }
     float getFinalRTHAltitude(void) { return s_climbMeters * 100.0f; }
-    float getEstimatedWindSpeed(int axis) { return axis == Z ? s_windZ_NED_cms : 0; }
+    float getEstimatedWindSpeed(int axis) { return axis == Z ? s_windZ_NEU_cms : 0; }
     float getEstimatedHorizontalWindSpeed(uint16_t *angle) { *angle = 0; return s_windHoriz_cms; }
     bool isEstimatedWindSpeedValid(void) { return true; }
     int getThrottleIdleValue(void) { return 1000; }
@@ -103,20 +103,20 @@ protected:
         batteryMetersConfig_System.cruise_power = 10000;
         batteryMetersConfig_System.rth_energy_margin = 0;
         s_climbMeters = 0;
-        s_windZ_NED_cms = 0;
+        s_windZ_NEU_cms = 0;
         s_windHoriz_cms = 0;
         GPS_distanceToHome = 2000;
         attitude.values.yaw = 0;
         GPS_directionToHome = 0;
     }
-    float time(float climbM, float windZ_NED_cms = 0) {
+    float time(float climbM, float windZ_NEU_cms = 0) {
         s_climbMeters = climbM;
-        s_windZ_NED_cms = windZ_NED_cms;
+        s_windZ_NEU_cms = windZ_NEU_cms;
         return calculateRemainingFlightTimeBeforeRTH(true);
     }
-    float timeNoWind(float climbM, float windZ_NED_cms = 0) {
+    float timeNoWind(float climbM, float windZ_NEU_cms = 0) {
         s_climbMeters = climbM;
-        s_windZ_NED_cms = windZ_NED_cms;
+        s_windZ_NEU_cms = windZ_NEU_cms;
         return calculateRemainingFlightTimeBeforeRTH(false);
     }
 };
@@ -168,17 +168,17 @@ TEST_F(RthEstimatorTest, RemainingTimeDecreasesMonotonicallyWithClimb) {
 }
 
 TEST_F(RthEstimatorTest, UpdraftIncreasesRemainingTime) {
-    EXPECT_GT(time(100, -300), time(100, 0));
+    EXPECT_GT(time(100, 300), time(100, 0));
 }
 
 TEST_F(RthEstimatorTest, DowndraftDecreasesRemainingTime) {
-    EXPECT_LT(time(100, 300), time(100, 0));
+    EXPECT_LT(time(100, -300), time(100, 0));
 }
 
 TEST_F(RthEstimatorTest, StrongUpdraftStillIncreasesRemainingTime) {
     float still = time(100, 0);
-    float mild = time(100, -300);
-    float strong = time(100, -600);
+    float mild = time(100, 300);
+    float strong = time(100, 600);
     EXPECT_GT(mild, still);
     EXPECT_GT(strong, mild);
 }
@@ -218,18 +218,18 @@ TEST_F(RthEstimatorTest, LinearDescentCostedBelowCruisePower) {
 // ---- 2. Downdraft guard ------------------------------------------------------
 // vertical speed = 5.13 - 6.0 = -0.87 m/s: can never climb -> error -2.
 TEST_F(RthEstimatorTest, StrongDowndraftCannotClimbReturnsMinus2) {
-    EXPECT_EQ(time(100, 600), -2.0f);
+    EXPECT_EQ(time(100, -600), -2.0f);
 }
 
 // Climb rate ~0.05 m/s (<= 0.1 threshold) -> -2 as well.
 TEST_F(RthEstimatorTest, NearZeroClimbRateReturnsMinus2) {
-    float windCms = (float)((climbVs() - 0.05) * 100.0);
+    float windCms = (float)(-(climbVs() - 0.05) * 100.0);
     EXPECT_EQ(time(100, windCms), -2.0f);
 }
 
 // Other side of the boundary: climb rate ~0.15 m/s (> 0.1) -> finite positive result.
 TEST_F(RthEstimatorTest, JustAboveMinClimbRateIsFinite) {
-    float windCms = (float)((climbVs() - 0.15) * 100.0);
+    float windCms = (float)(-(climbVs() - 0.15) * 100.0);
     // 20 m climb (not 100 m): at 0.15 m/s the climb covers ~1880 m of ground, which
     // must stay below the 2000 m distance home or the model's "remaining distance" goes negative.
     float t = time(20, windCms);
@@ -240,7 +240,7 @@ TEST_F(RthEstimatorTest, JustAboveMinClimbRateIsFinite) {
 
 // 5.13 - 4.0 = 1.13 m/s: slow but possible -> finite positive result.
 TEST_F(RthEstimatorTest, ModerateDowndraftStillFinite) {
-    float t = time(100, 400);
+    float t = time(100, -400);
     EXPECT_TRUE(std::isfinite(t));
     EXPECT_GT(t, 0.0f);
     EXPECT_NEAR(t, expectedTime(100, climbVs() - 4.0, powerAtThrottle(1600)), 3.0);
@@ -248,7 +248,7 @@ TEST_F(RthEstimatorTest, ModerateDowndraftStillFinite) {
 
 // No climb needed: downdraft must not trigger the guard.
 TEST_F(RthEstimatorTest, NoClimbNeededStrongDowndraftNoGuard) {
-    float t = time(0, 600);
+    float t = time(0, -600);
     EXPECT_TRUE(std::isfinite(t));
     EXPECT_GT(t, 0.0f);
     EXPECT_NEAR(t, expectedTime(0, 0, 0), 1.0);
@@ -257,18 +257,18 @@ TEST_F(RthEstimatorTest, NoClimbNeededStrongDowndraftNoGuard) {
 // ---- 3. Updraft discount (RTH_ESTIMATOR_UPDRAFT_FACTOR = 0.5, up only) -------
 // 3 m/s updraft counts as 1.5 m/s; 100 m climb at 5.13 + 1.5 m/s.
 TEST_F(RthEstimatorTest, UpdraftIsHalved) {
-    EXPECT_NEAR(time(100, -300), expectedTime(100, climbVs() + 1.5, powerAtThrottle(1600)), 2.0);
+    EXPECT_NEAR(time(100, 300), expectedTime(100, climbVs() + 1.5, powerAtThrottle(1600)), 2.0);
 }
 
 // Downdrafts are NOT discounted: 3 m/s down is the full 3 m/s.
 TEST_F(RthEstimatorTest, DowndraftNotDiscounted) {
-    EXPECT_NEAR(time(100, 300), expectedTime(100, climbVs() - 3.0, powerAtThrottle(1600)), 2.0);
+    EXPECT_NEAR(time(100, -300), expectedTime(100, climbVs() - 3.0, powerAtThrottle(1600)), 2.0);
 }
 
 // ---- 4. takeWindIntoAccount=false ignores ALL wind, including vertical -------
 TEST_F(RthEstimatorTest, NoWindModeIgnoresStrongDowndraft) {
     float still = timeNoWind(100, 0);
-    float t = timeNoWind(100, 600);
+    float t = timeNoWind(100, -600);
     EXPECT_NE(t, -2.0f);
     EXPECT_NEAR(t, still, 0.01);
     EXPECT_NEAR(t, expectedTime(100, climbVs(), powerAtThrottle(1600)), 2.0);
@@ -276,7 +276,7 @@ TEST_F(RthEstimatorTest, NoWindModeIgnoresStrongDowndraft) {
 
 TEST_F(RthEstimatorTest, NoWindModeIgnoresUpdraft) {
     float still = timeNoWind(100, 0);
-    EXPECT_NEAR(timeNoWind(100, -300), still, 0.01);
+    EXPECT_NEAR(timeNoWind(100, 300), still, 0.01);
 }
 
 // ---- 5. Misconfigured cruise throttle <= idle throttle (idle stub = 1000) -----

@@ -174,7 +174,7 @@ static float calculateRemainingEnergyBeforeRTH(bool takeWindIntoAccount) {
     uint16_t windHeading = 0; // centidegrees
     const float horizontalWindSpeed = takeWindIntoAccount ? getEstimatedHorizontalWindSpeed(&windHeading) / 100 : 0; // m/s
     const float windHeadingDegrees = CENTIDEGREES_TO_DEGREES((float)windHeading);
-    const float verticalWindNEU = takeWindIntoAccount ? -getEstimatedWindSpeed(Z) / 100 : 0; //from NED to NEU
+    const float verticalWindNEU = takeWindIntoAccount ? getEstimatedWindSpeed(Z) / 100 : 0; // already NEU (up-positive), no conversion needed
     // Do not count on an updraft lasting for the whole climb
     const float verticalWindSpeed = verticalWindNEU > 0 ? verticalWindNEU * RTH_ESTIMATOR_UPDRAFT_FACTOR : verticalWindNEU;
 
