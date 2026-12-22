@@ -2,9 +2,8 @@
 
 How a driver starts an I2C transfer without waiting for it, how the platform
 drivers carry it to the end, and what happens when it fails. This document
-covers the bus layer, the barometer and the compass, the first sensors
-converted to it. The other sensor layers (pitot, rangefinder) follow in
-later changes.
+covers the bus layer, the barometer, the compass and the pitot, the first
+sensors converted to it. The rangefinder follows in a later change.
 
 ## Why
 
@@ -173,6 +172,62 @@ Converted so far: QMC5883L and QMC5883P, two transfers per sample. The status
 byte is read first; the six data bytes only when `DRDY` confirms a fresh
 sample, otherwise `read()` reports the miss as before. A sample costs three
 task runs about 1 ms apart, then the task sleeps for the rest of the period.
+
+## Pitot (`sensors/pitotmeter.c`, hooks in `drivers/pitotmeter/pitotmeter.h`)
+
+Same `readStart(pitot, firstStep)` contract as the compass, driven from the
+existing pitot protothread. It is called with `firstStep` set for the first
+transfer of a sample and again after every completed transfer until it
+returns `BUS_READ_STEP_LAST`; `get()` then only parses the static buffers
+and `start()` triggers the next measurement. `start()` may be non-blocking
+as well (`busReadBufStart()`, `busWriteStart()`). A start refused because
+another device holds the bus is retried after 1 ms, and the sensor `delay`
+runs from the accepted one. The outcome of an accepted start is not waited
+for: a NACKed trigger shows up as a stale or zero reading that `get()`
+rejects, as it did before. A new measurement is triggered after every
+sample, also after one that `get()` rejected or that a bus error ended,
+since the sensor has nothing left to deliver then.
+
+`pitotUpdate(currentTimeUs)` returns the delay until its next call,
+counted from `currentTimeUs`, the start of the run as the scheduler sees
+it:
+
+* 1 ms while a transfer is on the bus, or a start or transfer was refused.
+  Refused starts and transfers and failed transfers are counted, and only
+  a transfer that completes clears the count; an accepted start does not,
+  since a device that stalls every transfer gets every start accepted.
+  After 20 of them (about one period of 1 ms retries) a refused start or
+  transfer is retried once per regular period, so a dead bus or a device
+  that hangs every transfer does not keep the task at 1 kHz.
+* After a trigger, the time until the first transfer of the next sample:
+  once `delay` is over, and not before 20 ms since the previous sample
+  began. Samples start at 50 Hz however long the transfers of the previous
+  one took; a sensor whose `delay` is longer than the period sets the rate
+  itself. The scheduler counts the delay from the start of its loop and
+  the task gets the time only after the loop's own work, so a run can
+  start a little early: 100 µs of slack go on top of `delay`, and a run
+  that is earlier still is scheduled again for the rest of it. `delay`
+  itself is never cut short.
+
+Drivers without `readStart` keep their blocking `get()` and the regular
+20 ms period; the MSP, ADC, fake and virtual pitots need no change.
+
+Converted so far:
+
+* **MS4525**: `start()` is the one byte measurement request, the sample is
+  two four byte frames (`NEXT`, `LAST`) checked against each other as
+  before. They are read one task run (about 1 ms) apart instead of back to
+  back; the sensor keeps the result of a measurement until the next request,
+  so both frames still carry the same measurement and the check still
+  catches bus errors only.
+* **MS5525**: `start()` writes the conversion command, the sample is one
+  three byte ADC read. A zero result means the conversion has not finished
+  or was never started, the same phase is repeated.
+* **DLVR-L10D**: one four byte read, no trigger.
+
+A sample costs two or three task runs about 1 ms apart, then the task sleeps
+until the next sample is due. In `tasks` the PITOT rate is therefore not a
+fixed 50 Hz, the average execution time is what matters.
 
 ## Converting a driver
 
