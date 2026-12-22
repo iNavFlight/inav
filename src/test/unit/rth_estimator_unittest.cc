@@ -27,6 +27,7 @@ extern "C" {
     #include <stdio.h>
 
     #include "build/debug.h"
+    #include "common/maths.h"
     #include "common/axis.h"
     #include "config/parameter_group.h"
     #include "fc/runtime_config.h"
@@ -128,7 +129,7 @@ protected:
 static const double CRUISE = 15.0;
 static const double DIST = 2000.0;
 static const double CLIMB_DEG = 20.0;
-static double rad(double d) { return d * M_PI / 180.0; }
+static double rad(double d) { return d * M_PIf / 180.0; }
 static double powerAtThrottle(double thr) { return 100.0 * (thr - 1000.0) / 400.0; }
 
 // Remaining time (s) for a climb of climbM at vertical speed vs (m/s, up positive)
@@ -206,7 +207,7 @@ TEST_F(RthEstimatorTest, ClimbThrottleClampedToMax) {
 // Current altitude 0, final RTH altitude -400 m, 2000 m away: atan(0.2) = 11.31 deg.
 TEST_F(RthEstimatorTest, LinearDescentCostedBelowCruisePower) {
     navConfig_System.general.flags.rth_alt_control_mode = NAV_RTH_AT_LEAST_ALT_LINEAR_DESCENT;
-    double pitch = atan2(400.0, DIST) * 180.0 / M_PI;    // 11.31 deg, not truncated
+    double pitch = atan2(400.0, DIST) * 180.0 / M_PIf;    // 11.31 deg, not truncated
     double thr = 1400.0 - pitch * 10.0;                  // ~1286.9, within [1200,1700]
     double e = powerAtThrottle(thr) * (DIST / CRUISE) / 3600.0;
     double expected = (100.0 - e) * 36.0;
