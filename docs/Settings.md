@@ -804,6 +804,7 @@ Defines debug values exposed in debug variables (developer / debugging setting)
 | FW_TURN |  |
 | MAG |  |
 | I2C |  |
+| VTOL_WEATHERVANE |  |
 
 ---
 
@@ -2141,7 +2142,7 @@ Gyro processing anti-aliasing filter cutoff frequency. In normal operation this 
 
 ### gyro_data_ready
 
-Read the gyro when it signals a new sample, on its data-ready interrupt, instead of polling it: every sample once, and the CPU no longer waits on the bus. Needs a supported IMU (ICM-42605, ICM-42688-P) and a target that declares the interrupt pin; without interrupts the gyro is read as before. AUTO and ON do it, OFF polls the gyro.
+Read the gyro when it signals a new sample, on its data-ready interrupt, instead of polling it: every sample once, and the CPU no longer waits on the bus. Needs a supported IMU and a target that declares the interrupt pin; without interrupts the gyro is read as before. AUTO does it with the ICM-42605, ICM-42688-P, BMI270 and LSM6DXX; ON also with the ICM-45686, MPU6000, MPU6500 (and the ICM-20602 and ICM-20608 it drives), MPU9250 and ICM-20689, not yet run on hardware. OFF polls the gyro.
 
 | Allowed Values |  |
 | --- | --- |
@@ -3569,7 +3570,7 @@ Maximum wait time [ms] for the required airspeed during an airspeed-controlled t
 
 ### mixer_vtol_transition_dynamic_mixer
 
-Turns on smooth VTOL transition power and control scaling. In MC->FW it smoothly brings the forward motor in while lift power and multicopter stabilisation are reduced and fixed-wing control is increased. In FW->MC it smoothly removes the forward motor while target MC lift power and target MC motor stabilisation come back in, and fixed-wing control is reduced. Used by both manual `MIXER TRANSITION` and mission-requested VTOL transitions. Available only on targets with more than 512 KB flash.
+Turns on smooth VTOL transition power and control scaling. In MC->FW it smoothly brings the forward motor in while lift power and multicopter stabilisation are reduced and fixed-wing control is increased. In FW->MC it smoothly removes the forward motor while target MC lift power and target MC motor stabilisation come back in, and fixed-wing control is reduced. Used by both manual `MIXER TRANSITION` and mission-requested VTOL transitions. Exception: experimental manual tailsitter transitions scale only active MC motor and servo stabilisation, without collective throttle scaling or target-controller preview. Tailsitter use requires a nonzero `vtol_transition_mc_authority_min_percent`; see VTOL.md. Available only on targets with more than 512 KB flash.
 
 | Default | Min | Max |
 | --- | --- | --- |
@@ -3579,7 +3580,7 @@ Turns on smooth VTOL transition power and control scaling. In MC->FW it smoothly
 
 ### mixer_vtol_transition_scale_ramp_time_ms
 
-Controls time-based smooth VTOL motor, power, and transition-servo movement. In MC->FW it moves the forward motor from idle to the requested power. After the switch to FW, old lift motors that are no longer used by the FW profile are moved to idle over the same time. In FW->MC it moves the forward motor down to idle while target MC lift power plus target MC motor stabilisation come back in. `INPUT_MIXER_TRANSITION` also uses this time when `mixer_vtol_transition_dynamic_mixer` is ON. If a profile switch or direct switch changes a transition-linked servo output, INAV starts a fresh smooth movement from the servo's current output using this full time value. `0` applies these time-based changes immediately. This timer does not decide when transition completes; completion still uses a usable transition airspeed source or `mixer_switch_trans_timer`. Available only on targets with more than 512 KB flash.
+Controls time-based smooth VTOL motor, power, and transition-servo movement. In MC->FW it moves the forward motor from idle to the requested power. After the switch to FW, old lift motors that are no longer used by the FW profile are moved to idle over the same time. In FW->MC it moves the forward motor down to idle while target MC lift power plus target MC motor stabilisation come back in. `INPUT_MIXER_TRANSITION` also uses this time when `mixer_vtol_transition_dynamic_mixer` is ON. An automatic tilt/pusher profile switch starts a fresh servo handoff using this full time; a true direct VTOL switch clears the handoff. For experimental tailsitter authority scaling, the FW/source value restores MC motor and servo authority after the FW->MC switch; there is no collective throttle fade or cross-frame servo handoff. `0` applies these time-based changes immediately. This timer does not decide when to switch profiles; that still uses a usable transition airspeed source or `mixer_switch_trans_timer`. Available only on targets with more than 512 KB flash.
 
 | Default | Min | Max |
 | --- | --- | --- |
@@ -3672,6 +3673,143 @@ Mask of RX channels that may be overridden by MSP `SET_RAW_RC`. Note that this r
 | Default | Min | Max |
 | --- | --- | --- |
 | 0 | 0 | 4294967295 |
+
+---
+
+### mztc_auto_shutter
+
+Auto shutter calibration mode
+
+| Allowed Values |  |
+| --- | --- |
+| TEMP_ONLY |  |
+| TIME_ONLY |  |
+| TIME_AND_TEMP | Default |
+
+---
+
+### mztc_brightness
+
+Image brightness (0-100)
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 50 | 0 | 100 |
+
+---
+
+### mztc_contrast
+
+Image contrast (0-100)
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 50 | 0 | 100 |
+
+---
+
+### mztc_digital_enhancement
+
+Digital enhancement level (0-100)
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 50 | 0 | 100 |
+
+---
+
+### mztc_ffc_interval
+
+Automatic shutter interval in minutes. The camera runs the schedule itself. Set mztc_auto_shutter to TEMP_ONLY to stop it correcting on a timer.
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 5 | 1 | 60 |
+
+---
+
+### mztc_mirror_mode
+
+Image mirroring mode
+
+| Allowed Values |  |
+| --- | --- |
+| NONE | Default |
+| HORIZONTAL |  |
+| VERTICAL |  |
+| CENTRAL |  |
+
+---
+
+### mztc_palette_mode
+
+Color palette mode
+
+| Allowed Values |  |
+| --- | --- |
+| WHITE_HOT | Default |
+| BLACK_HOT |  |
+| FUSION_1 |  |
+| RAINBOW |  |
+| FUSION_2 |  |
+| IRON_RED_1 |  |
+| IRON_RED_2 |  |
+| SEPIA |  |
+| COLOR_1 |  |
+| COLOR_2 |  |
+| ICE_FIRE |  |
+| RAIN |  |
+| GREEN_HOT |  |
+| RED_HOT |  |
+
+---
+
+### mztc_preset
+
+Purpose preset for the MassZero Thermal Camera. Selecting one writes the palette, brightness, contrast, enhancement, denoise, shutter mode and correction interval. CUSTOM writes nothing and keeps hand-tuned values
+
+| Allowed Values |  |
+| --- | --- |
+| CUSTOM | Default |
+| GENERAL |  |
+| FIRE |  |
+| SEARCH |  |
+| SURVEILLANCE |  |
+| INSPECTION |  |
+| MARITIME |  |
+
+---
+
+### mztc_spatial_denoise
+
+Spatial denoising level (0-100)
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 50 | 0 | 100 |
+
+---
+
+### mztc_temporal_denoise
+
+Temporal denoising level (0-100)
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 50 | 0 | 100 |
+
+---
+
+### mztc_zoom_level
+
+Digital zoom level
+
+| Allowed Values |  |
+| --- | --- |
+| 1X | Default |
+| 2X |  |
+| 4X |  |
+| 8X |  |
 
 ---
 
@@ -7592,7 +7730,7 @@ Lowest lift motor base throttle used during transition, in percent. This scales 
 
 ### vtol_transition_mc_authority_min_percent
 
-Lowest multicopter stabilisation authority used during transition, in percent. This scales the MC roll/pitch/yaw correction mixed into MC motors, not the lift motor base throttle. In MC->FW, active MC motor stabilisation correction is reduced to this value as the transition progresses. In FW->MC, target MC motor stabilisation correction starts from this value and rises back to full strength by the motor ramp timer. `100` keeps full multicopter stabilisation correction through the whole transition. Used only when `mixer_vtol_transition_dynamic_mixer` is ON. Available only on targets with more than 512 KB flash.
+Lowest multicopter stabilisation authority used during transition, in percent. This scales the MC roll/pitch/yaw correction mixed into MC motors, not the lift motor base throttle. In MC->FW, active MC motor stabilisation correction is reduced to this value as the transition progresses. In FW->MC, target MC motor stabilisation correction starts from this value and rises back to full strength by the motor ramp timer. For experimental tailsitter transitions it scales active MC motor and stabilized servo corrections together; FW->MC recovery starts only after the profile switch and uses the FW/source ramp time. A tailsitter with dynamic scaling enabled must use a value greater than zero. `100` keeps full multicopter stabilisation correction through the whole transition. Used only when `mixer_vtol_transition_dynamic_mixer` is ON. Available only on targets with more than 512 KB flash.
 
 | Default | Min | Max |
 | --- | --- | --- |

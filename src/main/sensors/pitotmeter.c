@@ -338,10 +338,7 @@ static float getWindEstimatedVirtualAirspeed(void)
             windCorrectedVel.v[axis] = posControl.actualState.abs.vel.v[axis] - getEstimatedWindSpeed(axis);
         }
 
-        // Transform to body frame to obtain virtual airspeed in the x direction
-        imuTransformVectorEarthToBody(&windCorrectedVel);
-
-        virtualAirspeed = fabsf(windCorrectedVel.x);
+        virtualAirspeed = imuGetAirframeForwardSpeed(&windCorrectedVel);
     }
 
     return virtualAirspeed;
