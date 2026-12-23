@@ -47,16 +47,23 @@ static int32_t mspPitotPressure;
 static int32_t mspPitotTemperature;
 static timeMs_t mspPitotLastUpdateMs;
 
+static bool mspPitotHasRecentData(void)
+{
+    return mspPitotLastUpdateMs != 0 && (millis() - mspPitotLastUpdateMs) < MSP_PITOT_TIMEOUT_MS;
+}
+
+// pitotThread() treats a successful start() or get() as proof that the sensor is alive,
+// so both have to report missing data
 static bool mspPitotStart(pitotDev_t *pitot)
 {
     UNUSED(pitot);
-    return true;
+    return mspPitotHasRecentData();
 }
 
 static bool mspPitotRead(pitotDev_t *pitot)
 {
     UNUSED(pitot);
-    return true;
+    return mspPitotHasRecentData();
 }
 
 static void mspPitotCalculate(pitotDev_t *pitot, float *pressure, float *temperature)
@@ -89,6 +96,7 @@ bool mspPitotmeterDetect(pitotDev_t *pitot)
 {
     mspPitotPressure = 0;
     mspPitotTemperature = 27315;    // 0 deg/c
+    mspPitotLastUpdateMs = 0;
 
     pitot->delay = 10000;
     pitot->calibThreshold = 0.00001f;
