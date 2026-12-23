@@ -262,7 +262,7 @@ void updateActivatedModes(void)
     memset(activeConditionCountPerMode, 0, CHECKBOX_ITEM_COUNT);
 
     for (int index = 0; index < MAX_MODE_ACTIVATION_CONDITION_COUNT; index++) {
-        if (isRangeActive(modeActivationConditions(index)->auxChannelIndex, &modeActivationConditions(index)->range)) {
+        if (modeActivationConditions(index)->modeId < CHECKBOX_ITEM_COUNT && isRangeActive(modeActivationConditions(index)->auxChannelIndex, &modeActivationConditions(index)->range)) {
             // Increment the number of valid conditions for this mode
             activeConditionCountPerMode[modeActivationConditions(index)->modeId]++;
         }
@@ -297,7 +297,7 @@ void updateUsedModeActivationConditionFlags(void)
 {
     memset(specifiedConditionCountPerMode, 0, CHECKBOX_ITEM_COUNT);
     for (int index = 0; index < MAX_MODE_ACTIVATION_CONDITION_COUNT; index++) {
-        if (IS_RANGE_USABLE(&modeActivationConditions(index)->range)) {
+        if (modeActivationConditions(index)->modeId < CHECKBOX_ITEM_COUNT && IS_RANGE_USABLE(&modeActivationConditions(index)->range)) {
             specifiedConditionCountPerMode[modeActivationConditions(index)->modeId]++;
         }
     }

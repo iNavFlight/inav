@@ -2305,6 +2305,43 @@ Head pan movement vs camera movement ratio
 
 ---
 
+### headtracker_pitch_channel
+
+Channel for headtracker pitch/tilt (1-based, 0 = off). Shared by DJI_RC (receiver channel) and SBUS (goggles SBUS channel, 1-16; a higher value turns the axis off)
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 14 | 0 | 32 |
+
+---
+
+### headtracker_reverse
+
+Head tracker axes that move the wrong way, for SBUS only (DJI_RC does not use it). The right way: turning the head right, looking up and tilting it right all raise the channel value. DJI Goggles 3 and N3 already send this, so leave it on NONE. Change it only if an axis moves backwards in the HEADTRACKER debug values
+
+| Allowed Values |  |
+| --- | --- |
+| NONE | Default |
+| PAN |  |
+| TILT |  |
+| PAN_TILT |  |
+| ROLL |  |
+| PAN_ROLL |  |
+| TILT_ROLL |  |
+| ALL |  |
+
+---
+
+### headtracker_roll_channel
+
+Channel for headtracker roll (1-based, 0 = off). Shared by DJI_RC (receiver channel) and SBUS (goggles SBUS channel, 1-16; a higher value turns the axis off)
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 16 | 0 | 32 |
+
+---
+
 ### headtracker_roll_ratio
 
 Head roll movement vs camera movement ratio
@@ -2312,6 +2349,19 @@ Head roll movement vs camera movement ratio
 | Default | Min | Max |
 | --- | --- | --- |
 | 1 | 0 | 5 |
+
+---
+
+### headtracker_sbus_mode
+
+Headtracker SBUS speed and signal. Match the goggles setting (Control > Protocol): STANDARD = 100000 baud, FAST = 200000 baud. Pick one of these when the O4 is wired straight to the FC. F7, H7 and RP2350 (UART1/UART2) flip the signal on their own, while F4 and AT32 need a hardware inverter on that UART. Pick STANDARD_INVERTED or FAST_INVERTED only if the signal is already flipped before the FC, as with serialrx_inverted
+
+| Allowed Values |  |
+| --- | --- |
+| STANDARD |  |
+| FAST | Default |
+| STANDARD_INVERTED |  |
+| FAST_INVERTED |  |
 
 ---
 
@@ -2334,6 +2384,18 @@ Type of headtrackr dervice
 | NONE | Default |
 | SERIAL |  |
 | MSP |  |
+| DJI_RC |  |
+| SBUS |  |
+
+---
+
+### headtracker_yaw_channel
+
+Channel for headtracker yaw/pan (1-based, 0 = off). Shared by DJI_RC (receiver channel) and SBUS (goggles SBUS channel, 1-16; a higher value turns the axis off)
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 15 | 0 | 32 |
 
 ---
 

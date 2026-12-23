@@ -44,7 +44,7 @@ typedef enum {
     FUNCTION_RCDEVICE                   = (1 << 10), // 1024
     FUNCTION_VTX_SMARTAUDIO             = (1 << 11), // 2048
     FUNCTION_VTX_TRAMP                  = (1 << 12), // 4096
-    FUNCTION_UNUSED_1                   = (1 << 13), // 8192: former\ UAV_INTERCONNECT
+    FUNCTION_HEADTRACKER_SBUS           = (1 << 13), // 8192: SBUS head tracker (was UAV_INTERCONNECT, unused since INAV 3.0)
     FUNCTION_OPTICAL_FLOW               = (1 << 14), // 16384
     FUNCTION_LOG                        = (1 << 15), // 32768
     FUNCTION_RANGEFINDER                = (1 << 16), // 65536

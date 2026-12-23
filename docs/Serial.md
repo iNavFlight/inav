@@ -128,7 +128,7 @@ The allowable baud rates are as follows:
 | RCDEVICE                   | (1 << 10), // 1024 |
 | VTX_SMARTAUDIO             | (1 << 11), // 2048 |
 | VTX_TRAMP                  | (1 << 12), // 4096 |
-| UNUSED_1                   | (1 << 13), // 8192: former\ UAV_INTERCONNECT |
+| HEADTRACKER_SBUS           | (1 << 13), // 8192: SBUS head tracker (was UAV_INTERCONNECT) |
 | OPTICAL_FLOW               | (1 << 14), // 16384 |
 | LOG                        | (1 << 15), // 32768 |
 | RANGEFINDER                | (1 << 16), // 65536 |
