@@ -85,6 +85,7 @@ PG_RESET_TEMPLATE(headTrackerChannelConfig_t, headTrackerChannelConfig,
 #define HT_REFS             3                       // last good frames a new one is checked against: two bad frames in a row cannot replace them all
 #define HT_RAMP_STEP        22                      // after bad frames the camera catches up at up to 9.7 deg per 0.1 s beyond the head (the swing check is 10)
 #define HT_BAD_STEP         (HT_CIRCLE / 8)         // no head turns 45 deg between two samples: such a frame is bad
+#define HT_NO_HEAD          15                      // that many new frames (0.3 s) without a head position: head tracking doesn't run in the goggles
 #define HT_MAX_DECEL        (8000.0f * HT_CIRCLE / 360 / 1e12f)   // no head stops faster than 8000 deg/s/s (per us per us)
 #define HT_MAX_RATE         (1000.0f * HT_CIRCLE / 360 / 1e6f)    // no head turns faster than 1000 deg/s (per us): such a step comes from a bad frame
 #define HT_SBUS_TIMEOUT_US  100000
@@ -110,6 +111,8 @@ static float headRate[3];               // the head's turn rate then, less what 
 static timeUs_t lastSampleUs;           // when the last new sample came: the slack is per time, not per sample
 static uint8_t lastRxSample; // DJI_RC: INAV's receiver sample count at the last task run
 static uint8_t lastRxFrame;  // DJI_RC: and its new frame count
+static uint8_t noHeadFrames;            // new frames in a row without a head position
+static uint8_t panStart;                // after that: so many more good frames set the center of pan
 static htAxis_t axes[3];                                // pan, tilt, roll
 static headTrackerDevType_e htType = HEADTRACKER_NONE;  // set once the backend works
 static bool htValid;
@@ -366,8 +369,10 @@ static void htProcess(headTrackerDevice_t *dev, timeUs_t now)
     // all three channels for some 10 s after they are switched on). When it lasts, wait at the center.
     const bool noHead = channel[1] >= 1 && channel[1] <= channelCount
         && (sbus ? htSbusAngle(sbusFrame, channel[1]) : htAngle(rxGetChannelValue(channel[1] - 1))) == HEADTRACKER_RANGE_MIN;
-    htValid = cfg->devType == htType && !restart && htLinkOk()
-        && !(noHead && (!axes[1].started || (newFrame && cmpTimeUs(now, goodFrameUs) > MS2US(MAX_INVALID_RX_PULSE_TIME))));
+    const bool linkOk = !restart && htLinkOk();
+    noHeadFrames = noHead ? MIN(noHeadFrames + (linkOk && newFrame), HT_NO_HEAD) : 0;
+    panStart = noHeadFrames == HT_NO_HEAD ? HT_REFS : panStart;
+    htValid = cfg->devType == htType && linkOk && !(noHead && (!axes[1].started || noHeadFrames == HT_NO_HEAD));
     sampleNeeded = !htValid || (sampleNeeded && !newSample);
     // The slack for the time since the last sample, so a slower stream catches up as fast, in
     // bigger steps. A gap counts for at most HT_SLACK_GAP_US, so one step stays small (also
@@ -403,6 +408,7 @@ static void htProcess(headTrackerDevice_t *dev, timeUs_t now)
     float limit = 0;                            // camera turn allowed this sample, counts
     bool allOn = htValid;
     bool tracking = htValid;                    // every axis in use has started
+    bool panZero = false;
     int32_t lead[3] = { 0, 0, 0 };              // the Judge's way round after a gap: the head's turn at its last rate
     // SBUS only: with DJI_RC a receiver channel that counts the other way is reversed in the radio.
     const uint8_t reverse = sbus && chCfg->reverse <= HEADTRACKER_REVERSE_ALL ? chCfg->reverse : 0;   // axis bits: 1 pan, 2 tilt, 4 roll
@@ -445,7 +451,7 @@ static void htProcess(headTrackerDevice_t *dev, timeUs_t now)
             far = far && htTurnBetween(goodFrame[k], pose) > HT_BAD_STEP * rad;
         }
         const bool bad = noHead || (far && (!newFrame || t > MS2US(MAX_INVALID_RX_PULSE_TIME) || htTurnBetween(ahead, pose) > HT_BAD_STEP * rad));
-        if (bad && (!newFrame || cmpTimeUs(now, goodFrameUs) <= MS2US(MAX_INVALID_RX_PULSE_TIME))) {
+        if (bad && (noHead || !newFrame || cmpTimeUs(now, goodFrameUs) <= MS2US(MAX_INVALID_RX_PULSE_TIME))) {
             pose[0] = coast[0];
             pose[1] = ABS(htShortWay(pose[1] - coast[1])) > HT_BAD_STEP ? coast[1] : pose[1];
             pose[2] = coast[2];
@@ -464,6 +470,8 @@ static void htProcess(headTrackerDevice_t *dev, timeUs_t now)
                 }
             }
             if (newFrame) {
+                panZero = panStart > 0;
+                panStart -= panZero;
                 // The head's rate since the last good frame, near level and upright only, where the angles
                 // turn like the head, less what the fastest stop takes off in half a frame (it may be stopping)
                 const float dt = cmpTimeUs(now, goodStepUs);
@@ -498,6 +506,12 @@ static void htProcess(headTrackerDevice_t *dev, timeUs_t now)
     axes[0].catchUp = axes[0].catchUp || (panRollTilt && level && (mixed & 7) != 6 && ABS(constrain(axes[0].angle, HEADTRACKER_RANGE_MIN, HEADTRACKER_RANGE_MAX) - axes[0].output) > HT_CIRCLE / 6);
     htUpright = wound || (setZero ? level : htUpright && (axes[0].catchUp || axes[1].catchUp || axes[2].catchUp));
     const bool goOn = panRollTilt && htPanRollTilt(pose, (mixed & 7) == 6);    // the Judge also picks the form
+    if (panZero) {
+        // The goggles were switched on again and count yaw from a new zero: where the head looks now is the center of pan.
+        // Tilt and roll have a level, so they keep their centers.
+        axes[0].angle = 0;
+        axes[0].lastRaw = pose[0];
+    }
     for (int i = 0; i < 3; i++) {
         htAxis_t *a = &axes[i];
         // A paused axis keeps its center; the head may have turned any way meanwhile, so
