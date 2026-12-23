@@ -31,6 +31,10 @@ set_property(SOURCE compass_orientation_unittest.cc PROPERTY depends
     "common/maths.c" "sensors/compass_orientation.c")
 set_property(SOURCE compass_orientation_unittest.cc PROPERTY definitions USE_MAG USE_MAG_CALIBRATION_ORIENTATION)
 
+set_property(SOURCE compass_refused_start_unittest.cc PROPERTY depends
+    "sensors/compass.c" "common/maths.c" "common/calibration.c" "sensors/compass_orientation.c")
+set_property(SOURCE compass_refused_start_unittest.cc PROPERTY definitions USE_MAG_CALIBRATION_ORIENTATION)
+
 set_property(SOURCE flight_imu_unittest.cc PROPERTY depends     "build/debug.c"
     "common/maths.c" "common/calibration.c" "common/filter.c"
     "drivers/accgyro/accgyro_fake.c" "flight/imu.c" "sensors/boardalignment.c"
