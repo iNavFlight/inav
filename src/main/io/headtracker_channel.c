@@ -362,7 +362,12 @@ static void htProcess(headTrackerDevice_t *dev, timeUs_t now)
     // Only a new frame, not a repeat, can end the hold of a bad frame (below).
     const bool newFrame = sbus ? newSample : rxGetFrameIndex() != lastRxFrame;
     lastRxFrame = rxGetFrameIndex();
-    htValid = cfg->devType == htType && !restart && htLinkOk();
+    // No head pitches 180 deg: 1000 us there is a bad frame, or head tracking doesn't run in the goggles (DJI sends 1000 on
+    // all three channels for some 10 s after they are switched on). When it lasts, wait at the center.
+    const bool noHead = channel[1] >= 1 && channel[1] <= channelCount
+        && (sbus ? htSbusAngle(sbusFrame, channel[1]) : htAngle(rxGetChannelValue(channel[1] - 1))) == HEADTRACKER_RANGE_MIN;
+    htValid = cfg->devType == htType && !restart && htLinkOk()
+        && !(noHead && (!axes[1].started || (newFrame && cmpTimeUs(now, goodFrameUs) > MS2US(MAX_INVALID_RX_PULSE_TIME))));
     sampleNeeded = !htValid || (sampleNeeded && !newSample);
     // The slack for the time since the last sample, so a slower stream catches up as fast, in
     // bigger steps. A gap counts for at most HT_SLACK_GAP_US, so one step stays small (also
@@ -439,7 +444,7 @@ static void htProcess(headTrackerDevice_t *dev, timeUs_t now)
         for (int k = 0; k < HT_REFS; k++) {
             far = far && htTurnBetween(goodFrame[k], pose) > HT_BAD_STEP * rad;
         }
-        const bool bad = far && (!newFrame || t > MS2US(MAX_INVALID_RX_PULSE_TIME) || htTurnBetween(ahead, pose) > HT_BAD_STEP * rad);
+        const bool bad = noHead || (far && (!newFrame || t > MS2US(MAX_INVALID_RX_PULSE_TIME) || htTurnBetween(ahead, pose) > HT_BAD_STEP * rad));
         if (bad && (!newFrame || cmpTimeUs(now, goodFrameUs) <= MS2US(MAX_INVALID_RX_PULSE_TIME))) {
             pose[0] = coast[0];
             pose[1] = ABS(htShortWay(pose[1] - coast[1])) > HT_BAD_STEP ? coast[1] : pose[1];
