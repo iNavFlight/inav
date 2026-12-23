@@ -88,7 +88,7 @@ static char lineBuffer[SCREEN_CHARACTER_COLUMN_COUNT + 1];
 #define IS_SCREEN_CHARACTER_COLUMN_COUNT_ODD (SCREEN_CHARACTER_COLUMN_COUNT & 1)
 
 #if defined(DASHBOARD_ARMED_BITMAP)
-static uint8_t armedBitmapRLE [] = { 128, 64,
+static const uint8_t armedBitmapRLE [] = { 128, 64,
         '\x00','\x00','\x04','\x80','\x80','\x03','\xc0','\xc0', // 0x0008
         '\x02','\x80','\x80','\x03','\x00','\x00','\x0b','\x80', // 0x0010
         '\x80','\x02','\xc0','\xc0','\x02','\x80','\x80','\x03', // 0x0018
@@ -310,38 +310,9 @@ static void showWelcomePage(void)
 }
 
 #if defined(DASHBOARD_ARMED_BITMAP)
-// RLE compressed bitmaps must be 128 width with vertical data orientation, and size included in file.
-static void bitmapDecompressAndShow(uint8_t *bitmap)
-{
-    uint8_t data = 0, count = 0;
-    uint16_t i;
-    uint8_t width = *bitmap;
-    bitmap++;
-    uint8_t height = *bitmap;
-    bitmap++;
-    uint16_t bitmapSize = (width * height) / 8;
-    for (i = 0; i < bitmapSize; i++) {
-        if (count == 0) {
-            data = *bitmap;
-            bitmap++;
-            if (data == *bitmap) {
-                bitmap++;
-                count = *bitmap;
-                bitmap++;
-            }
-            else {
-                count = 1;
-            }
-        }
-        count--;
-        i2c_OLED_send_byte(data);
-    }
-}
-
 static void showArmedPage(void)
 {
-    i2c_OLED_set_line(2);
-    bitmapDecompressAndShow(armedBitmapRLE);
+    i2c_OLED_show_bitmap(armedBitmapRLE, 2);
 }
 #else
 void showArmedPage(void)
