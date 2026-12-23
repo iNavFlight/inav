@@ -33,14 +33,10 @@ static ioPortExpanderState_t ioPortExpanderState;
 
 void ioPortExpanderInit(void)
 {
-
-    ioPortExpanderState.active = pcf8574Init();
-
-    if (ioPortExpanderState.active) {
-        ioPortExpanderState.state = 0x00;
-        pcf8574Write(ioPortExpanderState.state); //Set all ports to OFF
-    }
-
+    // All ports OFF; the write is also the detection
+    ioPortExpanderState.state = 0x00;
+    ioPortExpanderState.outState = ioPortExpanderState.state;
+    ioPortExpanderState.active = pcf8574Init(ioPortExpanderState.state);
 }
 
 void ioPortExpanderSet(uint8_t pin, uint8_t value)
@@ -49,18 +45,68 @@ void ioPortExpanderSet(uint8_t pin, uint8_t value)
         return;
     }
 
-    //Cast to 0/1
-    value = (bool) value;
-
-    ioPortExpanderState.state ^= (-value ^ ioPortExpanderState.state) & (1UL << pin);
-    ioPortExpanderState.shouldSync = true;
+    // Only the wanted value is kept here, ioPortExpanderSync() decides about the write
+    if (value) {
+        ioPortExpanderState.state |= (1U << pin);
+    } else {
+        ioPortExpanderState.state &= ~(1U << pin);
+    }
 }
 
 void ioPortExpanderSync(void)
 {
-    if (ioPortExpanderState.active && ioPortExpanderState.shouldSync) {
-        pcf8574Write(ioPortExpanderState.state);
-        ioPortExpanderState.shouldSync = false;
+    if (!ioPortExpanderState.active) {
+        return;
+    }
+
+    // Passes since outState was taken, counted while it is on the bus or waiting. Saturates: past the limit the current
+    // state is taken on every pass anyway
+    if ((ioPortExpanderState.writePending || ioPortExpanderState.shouldRetry)
+            && ioPortExpanderState.outAge < IO_PORT_EXPANDER_RETRY_MAX_AGE) {
+        ioPortExpanderState.outAge++;
+    }
+
+    if (ioPortExpanderState.writePending) {
+        bool error;
+
+        if (pcf8574IsBusy(&error)) {
+            return;
+        }
+
+        ioPortExpanderState.writePending = false;
+
+        if (error) {
+            ioPortExpanderState.shouldRetry = true;
+        }
+    }
+
+    if (ioPortExpanderState.shouldRetry) {
+        // A value that did not get out goes first and the current state follows on the next pass. Sending the current
+        // state instead would lose a state that lasts one pass only: by the retry the port is back at the value the
+        // chip still has and the pulse never shows on the pin.
+        // Only while the value is fresh though: after a bus that stayed blocked for long the conditions have moved
+        // on, and a pulse showing up that late does more harm than a lost one. The current state goes out then, even
+        // if it equals the old value - what the chip has after a failed write is not known
+        if (ioPortExpanderState.outAge >= IO_PORT_EXPANDER_RETRY_MAX_AGE) {
+            ioPortExpanderState.outState = ioPortExpanderState.state;
+        }
+    } else {
+        // Write only when the port differs from what the chip has at the end of the pass: active logic conditions set
+        // their value on every pass and two of them may flip a pin there and back
+        if (ioPortExpanderState.state == ioPortExpanderState.outState) {
+            return;
+        }
+
+        ioPortExpanderState.outState = ioPortExpanderState.state;
+        ioPortExpanderState.outAge = 0;
+    }
+
+    // A refused start (bus busy) is retried on the next pass
+    if (pcf8574WriteStart(ioPortExpanderState.outState)) {
+        ioPortExpanderState.writePending = true;
+        ioPortExpanderState.shouldRetry = false;
+    } else {
+        ioPortExpanderState.shouldRetry = true;
     }
 }
 

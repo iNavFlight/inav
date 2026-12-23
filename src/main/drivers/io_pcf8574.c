@@ -29,20 +29,19 @@
 #include "drivers/time.h"
 #include "build/debug.h"
 
-#define PCF8574_WRITE_ADDRESS 0x40
-#define PCF8574_READ_ADDRESS 0x41
+// The PCF8574 has no registers: a write sets the port. A register byte would
+// land on the port as data, so every transfer is raw.
+#define PCF8574_RAW_ACCESS 0xFF
 
 static busDevice_t *busDev;
 
-static bool deviceDetect(busDevice_t *busDev)
+static bool deviceDetect(busDevice_t *busDev, uint8_t port)
 {
     for (int retry = 0; retry < 5; retry++)
     {
-        uint8_t sig;
-
         delay(150);
 
-        bool ack = busRead(busDev, 0x00, &sig);
+        bool ack = busWrite(busDev, PCF8574_RAW_ACCESS, port);
         if (ack)
         {
             return true;
@@ -52,7 +51,10 @@ static bool deviceDetect(busDevice_t *busDev)
     return false;
 }
 
-bool pcf8574Init(void)
+/*
+ * Detects the expander by writing the initial port value to it (blocking).
+ */
+bool pcf8574Init(uint8_t port)
 {
     busDev = busDeviceInit(BUSTYPE_I2C, DEVHW_PCF8574, 0, 0);
     if (busDev == NULL)
@@ -61,24 +63,29 @@ bool pcf8574Init(void)
         return false;
     }
 
-    if (!deviceDetect(busDev))
+    if (!deviceDetect(busDev, port))
     {
         DEBUG_SET(DEBUG_PCF8574, 0, 2);
         busDeviceDeInit(busDev);
+        busDev = NULL;
         return false;
     }
 
     return true;
 }
 
-void pcf8574Write(uint8_t data)
+/*
+ * Starts a non-blocking write of the port. false = nothing was started (bus busy), try again later.
+ */
+bool pcf8574WriteStart(uint8_t data)
 {
-    busWrite(busDev, PCF8574_WRITE_ADDRESS, data);
+    return busWriteStart(busDev, PCF8574_RAW_ACCESS, data);
 }
 
-uint8_t pcf8574Read(void)
+/*
+ * true while the write is on the bus, otherwise error carries its outcome.
+ */
+bool pcf8574IsBusy(bool *error)
 {
-    uint8_t data;
-    busRead(busDev, PCF8574_READ_ADDRESS, &data);
-    return data;
+    return busIsBusy(busDev, error);
 }
