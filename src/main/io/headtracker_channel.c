@@ -388,7 +388,7 @@ static void htProcess(headTrackerDevice_t *dev, timeUs_t now)
     // but not one made while another headtracker_type is selected.
     const bool recenter = IS_RC_MODE_ACTIVE(BOXHEADTRACKERRECENTER);
     const bool recenterEdge = recenterPending || recenter != prevRecenter;
-    const bool setZero = htValid && recenterEdge;
+    bool setZero = htValid && recenterEdge;
     recenterPending = !htValid && recenterEdge && cfg->devType == htType;
     prevRecenter = recenter;
 
@@ -452,15 +452,18 @@ static void htProcess(headTrackerDevice_t *dev, timeUs_t now)
         }
         const bool bad = noHead || (far && (!newFrame || t > MS2US(MAX_INVALID_RX_PULSE_TIME) || htTurnBetween(ahead, pose) > HT_BAD_STEP * rad));
         if (bad && (noHead || !newFrame || cmpTimeUs(now, goodFrameUs) <= MS2US(MAX_INVALID_RX_PULSE_TIME))) {
+            recenterPending = setZero;          // the head may be elsewhere: a recenter waits for the next good frame
+            setZero = false;
             pose[0] = coast[0];
             pose[1] = ABS(htShortWay(pose[1] - coast[1])) > HT_BAD_STEP ? coast[1] : pose[1];
             pose[2] = coast[2];
         } else {
             // Good, or still elsewhere after that: then start again from there, as after a pause
             // (the short way from the center: what came before may have been garbage). An axis
-            // past its end stop keeps its turns, so it stays there until the head comes back.
+            // past its end stop keeps its turns, so it stays there until the head comes back, unless
+            // no other frame has confirmed the first one after a start: that was the bad one.
             for (int i = 0; i < 3; i++) {
-                axes[i].started = axes[i].started && (!bad || ABS(axes[i].angle) > HEADTRACKER_RANGE_MAX);
+                axes[i].started = axes[i].started && (!bad || (ABS(axes[i].angle) > HEADTRACKER_RANGE_MAX && memcmp(goodFrame[0], goodFrame[1], sizeof(goodFrame[0])) != 0));
                 axes[i].catchUp = axes[i].catchUp || far;
             }
             htRamp = (htRamp && tracking) || (far && !bad);
@@ -477,7 +480,7 @@ static void htProcess(headTrackerDevice_t *dev, timeUs_t now)
                 const float dt = cmpTimeUs(now, goodStepUs);
                 const bool steady = tracking && !bad && dt > 0 && dt < HT_SLACK_GAP_US && ABS(pose[1]) < HT_CIRCLE / 8 && ABS(pose[2]) < HT_CIRCLE / 8;
                 for (int i = 0; i < 3; i++) {
-                    lead[i] = constrain(lrintf(headRate[i] * dt), -HT_CIRCLE / 2, HT_CIRCLE / 2);   // a fast turn may pass 180 deg in a gap: the way it was turning, at most half a turn
+                    lead[i] = dt > MS2US(MAX_INVALID_RX_PULSE_TIME) ? 0 : constrain(lrintf(headRate[i] * dt), -HT_CIRCLE / 2, HT_CIRCLE / 2);   // a fast turn may pass 180 deg in a gap: the way it was turning, at most half a turn; after the hold time that is old news
                     const int32_t step = htShortWay(pose[i] - goodFrame[0][i]);
                     headRate[i] = steady && ABS(step) < HT_MAX_RATE * dt ? copysignf(MAX(0, ABS(step) / dt - HT_MAX_DECEL * dt / 2), step) : 0;
                 }
@@ -491,7 +494,7 @@ static void htProcess(headTrackerDevice_t *dev, timeUs_t now)
     const uint8_t mixed = htMixedAxes();
     const bool panRollTilt = allOn && (mixed & 4);
     // Goggles turned by hand can leave tilt or roll a turn on, or all axes in the upside-down form: the outputs then stay at
-    // their ends. Level again, or on a recenter there, start again upright, the short way.
+    // their ends. Level again, or on a recenter with the head pitched less than 45 deg, start again upright, the short way.
     const bool level = ABS(pose[1]) < HT_CIRCLE / 8 && ABS(pose[2]) < HT_CIRCLE / 8;
     const bool over = ABS(htShortWay(axes[2].lastRaw)) > HT_CIRCLE / 4 && ABS(axes[2].angle) > HT_CIRCLE * 3 / 8;
     bool wound = over || ABS(axes[1].angle) > HT_CIRCLE * 3 / 4 || ABS(axes[2].angle) > HT_CIRCLE * 3 / 4;
@@ -504,7 +507,7 @@ static void htProcess(headTrackerDevice_t *dev, timeUs_t now)
     }
     // Level again with pan of a 3-axis gimbal more than 60 deg behind: catch up at full speed, following on would take seconds.
     axes[0].catchUp = axes[0].catchUp || (panRollTilt && level && (mixed & 7) != 6 && ABS(constrain(axes[0].angle, HEADTRACKER_RANGE_MIN, HEADTRACKER_RANGE_MAX) - axes[0].output) > HT_CIRCLE / 6);
-    htUpright = wound || (setZero ? level : htUpright && (axes[0].catchUp || axes[1].catchUp || axes[2].catchUp));
+    htUpright = wound || (setZero ? ABS(pose[1]) < HT_CIRCLE / 8 : htUpright && (axes[0].catchUp || axes[1].catchUp || axes[2].catchUp));
     const bool goOn = panRollTilt && htPanRollTilt(pose, (mixed & 7) == 6);    // the Judge also picks the form
     if (panZero) {
         // The goggles were switched on again and count yaw from a new zero: where the head looks now is the center of pan.
@@ -598,7 +601,13 @@ static void htProcess(headTrackerDevice_t *dev, timeUs_t now)
             // Tilt aims at the gaze in the plane pan points in: the same as the goggles' pitch
             // while pan follows, and over the top instead of a swing while pan holds back.
             const float lag = (constrain(axes[0].angle, HEADTRACKER_RANGE_MIN, HEADTRACKER_RANGE_MAX) - axes[0].output) * rad;
-            const int32_t aim = fullPose && i == 1 ? htShortWay(lrintf(atan2_approx(sin_approx(pose[1] * rad), cos_approx(pose[1] * rad) * cos_approx(lag)) / rad) - pose[1]) : 0;
+            int32_t aim = fullPose && i == 1 ? htShortWay(lrintf(atan2_approx(sin_approx(pose[1] * rad), cos_approx(pose[1] * rad) * cos_approx(lag)) / rad) - pose[1]) : 0;
+            if (axes[0].catchUp && ABS(axes[0].angle - axes[0].output) <= HT_CIRCLE / 2) {
+                // But while pan jumps there (the link is back, a recenter), tilt stays between where it is and where it goes:
+                // over the top and back would look up or down on the way.
+                const int32_t way = axes[i].output - angle[i];
+                aim = constrain(aim, MIN(way, 0), MAX(way, 0));
+            }
             htTrackAxis(&axes[i], pose[i], angle[i], setZero, newSample, follow[i], aim, htRamp ? MAX(1, HT_MAX_STEP * gap[i] / most) : HT_MAX_STEP);
         }
     }
