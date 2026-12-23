@@ -67,6 +67,7 @@ extern pitot_t pitot;
 bool pitotInit(void);
 bool pitotIsCalibrationComplete(void);
 void pitotStartCalibration(void);
+bool pitotCalibrationHasFailed(void);
 void pitotUpdate(void);
 float getAirspeedEstimate(void);
 bool pitotIsHealthy(void);

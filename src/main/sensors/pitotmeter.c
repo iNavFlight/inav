@@ -74,6 +74,9 @@ static bool pitotAirspeedValidCached = false;
 #define PITOT_FAILURE_THRESHOLD 10   // 0.2 seconds at 50Hz - fast detection per LOG00002 analysis
 #define PITOT_RECOVERY_THRESHOLD 100 // 2 seconds of consecutive good readings to recover
 
+#define PITOT_CALIBRATION_LPF_HZ        0.35f   // Cutoff of the low-pass filter in front of the zero calibration
+#define PITOT_CALIBRATION_MAX_WINDOWS   10      // Calibration fails after this many rejected windows
+
 static bool checkPitotAirspeedValidity(void);
 
 PG_REGISTER_WITH_RESET_TEMPLATE(pitotmeterConfig_t, pitotmeterConfig, PG_PITOTMETER_CONFIG, 2);
@@ -210,6 +213,19 @@ bool pitotInit(void)
     return true;
 }
 
+// The zero is taken from a median-of-3 + low-pass filtered pressure, so that a short disturbance
+// of the sensor signal does not reject a whole calibration window
+static struct {
+    pt1Filter_t lpfState;
+    float samples[3];       // ring buffer for the median
+    uint8_t sampleIndex;    // next slot of samples[] to write
+    uint8_t sampleCount;    // valid entries in samples[]
+    bool lpfStarted;
+    uint8_t windowCount;    // rejected windows since pitotStartCalibration()
+    bool failed;
+    timeUs_t lastSampleUs;
+} pitotCalibration;
+
 bool pitotIsCalibrationComplete(void)
 {
 #if defined(USE_WIND_ESTIMATOR) && defined(USE_PITOT_VIRTUAL)
@@ -218,18 +234,73 @@ bool pitotIsCalibrationComplete(void)
     return zeroCalibrationIsCompleteS(&pitot.zeroCalibration) && zeroCalibrationIsSuccessfulS(&pitot.zeroCalibration);
 }
 
+bool pitotCalibrationHasFailed(void)
+{
+    return pitotCalibration.failed;
+}
+
+static void pitotStartCalibrationWindow(void)
+{
+    zeroCalibrationStartS(&pitot.zeroCalibration, CALIBRATING_PITOT_TIME_MS, SSL_AIR_PRESSURE * pitot.dev.calibThreshold, true);
+}
+
 void pitotStartCalibration(void)
 {
-    zeroCalibrationStartS(&pitot.zeroCalibration, CALIBRATING_PITOT_TIME_MS, SSL_AIR_PRESSURE * pitot.dev.calibThreshold, false);
+    pitotCalibration.sampleIndex = 0;
+    pitotCalibration.sampleCount = 0;
+    pitotCalibration.lpfStarted = false;
+    pitotCalibration.windowCount = 0;
+    pitotCalibration.failed = false;
+    pitotStartCalibrationWindow();
 }
 
 static void performPitotCalibrationCycle(void)
 {
-    zeroCalibrationAddValueS(&pitot.zeroCalibration, pitot.pressure);
+    if (pitotCalibration.failed) {
+        return;
+    }
 
-    if (zeroCalibrationIsCompleteS(&pitot.zeroCalibration)) {
+    const timeUs_t currentTimeUs = micros();
+    const float dT = US2S(currentTimeUs - pitotCalibration.lastSampleUs);
+    pitotCalibration.lastSampleUs = currentTimeUs;
+
+    pitotCalibration.samples[pitotCalibration.sampleIndex] = pitot.pressure;
+    pitotCalibration.sampleIndex = (pitotCalibration.sampleIndex + 1) % ARRAYLEN(pitotCalibration.samples);
+    if (pitotCalibration.sampleCount < ARRAYLEN(pitotCalibration.samples)) {
+        pitotCalibration.sampleCount++;
+    }
+    if (pitotCalibration.sampleCount < ARRAYLEN(pitotCalibration.samples)) {
+        return;
+    }
+
+    const float a = pitotCalibration.samples[0], b = pitotCalibration.samples[1], c = pitotCalibration.samples[2];
+    const float median = MAX(MIN(a, b), MIN(MAX(a, b), c));
+
+    if (!pitotCalibration.lpfStarted) {
+        // Start the low-pass filter settled on the first median. It keeps its state over window restarts.
+        pitotCalibration.lpfStarted = true;
+        pt1FilterSetCutoff(&pitotCalibration.lpfState, PITOT_CALIBRATION_LPF_HZ);
+        pt1FilterReset(&pitotCalibration.lpfState, median);
+    }
+
+    zeroCalibrationAddValueS(&pitot.zeroCalibration, pt1FilterApply3(&pitotCalibration.lpfState, median, dT));
+
+    if (!zeroCalibrationIsCompleteS(&pitot.zeroCalibration)) {
+        return;
+    }
+
+    if (zeroCalibrationIsSuccessfulS(&pitot.zeroCalibration)) {
         zeroCalibrationGetZeroS(&pitot.zeroCalibration, &pitot.pressureZero);
         LOG_DEBUG(PITOT, "Pitot calibration complete (%d)", (int)lrintf(pitot.pressureZero));
+        return;
+    }
+
+    if (++pitotCalibration.windowCount < PITOT_CALIBRATION_MAX_WINDOWS) {
+        pitotStartCalibrationWindow();
+    } else {
+        pitotCalibration.failed = true;
+        pitot.pressureZero = 0.0f;
+        LOG_DEBUG(PITOT, "Pitot calibration failed");
     }
 }
 
