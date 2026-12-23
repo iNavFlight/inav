@@ -74,7 +74,7 @@ For `SBUS` and `DJI_RC`, one channel per axis:
 
 * **Angles:** yaw, pitch, roll (Z-Y-X), pitch within ±90°.
 * **Scale:** 1500 µs straight ahead, 1000 - 2000 µs for one full turn.
-* **Direction:** right, up and right tilt raise the value. Otherwise set `headtracker_reverse`, not a servo reverse.
+* **Direction:** right, up and right tilt raise the value. Otherwise set `headtracker_reverse` (`SBUS` only), not a servo reverse.
 
 DJI Goggles 3 / N3: leave `headtracker_reverse` on `NONE`.
 

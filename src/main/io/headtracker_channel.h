@@ -50,9 +50,9 @@ typedef struct headTrackerChannelConfig_s {
 PG_DECLARE(headTrackerChannelConfig_t, headTrackerChannelConfig);
 
 void channelHeadTrackerInit(void);
-// SBUS headtracker (serial function 30) needs a hardware UART of its own that can receive 8E2.
+// SBUS headtracker (serial function bit 13) needs a hardware UART of its own that can receive 8E2.
 bool sbusHeadTrackerIsPortUsable(const serialPortConfig_t *port);
-// Drops function 30 from a shared port, so validateAndFixConfig() does not reset
+// Drops HEADTRACKER_SBUS from a shared port, so validateAndFixConfig() does not reset
 // every port. Never assigns a UART by itself.
 void sbusHeadTrackerPrepareSerialConfig(void);
 #endif

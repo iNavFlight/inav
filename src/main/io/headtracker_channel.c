@@ -86,6 +86,7 @@ PG_RESET_TEMPLATE(headTrackerChannelConfig_t, headTrackerChannelConfig,
 #define HT_RAMP_STEP        22                      // after bad frames the camera catches up at up to 9.7 deg per 0.1 s beyond the head (the swing check is 10)
 #define HT_BAD_STEP         (HT_CIRCLE / 8)         // no head turns 45 deg between two samples: such a frame is bad
 #define HT_MAX_DECEL        (8000.0f * HT_CIRCLE / 360 / 1e12f)   // no head stops faster than 8000 deg/s/s (per us per us)
+#define HT_MAX_RATE         (1000.0f * HT_CIRCLE / 360 / 1e6f)    // no head turns faster than 1000 deg/s (per us): such a step comes from a bad frame
 #define HT_SBUS_TIMEOUT_US  100000
 #define HT_SBUS_FLAGS       (SBUS_FRAME_SIZE - 2)   // flags byte, after the 22 channel bytes
 
@@ -465,7 +466,7 @@ static void htProcess(headTrackerDevice_t *dev, timeUs_t now)
                 for (int i = 0; i < 3; i++) {
                     lead[i] = constrain(lrintf(headRate[i] * dt), -HT_CIRCLE / 2, HT_CIRCLE / 2);   // a fast turn may pass 180 deg in a gap: the way it was turning, at most half a turn
                     const int32_t step = htShortWay(pose[i] - goodFrame[0][i]);
-                    headRate[i] = steady ? copysignf(MAX(0, ABS(step) / dt - HT_MAX_DECEL * dt / 2), step) : 0;
+                    headRate[i] = steady && ABS(step) < HT_MAX_RATE * dt ? copysignf(MAX(0, ABS(step) / dt - HT_MAX_DECEL * dt / 2), step) : 0;
                 }
                 goodStepUs = now;
             }
@@ -668,7 +669,7 @@ void channelHeadTrackerInit(void)
     const headTrackerConfig_t *cfg = headTrackerConfig();
     const headTrackerChannelConfig_t *chCfg = headTrackerChannelConfig();
     if (cfg->devType == HEADTRACKER_SBUS) {
-        // Only the UART the user assigned to function 30. Nothing is claimed here.
+        // Only the UART the user assigned to HEADTRACKER_SBUS. Nothing is claimed here.
         const serialPortConfig_t *port = findSerialPortConfig(FUNCTION_HEADTRACKER_SBUS);
         const bool fast = chCfg->sbus_mode & 1, inverted = chCfg->sbus_mode & 2;    // headTrackerSbusMode_e: bit 0 speed, bit 1 inversion
         sbusRx.gapUs = fast ? 480 : 960;    // 8 byte times: a FIFO UART delivers bytes in groups of 4
