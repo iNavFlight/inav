@@ -91,23 +91,31 @@ void mspOverrideInit(void)
 
     // Initialize ARM switch to OFF position when arming via switch is defined
     for (int i = 0; i < MAX_MODE_ACTIVATION_CONDITION_COUNT; i++) {
-        if (modeActivationConditions(i)->modeId == BOXARM && IS_RANGE_USABLE(&modeActivationConditions(i)->range)) {
+        const modeActivationCondition_t *mac = modeActivationConditions(i);
+        if (mac->auxChannelIndex >= MAX_AUX_CHANNEL_COUNT ||
+            mac->range.startStep > MAX_MODE_RANGE_STEP ||
+            mac->range.endStep > MAX_MODE_RANGE_STEP ||
+            !IS_RANGE_USABLE(&mac->range)) {
+            continue;
+        }
+
+        if (mac->modeId == BOXARM) {
             // ARM switch is defined, determine an OFF value
             uint16_t value;
-            if (modeActivationConditions(i)->range.startStep > 0) {
-                value = MODE_STEP_TO_CHANNEL_VALUE((modeActivationConditions(i)->range.startStep - 1));
+            if (mac->range.startStep > 0) {
+                value = MODE_STEP_TO_CHANNEL_VALUE((mac->range.startStep - 1));
             } else {
-                value = MODE_STEP_TO_CHANNEL_VALUE((modeActivationConditions(i)->range.endStep + 1));
+                value = MODE_STEP_TO_CHANNEL_VALUE((mac->range.endStep + 1));
             }
             // Initialize ARM AUX channel to OFF value
-            rcChannel_t *armChannel = &mspRcChannels[modeActivationConditions(i)->auxChannelIndex + NON_AUX_CHANNEL_COUNT];
+            rcChannel_t *armChannel = &mspRcChannels[mac->auxChannelIndex + NON_AUX_CHANNEL_COUNT];
             armChannel->raw = value;
             armChannel->data = value;
         }
 
         // Find which channels are used to control MSP override
-        if (modeActivationConditions(i)->modeId == BOXMSPRCOVERRIDE && IS_RANGE_USABLE(&modeActivationConditions(i)->range)) {
-            mspOverrideCtrlChannels |= 1 << (modeActivationConditions(i)->auxChannelIndex + NON_AUX_CHANNEL_COUNT);
+        if (mac->modeId == BOXMSPRCOVERRIDE && (mac->auxChannelIndex + NON_AUX_CHANNEL_COUNT) < 32) {
+            mspOverrideCtrlChannels |= 1U << (mac->auxChannelIndex + NON_AUX_CHANNEL_COUNT);
         }
     }
 
