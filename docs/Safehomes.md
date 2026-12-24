@@ -8,7 +8,7 @@ For airplanes, the landing procedure is explained very well by Pawel Spychalski 
 
 ![Fixed wing loiter and descend](assets/images/loiter_and_descend.png)
 
-One potential risk when landing is that there might be buildings, trees and other obstacles in the way as the airplance circles lower toward the ground at the arming point.  Most people don't go the middle of the field when arming their airplanes.
+One potential risk when landing is that there might be buildings, trees and other obstacles in the way as the airplane circles lower toward the ground at the arming point.  Most people don't go the middle of the field when arming their airplanes.
 
 ## Safehome
 

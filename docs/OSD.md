@@ -247,7 +247,7 @@ The post flight statistics are set in the firmware. Statistics are only hidden i
 | Average Efficiency            | Current Sensor & GPS  | 1     |  |
 | Minimum RSSI                  |                       | 2     |  |
 | Minimum LQ                    | CRSF                  | 2     |  |
-| Minmum dBm                    | CRSF                  | 2     |  |
+| Minimum dBm                    | CRSF                  | 2     |  |
 | Minimum Satellites            | GPS                   | 2     |  |
 | Maximum Satellites            | GPS                   | 2     |  |
 | Minimum ESC Temperature       | ESC Telemetry         | 2     |  |

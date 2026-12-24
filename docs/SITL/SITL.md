@@ -128,7 +128,7 @@ You also can use your plane/quad ( if receiver is powered from USB).
 
 ![SITL-SBUS](assets/serial_receiver_proxy.png)
 
-In the SITL configuration, select "Receiver type: SIM" regardles of the kind of receiver used.
+In the SITL configuration, select "Receiver type: SIM" regardless of the kind of receiver used.
 
 
 ## OSD

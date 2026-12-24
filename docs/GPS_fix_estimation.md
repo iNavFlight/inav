@@ -54,7 +54,7 @@ In general, accuracy is enough to perform RTH U-turn when both RC controls and G
 
 (purple line - estimated position, black line - real position).
 
-It is recommened to use GPS fix estimation without magnetometer as last resort only. For example, if plane is flying above lake, landing means loss of plane. With GPS Fix estimation, plane will try to do RTH in very rought direction, instead of landing.
+It is recommended to use GPS fix estimation without magnetometer as last resort only. For example, if plane is flying above lake, landing means loss of plane. With GPS Fix estimation, plane will try to do RTH in very rought direction, instead of landing.
 
 It is up to user to estimate the risk of fly-away.
 
@@ -119,7 +119,7 @@ This video shows real world test where GPS was disabled occasionally. Wind is 10
 https://github.com/RomanLut/inav/assets/11955117/0599a3c3-df06-4d40-a32a-4d8f96140592
 
 
-Purple line shows estimated position. Black line shows real position. "EST ERR" sensor shows estimation error in metters. Estimation is running when satellite icon displays "ES". Estimated position snaps to real position when GPS fix is reaquired.
+Purple line shows estimated position. Black line shows real position. "EST ERR" sensor shows estimation error in metters. Estimation is running when satellite icon displays "ES". Estimated position snaps to real position when GPS fix is reacquired.
 
 
 # Is it possible to implement this for multirotor ?

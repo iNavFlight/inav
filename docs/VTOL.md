@@ -225,7 +225,7 @@ The steps below describe how you can fine-tune the tilting servos to obtian the 
    - Check the Outputs tab and make sure that the tilt servo channels are exactly at 1500μs.
    - In this mode, your tilt servos should be at the 45-degree position and you can now mount the motor and prop to your tilt servo such that the angle of the motor mounting plate is at 45 degrees upwards.
    - NOTE 1: If you have dedicated tilt servos, you may have engraved indices on the servos and tilting motor assembly to help you with this step. If the servos don't end up exactly at 45 degrees due to the teeth on the servo and the control arm/plate, don't worry, this will be automatically adjusted after completing the other steps below.
-   - NOTE 2: If you are using control rods to adjust the tilt of the servos, adjust the length of your control rod and the position of the control arm to position the control arm as close as possible to the mid position. It will depend on the oriatation of the servo, but generally speaking, the control arm of the servo should be pointed perpendicular to the fuselage when the motor mounts are at the 45 degree setting.
+   - NOTE 2: If you are using control rods to adjust the tilt of the servos, adjust the length of your control rod and the position of the control arm to position the control arm as close as possible to the mid position. It will depend on the orientation of the servo, but generally speaking, the control arm of the servo should be pointed perpendicular to the fuselage when the motor mounts are at the 45 degree setting.
 
 2. **Switch to Multicopter/Tricopter:**
    - Assuming that you have set up your mixer similar to STEP1 and STEP2, you can now switch to the tricopter/multicopter mode and your servos should be tilting the motors upwards. If this is not the case, reverse the servo(s) in the Outputs tab such that the servo(s) is/are pointed upwards.
@@ -243,7 +243,7 @@ The steps below describe how you can fine-tune the tilting servos to obtian the 
    - You can do this by adjusting the respective MIN and MAX values in the Output tab for the tilt servo channels while in fixed-wing mode.
    - NOTE: Ensuring that your servos are tilted exactly forward is a crucial step as it can cause the plane to roll slightly if that it is not the case. However, ensuring the exact alignment will depend on your specific setup. If you are using dedicated tilting motor servos rather than standard servos with control arms and pushrods, you can make sure that you are exact by measuring the distance between the front edge of the tilting servo and the of the motor mounting plate. If the distances are the uniform across each mount and same on both motors, your servos are pointed forwards correctly.
 
-5. **Adjust the vertival position of the tilt servos:**
+5. **Adjust the vertical position of the tilt servos:**
    - Switch back to multicopter/tricopter mode and open the Mixer tab.
    - Start adjusting the `Fixed Value` mixer lines from STEP2 such that the servos are pointed exactly upwards. In other words, start reducing the values of 100 and -100 to something like 80 and -80 until the motors are are pointed exaxctly upwards.
    - You will have to `Save & reboot` for adjustment for the changes to take effect, so be patient, take your time and don't forget to `Save & reboot`.
@@ -259,12 +259,12 @@ The steps below describe how you can fine-tune the tilting servos to obtian the 
 7. **Check correct operation and direction:**
    - Cycle back and forth between the plane, transition and tricopter modes to make sure that your servos are maintaining the same setting.
    - For the fixed wing setting, your tilt servos should point the motors exactly forwards.
-   - For the multicoper/tricopter mode, the tilt servos should point the motors exactly upwards and when moving the yaw stick, both servos should tilt the motors the same amount in opposite directions.
+   - For the multicopter/tricopter mode, the tilt servos should point the motors exactly upwards and when moving the yaw stick, both servos should tilt the motors the same amount in opposite directions.
 
 Optional Setup Step for Tilt Servos:
 
 8. **Reversing tilt servos and mixer signs:**
-If you have set up the mixer as suggested in STEP1 and STEP2, you may have to deal with negative values for the mixer. You may wish to reverse a servo so that you don't have to deal with the negative signs. In that case, you may have to adjust the MIN and MAX values from point 4 again, so that your tilt servos are operating correctly. Check the operation of the servos once again for the YAW control in multicopter/tricipter mode as well as the horizontal position of the tilt servos in fixed-wing mode.
+If you have set up the mixer as suggested in STEP1 and STEP2, you may have to deal with negative values for the mixer. You may wish to reverse a servo so that you don't have to deal with the negative signs. In that case, you may have to adjust the MIN and MAX values from point 4 again, so that your tilt servos are operating correctly. Check the operation of the servos once again for the YAW control in multicopter/tricopter mode as well as the horizontal position of the tilt servos in fixed-wing mode.
 
 
 # STEP 5: Transition Mixing (Multi-Rotor Profile)(Recommended)
