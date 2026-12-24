@@ -48,6 +48,7 @@
 #include "rx/jetiexbus.h"
 
 #include "sensors/battery.h"
+#include "sensors/pitotmeter.h"
 #include "sensors/sensors.h"
 #include "sensors/acceleration.h"
 
@@ -153,7 +154,7 @@ const exBusSensor_t jetiExSensors[] = {
     {"DEBUG4",          "",         EX_TYPE_22b,   DECIMAL_MASK(0)},
     {"DEBUG5",          "",         EX_TYPE_22b,   DECIMAL_MASK(0)},
     {"DEBUG6",          "",         EX_TYPE_22b,   DECIMAL_MASK(0)},
-    {"DEBUG7",          "",         EX_TYPE_22b,   DECIMAL_MASK(0)}
+    {"Airspeed",        "m/s",      EX_TYPE_22b,   DECIMAL_MASK(2)}      // replaces DEBUG7, exSensorEnabled has no free bit left
 };
 
 // after every 15 sensors increment the step by 2 (e.g. ...EX_VAL15, EX_VAL16 = 17) to skip the device description
@@ -187,7 +188,7 @@ typedef enum {
     EX_DEBUG4,
     EX_DEBUG5,
     EX_DEBUG6,
-    EX_DEBUG7
+    EX_AIRSPEED
 } exSensors_e;
 
 union{
@@ -241,6 +242,18 @@ void enableGpsTelemetry(bool enable)
         bitArrayClr(&exSensorEnabled, EX_TRIP_DISTANCE);
     }
 }
+
+#ifdef USE_PITOT
+// Skip the value while it is not valid, so that the transmitter can show it as missing
+static void updateAirspeedTelemetry(void)
+{
+    if (sensors(SENSOR_PITOT) && pitotIsValidForAirspeed(false)) {
+        bitArraySet(&exSensorEnabled, EX_AIRSPEED);
+    } else {
+        bitArrayClr(&exSensorEnabled, EX_AIRSPEED);
+    }
+}
+#endif
 
 /*
  * -----------------------------------------------
@@ -306,8 +319,13 @@ void initJetiExBusTelemetry(void)
         bitArraySet(&exSensorEnabled, EX_DEBUG4);
         bitArraySet(&exSensorEnabled, EX_DEBUG5);
         bitArraySet(&exSensorEnabled, EX_DEBUG6);
-        bitArraySet(&exSensorEnabled, EX_DEBUG7);
     }
+
+#ifdef USE_PITOT
+    if (sensors(SENSOR_PITOT)) {
+        bitArraySet(&exSensorEnabled, EX_AIRSPEED);
+    }
+#endif
 
     firstActiveSensor = getNextActiveSensor(0);     // find the first active sensor
 }
@@ -462,8 +480,11 @@ int32_t getSensorValue(uint8_t sensor)
         return debug[5];
     case EX_DEBUG6:
         return debug[6];
-    case EX_DEBUG7:
-        return debug[7];
+
+#ifdef USE_PITOT
+    case EX_AIRSPEED:
+        return getAirspeedEstimate();   // cm/s
+#endif
 
     default:
         return -1;
@@ -609,6 +630,12 @@ uint8_t sendJetiExBusTelemetry(uint8_t packetID, uint8_t item)
             }
         }
     } else {
+#ifdef USE_PITOT
+        updateAirspeedTelemetry();
+        if (!bitArrayGet(&exSensorEnabled, item)) {
+            item = firstActiveSensor;
+        }
+#endif
         item = createExTelemetryValueMessage(jetiExTelemetryFrame, item);
         createExBusMessage(jetiExBusTelemetryFrame, jetiExTelemetryFrame, packetID);
 

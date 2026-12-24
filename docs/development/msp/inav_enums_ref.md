@@ -1900,7 +1900,7 @@
 | `EX_DEBUG4` | 28 |  |
 | `EX_DEBUG5` | 29 |  |
 | `EX_DEBUG6` | 30 |  |
-| `EX_DEBUG7` | 31 |  |
+| `EX_AIRSPEED` | 31 |  |
 
 ---
 ## <a id="enum-extelheader_e"></a>`exTelHeader_e`
