@@ -571,7 +571,8 @@ static int cmsDrawMenuEntry(displayPort_t *pDisplay, const OSD_Entry *p, uint8_t
                     ftoa(*(float *)valuePointer, buff);
                     break;
                 case VAR_STRING:
-                    strncpy(buff, valuePointer, sizeof(buff));
+                    strncpy(buff, valuePointer, sizeof(buff) - 1);
+                    buff[sizeof(buff) - 1] = '\0';
                     break;
             }
             if (buff[0] == '\0') {

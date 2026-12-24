@@ -100,6 +100,8 @@ void uartInverterInit(void)
 }
  #if defined(AT32F43x) 
 void uartInverterSet(usart_type *USARTx, uartInverterLine_e line, bool enable)
+#elif defined(UM324xF)
+void uartInverterSet(UART_TypeDef *USARTx, uartInverterLine_e line, bool enable)
 #else
 void uartInverterSet(USART_TypeDef *USARTx, uartInverterLine_e line, bool enable)
 #endif
@@ -145,7 +147,7 @@ void uartInverterSet(USART_TypeDef *USARTx, uartInverterLine_e line, bool enable
 
 // UART4
 #if defined(INVERTER_PIN_UART4_RX) || defined(INVERTER_PIN_UART4_TX)
-#if defined(STM32F4)
+#if defined(STM32F4) || defined(UM324xF)
     if (USARTx == UART4)
 #else
     if (USARTx == USART4)
@@ -162,7 +164,12 @@ void uartInverterSet(USART_TypeDef *USARTx, uartInverterLine_e line, bool enable
 
 // UART5
 #if defined(INVERTER_PIN_UART5_RX) || defined(INVERTER_PIN_UART5_TX)
-    if (USARTx == USART5) {
+#if defined(UM324xF)
+    if (USARTx == UART5)
+#else
+    if (USARTx == USART5)
+#endif
+    {
 #if defined(INVERTER_PIN_UART5_RX)
         rx_pin = IOGetByTag(IO_TAG(INVERTER_PIN_UART5_RX));
 #endif

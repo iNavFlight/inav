@@ -70,6 +70,39 @@ typedef enum
 } FunctionalState;
 #define IS_FUNCTIONAL_STATE(STATE) (((STATE) == DISABLE) || ((STATE) == ENABLE))
 
+#elif defined(UM324xF)
+#include "um324xf.h"
+#include "um324xf_ll_bus.h"
+#include "um324xf_ll_cortex.h"
+#include "um324xf_ll_system.h"
+#include "um324xf_ll_utils.h"
+#include "um324xf_ll_rcm.h"
+#include "um324xf_ll_pmu.h"
+#include "um324xf_ll_efc.h"
+#include "um324xf_ll_gpio.h"
+#include "um324xf_ll_exti.h"
+#include "um324xf_ll_rtc.h"
+#include "um324xf_ll_dma.h"
+#include "um324xf_ll_tim.h"
+#include "um324xf_ll_uart.h"
+#include "um324xf_ll_spi.h"
+#include "um324xf_ll_i2c.h"
+#include "um324xf_ll_adc.h"
+#include "um324xf_ll_can.h"
+#include "um324xf_ll_opa.h"
+#include "um324xf_ll_usb.h"
+
+// 128-bit unique ID at UID_BASE (0x04008048); INAV uses 96 bits
+#define U_ID_0 (*(const uint32_t *)(UID_BASE + 0U))
+#define U_ID_1 (*(const uint32_t *)(UID_BASE + 4U))
+#define U_ID_2 (*(const uint32_t *)(UID_BASE + 8U))
+
+// Map F4-compatible 16550 UART instances to INAV's USARTx naming
+#define USART1 UART1
+#define USART2 UART2
+#define USART3 UART3
+#define USART6 UART6
+
 #elif defined(STM32F4)
 #include "stm32f4xx.h"
 

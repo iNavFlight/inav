@@ -35,6 +35,9 @@
 #include "common/utils.h"
 
 #include "usbd_storage.h"
+#ifdef UM324xF
+#include "usb_scsi.h"
+#endif
 
 #include "drivers/sdcard/sdcard.h"
 #include "drivers/light_led.h"
@@ -66,7 +69,7 @@ __attribute__((aligned(32))) static uint8_t alignedBuffer[512];
 
 static int8_t STORAGE_Init (uint8_t lun);
 
-#ifdef USE_HAL_DRIVER
+#if defined(USE_HAL_DRIVER) || defined(UM324xF)
 static int8_t STORAGE_GetCapacity (uint8_t lun,
                            uint32_t *block_num,
                            uint16_t *block_size);
@@ -100,8 +103,10 @@ static uint8_t  STORAGE_Inquirydata[] = {//36
   0x80,
   0x02,
   0x02,
-#ifdef USE_HAL_DRIVER
+#if defined(USE_HAL_DRIVER)
   (STANDARD_INQUIRY_DATA_LEN - 5),
+#elif defined(UM324xF)
+  (SCSIRESP_INQUIRY_SIZEOF - 5),
 #else
   (USBD_STD_INQUIRY_LENGTH - 5),
 #endif
@@ -114,7 +119,7 @@ static uint8_t  STORAGE_Inquirydata[] = {//36
   '0', '.', '0' ,'1',                     /* Version      : 4 Bytes */
 };
 
-#ifdef USE_HAL_DRIVER
+#if defined(USE_HAL_DRIVER) || defined(UM324xF)
 USBD_StorageTypeDef USBD_MSC_MICRO_SDIO_fops =
 {
   STORAGE_Init,
@@ -175,7 +180,7 @@ static int8_t STORAGE_Init (uint8_t lun)
 * Output         : None.
 * Return         : None.
 *******************************************************************************/
-#ifdef USE_HAL_DRIVER
+#if defined(USE_HAL_DRIVER) || defined(UM324xF)
 static int8_t STORAGE_GetCapacity (uint8_t lun, uint32_t *block_num, uint16_t *block_size)
 #else
 static int8_t STORAGE_GetCapacity (uint8_t lun, uint32_t *block_num, uint32_t *block_size)

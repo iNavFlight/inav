@@ -20,14 +20,17 @@
 
 #pragma once
 
-#ifdef USE_HAL_DRIVER
+#if defined(USE_HAL_DRIVER)
+#include "usbd_msc.h"
+#elif defined(UM324xF)
+#include "usbd_core.h"
 #include "usbd_msc.h"
 #else
 #include "usbd_msc_mem.h"
 #include "usbd_msc_core.h"
 #endif
 
-#ifdef USE_HAL_DRIVER
+#if defined(USE_HAL_DRIVER) || defined(UM324xF)
 extern USBD_StorageTypeDef *USBD_STORAGE_fops;
 #ifdef USE_SDCARD
 extern USBD_StorageTypeDef USBD_MSC_MICRO_SDIO_fops;

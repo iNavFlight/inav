@@ -90,11 +90,12 @@
 
 typedef void (*pwmWriteFuncPtr)(uint8_t index, uint16_t value);  // function pointer used to write motors
 
+#ifdef USE_DSHOT
+static DMA_RAM timerDMASafeType_t pwmDmaBuffers[MAX_PWM_OUTPUTS][DSHOT_DMA_BUFFER_SIZE];
 #ifdef USE_DSHOT_DMAR
-    timerDMASafeType_t dmaBurstBuffer[MAX_DMA_TIMERS][DSHOT_DMA_BUFFER_SIZE * 4];
+static DMA_RAM timerDMASafeType_t dmaBurstBuffer[MAX_DMA_TIMERS][DSHOT_DMA_BUFFER_SIZE * 4];
 #endif
 
-#ifdef USE_DSHOT
 // Every motor replays the same zero-throttle keep-alive frame, so one buffer feeds all DMA streams
 #ifdef USE_DSHOT_DMAR
 static DMA_RAM timerDMASafeType_t dshotKeepaliveBuffer[DSHOT_KEEPALIVE_BUFFER_SIZE * 4];
@@ -115,7 +116,7 @@ typedef struct {
 
 #ifdef USE_DSHOT
     // DSHOT parameters
-    timerDMASafeType_t dmaBuffer[DSHOT_DMA_BUFFER_SIZE];
+    timerDMASafeType_t *dmaBuffer;
 #ifdef USE_DSHOT_DMAR
     timerDMASafeType_t *dmaBurstBuffer;
 #endif
@@ -128,7 +129,7 @@ typedef struct {
     bool                requestTelemetry;
 } pwmOutputMotor_t;
 
-static DMA_RAM pwmOutputPort_t pwmOutputPorts[MAX_PWM_OUTPUTS];
+static pwmOutputPort_t         pwmOutputPorts[MAX_PWM_OUTPUTS];
 
 static pwmOutputMotor_t        motors[MAX_MOTORS];
 static motorPwmProtocolTypes_e initMotorProtocol;
@@ -190,10 +191,14 @@ static pwmOutputPort_t *pwmOutAllocatePort(void)
         return NULL;
     }
 
-    pwmOutputPort_t *p = &pwmOutputPorts[allocatedOutputPortCount++];
+    const uint8_t portIndex = allocatedOutputPortCount++;
+    pwmOutputPort_t *p = &pwmOutputPorts[portIndex];
 
     p->tch = NULL;
     p->configured = false;
+#ifdef USE_DSHOT
+    p->dmaBuffer = pwmDmaBuffers[portIndex];
+#endif
 
     return p;
 }
@@ -415,6 +420,9 @@ static uint8_t getBurstDmaTimerIndex(TIM_TypeDef *timer)
             return i;
         }
     }
+    if (burstDmaTimersCount < MAX_DMA_TIMERS) {
+        ZERO_FARRAY(dmaBurstBuffer[burstDmaTimersCount]);
+    }
     burstDmaTimers[burstDmaTimersCount++].timer = timer;
     return burstDmaTimersCount - 1;
 }
@@ -447,7 +455,7 @@ static pwmOutputPort_t * motorConfigDshot(const timerHardware_t * timerHardware,
 #else
     if (timerPWMConfigChannelDMA(port->tch, port->dmaBuffer, sizeof(port->dmaBuffer[0]), DSHOT_DMA_BUFFER_SIZE)) {
         // Only mark as DSHOT channel if DMA was set successfully
-        ZERO_FARRAY(port->dmaBuffer);
+        memset(port->dmaBuffer, 0, DSHOT_DMA_BUFFER_SIZE * sizeof(port->dmaBuffer[0]));
         port->configured = true;
     }
 #endif

@@ -58,6 +58,8 @@ typedef struct {
 
     #if defined(AT32F43x) 
         usart_type  *USARTx;
+    #elif defined(UM324xF)
+        UART_TypeDef *USARTx;
     #else
         #ifdef USE_HAL_DRIVER
             UART_HandleTypeDef Handle;
@@ -72,6 +74,8 @@ void uartClearIdleFlag(uartPort_t *s);
 void uartConfigurePinSwap(uartPort_t *uartPort);
 #if defined(AT32F43x) 
 serialPort_t *uartOpen(usart_type *USARTx, serialReceiveCallbackPtr rxCallback, void *rxCallbackData, uint32_t baudRate, portMode_t mode, portOptions_t options);
+#elif defined(UM324xF)
+serialPort_t *uartOpen(UART_TypeDef *USARTx, serialReceiveCallbackPtr rxCallback, void *rxCallbackData, uint32_t baudRate, portMode_t mode, portOptions_t options);
 #else
 serialPort_t *uartOpen(USART_TypeDef *USARTx, serialReceiveCallbackPtr rxCallback, void *rxCallbackData, uint32_t baudRate, portMode_t mode, portOptions_t options);
 #endif

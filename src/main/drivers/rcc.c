@@ -4,6 +4,90 @@
 
 #define RCC_BIT_CMD(ptr, mask, state)       do { if (state != DISABLE) { ptr |= mask; } else { ptr &= ~mask; } } while(0)
 
+#if defined(UM324xF)
+// SystemInit() unlocks RCM_RCMPR and leaves it unlocked so LL_*_EnableClock/Reset writes take effect.
+void RCC_ClockCmd(rccPeriphTag_t periphTag, FunctionalState NewState)
+{
+    const int tag = periphTag >> 5;
+    const uint32_t mask = 1U << (periphTag & 0x1f);
+
+#define UM324xF_RCC_CLK(bus)                    \
+    if (NewState != DISABLE) {                  \
+        LL_ ## bus ## _EnableClock(mask);       \
+    } else {                                    \
+        LL_ ## bus ## _DisableClock(mask);      \
+    }
+
+    switch (tag) {
+    case RCC_AHB:
+        UM324xF_RCC_CLK(AHB);
+        break;
+    case RCC_AHB0:
+        UM324xF_RCC_CLK(AHB0);
+        break;
+    case RCC_AHB1:
+        UM324xF_RCC_CLK(AHB1);
+        break;
+    case RCC_APB0:
+        UM324xF_RCC_CLK(APB0);
+        break;
+    case RCC_APB1:
+        UM324xF_RCC_CLK(APB1);
+        break;
+    case RCC_APB2:
+        UM324xF_RCC_CLK(APB2);
+        break;
+    case RCC_APB3:
+        UM324xF_RCC_CLK(APB3);
+        break;
+    default:
+        break;
+    }
+#undef UM324xF_RCC_CLK
+}
+
+// Match STM32 RCC_ResetCmd semantics: ENABLE asserts reset, DISABLE releases reset.
+void RCC_ResetCmd(rccPeriphTag_t periphTag, FunctionalState NewState)
+{
+    const int tag = periphTag >> 5;
+    const uint32_t mask = 1U << (periphTag & 0x1f);
+
+#define UM324xF_RCC_RESET(bus)                  \
+    if (NewState != DISABLE) {                  \
+        LL_ ## bus ## _ForceReset(mask);        \
+    } else {                                    \
+        LL_ ## bus ## _ReleaseReset(mask);      \
+    }
+
+    switch (tag) {
+    case RCC_AHB:
+        UM324xF_RCC_RESET(AHB);
+        break;
+    case RCC_AHB0:
+        UM324xF_RCC_RESET(AHB0);
+        break;
+    case RCC_AHB1:
+        UM324xF_RCC_RESET(AHB1);
+        break;
+    case RCC_APB0:
+        UM324xF_RCC_RESET(APB0);
+        break;
+    case RCC_APB1:
+        UM324xF_RCC_RESET(APB1);
+        break;
+    case RCC_APB2:
+        UM324xF_RCC_RESET(APB2);
+        break;
+    case RCC_APB3:
+        UM324xF_RCC_RESET(APB3);
+        break;
+    default:
+        break;
+    }
+#undef UM324xF_RCC_RESET
+}
+
+#else
 
 void RCC_ClockCmd(rccPeriphTag_t periphTag, FunctionalState NewState)
 {
@@ -151,3 +235,4 @@ void RCC_ResetCmd(rccPeriphTag_t periphTag, FunctionalState NewState)
         #endif 
     }
 }
+#endif // UM324xF
