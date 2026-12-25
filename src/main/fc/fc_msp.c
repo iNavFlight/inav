@@ -4739,6 +4739,8 @@ static mspResult_e mspProcessSimulatorCommand(sbuf_t *dst, sbuf_t *src, const in
                 DISABLE_ARMING_FLAG(SIMULATOR_MODE_HITL);
                 simulatorData.flags = HITL_RESET_FLAGS;
                 disarm(DISARM_SWITCH);
+                // The real gyros calibrate again as at boot: HITL froze any calibration in progress, the secondary's too
+                gyroStartCalibration();
             }
         } else {
             readMspSimulatorValues(src, remainingPayload, simMspVersion);

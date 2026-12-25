@@ -464,6 +464,13 @@ bool gyroIsCalibrationComplete(void)
     }
 #endif
 
+#ifdef USE_SIMULATOR
+    // Simulated rates need no zero; the real gyro calibrates again at the clean HITL stop
+    if (ARMING_FLAG(SIMULATOR_MODE_HITL)) {
+        return true;
+    }
+#endif
+
     return zeroCalibrationIsCompleteV(&gyroCalibration[0]) && zeroCalibrationIsSuccessfulV(&gyroCalibration[0]);
 }
 
