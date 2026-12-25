@@ -48,7 +48,7 @@ These are used at both compile time and run time.
 
 At compile time, a maximum level may be defined. As of INAV 2.3, for F3 targets the maximum level is ERROR, for F4/F7 the maximum level is DEBUG.
 
-At run time, the level defines the level that will be displayed, so for a F4 or F7 target that has compile time suport for all log levels, if the CLI sets
+At run time, the level defines the level that will be displayed, so for a F4 or F7 target that has compile time support for all log levels, if the CLI sets
 ```
 log_level = INFO
 ```
@@ -104,7 +104,7 @@ Log messages are transmitted through the `FUNCTION_LOG` serial port as MSP messa
 * [INAV Configurator](https://github.com/iNavFlight/inav-configurator)
 * [mwp](https://github.com/stronnag/mwptools)
 
-In addtion:
+In addition:
 
 * [msp-tool](https://github.com/fiam/msp-tool) is obsolete and has limited OS support.
 

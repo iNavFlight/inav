@@ -1,6 +1,6 @@
 # Digital output for controlling lights
 
-This features allows the control of generic non adressable lights with the `LIGHTS` flight mode. It also allows the FC to turn on or flash the lights in the case of a failsafe event.
+This features allows the control of generic non addressable lights with the `LIGHTS` flight mode. It also allows the FC to turn on or flash the lights in the case of a failsafe event.
 
 ## Custom firmware build
 
@@ -14,7 +14,7 @@ Example:
 
 ## Run-time configuration
 
-Once a flight controller board is flashed with a custom build including the previously decribed changes a new `LIGHTS` flight mode will be available. When this mode is enabled the output pin will switch to a high state and output 3.3V otherwise the pin is in the low state and connected to ground.
+Once a flight controller board is flashed with a custom build including the previously described changes a new `LIGHTS` flight mode will be available. When this mode is enabled the output pin will switch to a high state and output 3.3V otherwise the pin is in the low state and connected to ground.
 
 The default settings will also make the lights flash in the case of a failsafe event. By default a 100ms flash every second (1Hz).
 

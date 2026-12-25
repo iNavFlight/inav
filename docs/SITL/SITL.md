@@ -43,7 +43,7 @@ By default, UART1 and UART2 are configured for MSP connections. Other UARTs will
 
 To connect the Configurator to SITL, select "SITL".
 
-Alternativelly, select "TCP" and connect to ```localhost:5760``` (or ```127.0.0.1:5760``` if your OS doesn't understand `localhost`) (if SITL is running on the same machine).
+Alternatively, select "TCP" and connect to ```localhost:5760``` (or ```127.0.0.1:5760``` if your OS doesn't understand `localhost`) (if SITL is running on the same machine).
 
 IPv4 and IPv6 are supported, either raw addresses or host-name lookup.
 
@@ -120,7 +120,7 @@ In the SITL configuration, enable serial receiver on some port and configure rec
 
 ### Proxy Flight controller
 
-The last, but probably the most easiest way to connect receiver to the SITL, is to use any inav/betaflight Flight controler as proxy.
+The last, but probably the most easiest way to connect receiver to the SITL, is to use any inav/betaflight Flight controller as proxy.
 
 Connect receiver of any type to FC and configure FC to the point where channels are correctly updated in the "Receiver" tab. Inav and Betaflight are supported.
 
@@ -128,7 +128,7 @@ You also can use your plane/quad ( if receiver is powered from USB).
 
 ![SITL-SBUS](assets/serial_receiver_proxy.png)
 
-In the SITL configuration, select "Receiver type: SIM" regardles of the kind of receiver used.
+In the SITL configuration, select "Receiver type: SIM" regardless of the kind of receiver used.
 
 
 ## OSD

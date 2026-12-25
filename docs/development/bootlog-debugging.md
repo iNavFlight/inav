@@ -77,7 +77,7 @@ log size written: 312 of 4096 bytes reserved
 
 ### Step 5 — Remove USE_BOOTLOG before PR. !IMPORTANT!
 
-It must not go to production with kilobytes of RAM wasted on somethign pilots never use.
+It must not go to production with kilobytes of RAM wasted on something pilots never use.
 This can actually overflow into another region of RAM on certain boards, causing the FC to crash.
 
 ### Step 5 — Remove USE_BOOTLOG before PR. !IMPORTANT!
