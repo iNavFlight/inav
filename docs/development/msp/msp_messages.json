@@ -2,7 +2,7 @@
     "version": {
         "major": 2,
         "minor": 1,
-        "patch": 2
+        "patch": 3
     },
     "messages": {
         "MSP_API_VERSION": {
@@ -8948,6 +8948,38 @@
                         "units": ""
                     },
                     {
+                        "name": "motorCount",
+                        "ctype": "uint8_t",
+                        "desc": "(If `HITL_OUTPUTS` and simulator version 3) Number of motor outputs that follow",
+                        "units": "",
+                        "optional": true
+                    },
+                    {
+                        "name": "motorOutputs",
+                        "desc": "(If `HITL_OUTPUTS` and simulator version 3) Motor outputs, as `MSP_MOTOR` gives them",
+                        "ctype": "uint16_t",
+                        "array": true,
+                        "array_size": 0,
+                        "units": "PWM",
+                        "optional": true
+                    },
+                    {
+                        "name": "servoCount",
+                        "ctype": "uint8_t",
+                        "desc": "(If `HITL_OUTPUTS` and simulator version 3) Number of servo outputs that follow, from index 0 to the highest one the mixer drives",
+                        "units": "",
+                        "optional": true
+                    },
+                    {
+                        "name": "servoOutputs",
+                        "desc": "(If `HITL_OUTPUTS` and simulator version 3) Servo outputs, as `MSP_SERVO` gives them",
+                        "ctype": "uint16_t",
+                        "array": true,
+                        "array_size": 0,
+                        "units": "PWM",
+                        "optional": true
+                    },
+                    {
                         "name": "osdHeader",
                         "ctype": "uint8_t",
                         "desc": "OSD RLE Header (255)",
@@ -8994,7 +9026,7 @@
                 ]
             },
             "variable_len": true,
-            "notes": "Requires `USE_SIMULATOR`. Complex message handling state changes for enabling/disabling HITL. Sensor data is injected directly. OSD data is sent using a custom RLE scheme. See `simulatorData` struct and associated code for details.",
+            "notes": "Requires `USE_SIMULATOR`. Complex message handling state changes for enabling/disabling HITL. Sensor data is injected directly. OSD data is sent using a custom RLE scheme. See `simulatorData` struct and associated code for details. With `HITL_OUTPUTS` (simulator version 3) the reply carries the mixer's motor and servo outputs before the OSD data; neither count reaches 255, the OSD header. In simulator version 3 the request's flags are a `uint16_t` and `HITL_OUTPUTS` is its bit 15 (the version 2 `extFlags` byte does not enable it).",
             "description": "Handles Hardware-in-the-Loop (HITL) simulation data exchange. Receives simulated sensor data and options, sends back control outputs and debug info."
         },
         "MSP2_INAV_SERVO_MIXER": {

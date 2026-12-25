@@ -4452,7 +4452,7 @@ void mspWriteSimulatorOSD(sbuf_t *dst)
 
 		int processedRows = osdDisplayPort->rows;
 
-		while (bytesCount < 80) //whole response should be less 155 bytes at worst.
+		while (bytesCount < 80) //the OSD block stays under 90 bytes at worst
 		{
 			bool blink1;
 			uint16_t lastChar = 0;
@@ -4767,6 +4767,16 @@ static mspResult_e mspProcessSimulatorCommand(sbuf_t *dst, sbuf_t *src, const in
     sbufWriteU16(dst, attitude.values.roll);
     sbufWriteU16(dst, attitude.values.pitch);
     sbufWriteU16(dst, attitude.values.yaw);
+
+    if (simMspVersion == SIMULATOR_MSP_VERSION_3 && SIMULATOR_HAS_OPTION(HITL_OUTPUTS)) {
+        // counts stay below 255, the header of the OSD data that follows
+        const uint8_t motorCount = getMotorCount();
+        sbufWriteU8(dst, motorCount);
+        sbufWriteData(dst, motor, motorCount * sizeof(motor[0]));
+        const uint8_t servoCount = MIN(getServoOutputCount(), MAX_SUPPORTED_SERVOS);
+        sbufWriteU8(dst, servoCount);
+        sbufWriteData(dst, servo, servoCount * sizeof(servo[0]));
+    }
 
     mspWriteSimulatorOSD(dst);
 
