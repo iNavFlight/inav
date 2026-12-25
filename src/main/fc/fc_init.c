@@ -50,7 +50,7 @@
 #include "drivers/compass/compass.h"
 #include "drivers/bus.h"
 #include "drivers/dma.h"
-#include "drivers/bidir_dshot.h"
+#include "drivers/dshot/bidir_dshot.h"
 #include "drivers/exti.h"
 #include "drivers/io.h"
 #include "drivers/flash.h"
@@ -92,6 +92,8 @@
 #include "fc/firmware_update.h"
 #include "fc/stats.h"
 
+#include "io/mztc_camera.h"
+
 #include "flight/failsafe.h"
 #include "flight/imu.h"
 #include "flight/mixer.h"
@@ -120,6 +122,7 @@
 #include "io/rcdevice_cam.h"
 #include "io/motor_srxl2.h"
 #include "io/serial.h"
+#include "io/serial_pads.h"
 #include "io/displayport_msp.h"
 #include "io/smartport_master.h"
 #include "io/crsf_sensor.h"
@@ -298,6 +301,10 @@ void init(void)
 
     timerInit();  // timer must be initialized before any channel is allocated
 
+#ifdef USE_SERIAL_PADS
+    // before any port opens and before the outputs are assigned
+    serialPadsInit();
+#endif
     serialInit(feature(FEATURE_SOFTSERIAL));
 
 #if defined(USE_MOTOR_SRXL2) && !defined(SITL_BUILD) && !defined(BRUSHED_MOTORS)
@@ -623,6 +630,13 @@ void init(void)
 
     // Sensors have now been detected, mspFcInit() can now be called
     // to set the boxes up
+    // The camera driver initializes first because initActiveBoxIds(), inside
+    // mspFcInit(), asks it whether the THERMAL CALIBRATE mode should be
+    // offered.
+#ifdef USE_MZTC
+    mztcInit();
+#endif
+
     mspFcInit();
 
     cliInit(serialConfig());
@@ -789,7 +803,22 @@ void init(void)
     initDShotCommands();
 #endif
 #ifdef USE_DSHOT_BIDIR
-    initDshotTelemetry();
+    dshotTelemetryInit();
+#endif
+#ifdef USE_DSHOT_BITBANG
+    // After every other timer and DMA user: the bitbang pacers take what is left. Without
+    // a spare timer the motors fall back to plain DSHOT, and the ESC sensor, which signed
+    // up for the motor-line telemetry above, is set up again for its serial source, if any
+    const bool dshotTelemetryWasActive = dshotTelemetryIsActive();
+    if (!pwmMotorPostInit()) {
+        ENABLE_ARMING_FLAG(ARMING_DISABLED_PWM_OUTPUT_ERROR);
+    }
+    if (dshotTelemetryWasActive && !dshotTelemetryIsActive()) {
+        DISABLE_STATE(ESC_SENSOR_ENABLED);
+#ifdef USE_ESC_SENSOR
+        escSensorInitialize();
+#endif
+    }
 #endif
 
 #ifdef USE_SERIAL_GIMBAL
@@ -825,7 +854,7 @@ void init(void)
     disableRpmFilters();
     bool rpmSourceActive = STATE(ESC_SENSOR_ENABLED);
 #ifdef USE_DSHOT_BIDIR
-    rpmSourceActive = rpmSourceActive || isDshotTelemetryActive();
+    rpmSourceActive = rpmSourceActive || dshotTelemetryIsActive();
 #endif
     if (rpmSourceActive && (rpmFilterConfig()->gyro_filter_enabled || rpmFilterConfig()->dterm_filter_enabled)) {
         rpmFiltersInit();
@@ -847,6 +876,9 @@ void init(void)
 #endif
 
     statsInit();
+
+    // Last, once every other user of the DMA streams has its own
+    gyroStartDataReady();
 
     systemState |= SYSTEM_STATE_READY;
 }

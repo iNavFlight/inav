@@ -26,7 +26,6 @@
 
 #include "platform.h"
 
-#include "drivers/time.h"   // timeUs_t for sensors/esc_sensor.h, which has no includes of its own
 #include "flight/mixer.h"
 
 #include "sensors/esc_sensor.h"
@@ -34,8 +33,8 @@
 #define DSHOT_TELEMETRY_NOEDGE          (0xfffe)
 #define DSHOT_TELEMETRY_INVALID         (0xffff)
 
-#define MIN_GCR_EDGES                   (7)
-#define MAX_GCR_EDGES                   (22)
+// A reply on the wire: the start bit and four 5-bit GCR symbols
+#define DSHOT_TELEMETRY_GCR_BITS        (21)
 
 typedef enum {
     DSHOT_TELEMETRY_TYPE_ERPM = 0,
@@ -53,15 +52,22 @@ typedef enum {
 #define DSHOT_EXTENDED_TELEMETRY_MASK   (~DSHOT_NORMAL_TELEMETRY_MASK)
 
 #ifdef USE_DSHOT_BIDIR
-extern bool useDshotTelemetry;
-
-void initDshotTelemetry(void);
-bool isDshotTelemetryActive(void);
-uint16_t dshotProcessPacket(uint16_t rawValue, uint8_t motorIndex);
-float getDshotRpm(uint8_t motorIndex);
+void dshotTelemetryInit(void);
+bool dshotTelemetryIsActive(void);
+// Set by the DSHOT driver (dshotInit()), which knows whether the outputs were configured
+// for DSHOT at all, and cleared again if the bitbang driver finds no spare timer
+void dshotTelemetrySetActive(bool active);
+// The 21 GCR bits of a reply (start bit on top, each run of the line packed as 1000...) to the
+// 16-bit telemetry value without its checksum; DSHOT_TELEMETRY_INVALID for a quintet that is
+// no GCR symbol or a failed checksum
+uint16_t dshotDecodeGcr(uint32_t value);
+// One reply as the capture path decoded it (a telemetry value, DSHOT_TELEMETRY_INVALID or
+// DSHOT_TELEMETRY_NOEDGE): counts it, stores the value and hands fresh data to the ESC sensor
+void dshotProcessPacket(uint16_t rawValue, uint8_t motorIndex);
+float dshotTelemetryGetRpm(uint8_t motorIndex);
+// True while the motor's last eRPM frame is within the timeout; EDT frames do not count
+bool dshotTelemetryIsFresh(uint8_t motorIndex);
 // Mechanical frequency from the last decoded eRPM frame, unfiltered (see bidir_dshot.c); 0 once it is stale
-float getMotorFrequencyHz(uint8_t motorIndex);
-// No eRPM frame decoded within the timeout: getMotorFrequencyHz() reads 0 then, as for a stopped motor
-bool isDshotErpmStale(uint8_t motorIndex);
-bool getDshotEscSensorData(escSensorData_t *data, uint8_t motorIndex);
+float dshotTelemetryGetFrequencyHz(uint8_t motorIndex);
+bool dshotTelemetryGetEscSensorData(escSensorData_t *data, uint8_t motorIndex);
 #endif

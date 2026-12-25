@@ -64,6 +64,7 @@ main_sources(COMMON_SRC
     config/parameter_group.h
     config/general_settings.c
     config/general_settings.h
+    config/mztc_camera.h
 
     drivers/1-wire.c
     drivers/1-wire.h
@@ -73,6 +74,8 @@ main_sources(COMMON_SRC
     drivers/1-wire/ds2482.h
 
     drivers/accgyro/accgyro.c
+    drivers/accgyro/accgyro_data_ready.c
+    drivers/accgyro/accgyro_data_ready.h
     drivers/accgyro/accgyro.h
     drivers/accgyro/accgyro_bmi088.c
     drivers/accgyro/accgyro_bmi088.h
@@ -138,6 +141,8 @@ main_sources(COMMON_SRC
     drivers/bus.h
     drivers/bus_busdev_i2c.c
     drivers/bus_busdev_spi.c
+    drivers/bus_spi_data_ready.c
+    drivers/bus_spi_data_ready_dma.c
     drivers/bus_i2c_soft.c
 
     drivers/compass/compass.h
@@ -252,8 +257,14 @@ main_sources(COMMON_SRC
     drivers/pwm_esc_detect.h
     drivers/pwm_mapping.c
     drivers/pwm_mapping.h
-    drivers/bidir_dshot.c
-    drivers/bidir_dshot.h
+    drivers/dshot/bidir_dshot.c
+    drivers/dshot/bidir_dshot.h
+    drivers/dshot/dshot.c
+    drivers/dshot/dshot.h
+    drivers/dshot/dshot_bitbang.c
+    drivers/dshot/dshot_bitbang.h
+    drivers/dshot/dshot_bitbang_decode.c
+    drivers/dshot/dshot_bitbang_decode.h
     drivers/pwm_output.c
     drivers/pwm_output.h
     drivers/pinio.c
@@ -393,6 +404,8 @@ main_sources(COMMON_SRC
     io/beeper.h
     io/motor_srxl2.c
     io/motor_srxl2.h
+    io/srxl2_smart_battery.c
+    io/srxl2_smart_battery.h
     io/servo_sbus.c
     io/servo_sbus.h
     io/frsky_osd.c
@@ -409,6 +422,8 @@ main_sources(COMMON_SRC
     io/piniobox.h
     io/serial.c
     io/serial.h
+    io/serial_pads.c
+    io/serial_pads.h
     io/serial_4way.c
     io/serial_4way.h
     io/serial_4way_avrootloader.c
@@ -423,6 +438,11 @@ main_sources(COMMON_SRC
     io/rcdevice_cam.h
 
     io/osd/custom_elements.c
+
+    io/mztc_camera.c
+    io/mztc_camera.h
+    io/osd/mztc_camera_osd.c
+    io/osd/mztc_camera_osd.h
 
     mavlink/mavlink_command.c
     mavlink/mavlink_command.h
@@ -446,6 +466,7 @@ main_sources(COMMON_SRC
 
     msp/msp_serial.c
     msp/msp_serial.h
+    msp/msp_mztc.h
 
     programming/logic_condition.c
     programming/logic_condition.h

@@ -37,7 +37,7 @@
 #include "drivers/time.h"
 #include "drivers/system.h"
 #include "drivers/pwm_output.h"
-#include "drivers/bidir_dshot.h"
+#include "drivers/dshot/bidir_dshot.h"
 #include "drivers/pwm_mapping.h"
 
 #include "sensors/sensors.h"
@@ -599,7 +599,7 @@ bool emergInflightRearmEnabled(void)
 // so ask on every arm, while the motors are still stopped and the ESC accepts commands
 static void requestDshotExtendedTelemetry(void)
 {
-    if (isDshotTelemetryActive() && motorConfig()->useDshotEdt) {
+    if (dshotTelemetryIsActive() && motorConfig()->useDshotEdt) {
         sendDShotCommand(DSHOT_CMD_EXTENDED_TELEMETRY_ENABLE);
     }
 }
@@ -1072,6 +1072,11 @@ void taskMainPidLoop(timeUs_t currentTimeUs)
 #endif
 
     // Calculate stabilisation
+#ifdef USE_AUTO_TRANSITION
+    // Refresh outputs independently of the 10 Hz switch/programming task.
+    // Profile changes and transition completion remain with their owners.
+    mixerATUpdateOutputs();
+#endif
     pidController(dT);
 
     mixTable(dT);
