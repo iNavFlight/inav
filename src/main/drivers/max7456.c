@@ -177,6 +177,10 @@
 // Under normal conditions, it should take 20us
 #define MAX_RESET_TIMEOUT_MS    50
 
+// Maximum time to wait for an NVM read or write to complete
+// Under normal conditions, a write takes around 12ms and a read much less
+#define MAX_NVM_TIMEOUT_MS      50
+
 #define MAKE_CHAR_MODE_U8(c, m) ((((uint16_t)c) << 8) | m)
 #define MAKE_CHAR_MODE(c, m)    (MAKE_CHAR_MODE_U8(c, m) | (c > 255 ? CHAR_MODE_EXT : 0))
 #define CHAR_BLANK              MAKE_CHAR_MODE(0x20, 0)
@@ -226,12 +230,17 @@ static bool max7456IsBusy(void)
     return true;
 }
 
-// Wait until max7456IsBusy() returns false, toggling a LED on each iteration
-static void max7456WaitUntilNoBusy(void)
+// Wait until max7456IsBusy() returns false, toggling a LED on each iteration.
+// Returns false if the chip is still busy after MAX_NVM_TIMEOUT_MS, which is
+// always the case when it doesn't respond (e.g. on boards that don't power it
+// from USB).
+static bool max7456WaitUntilNoBusy(void)
 {
-    while (1) {
-        if (!max7456IsBusy()) {
-            break;
+    const timeMs_t start = millis();
+
+    while (max7456IsBusy()) {
+        if (millis() - start > MAX_NVM_TIMEOUT_MS) {
+            return false;
         }
 #ifdef LED0_TOGGLE
         LED0_TOGGLE;
@@ -239,6 +248,8 @@ static void max7456WaitUntilNoBusy(void)
         LED1_TOGGLE;
 #endif
     }
+
+    return true;
 }
 
 // Sets whether the OSD drawing is enabled. Returns true iff
@@ -683,11 +694,11 @@ void max7456RefreshAll(void)
     }
 }
 
-void max7456ReadNvm(uint16_t char_address, osdCharacter_t *chr)
+bool max7456ReadNvm(uint16_t char_address, osdCharacter_t *chr)
 {
     // Check if device is available
     if (state.dev == NULL) {
-        return;
+        return false;
     }
 
     max7456Lock();
@@ -704,15 +715,18 @@ void max7456ReadNvm(uint16_t char_address, osdCharacter_t *chr)
     }
     busWrite(state.dev, MAX7456ADD_CMM, READ_NVR);
 
-    max7456WaitUntilNoBusy();
+    const bool ready = max7456WaitUntilNoBusy();
 
-    for (unsigned ii = 0; ii < OSD_CHAR_VISIBLE_BYTES; ii++) {
-        busWrite(state.dev, MAX7456ADD_CMAL, ii);
-        busRead(state.dev, MAX7456ADD_CMDO, &chr->data[ii]);
+    if (ready) {
+        for (unsigned ii = 0; ii < OSD_CHAR_VISIBLE_BYTES; ii++) {
+            busWrite(state.dev, MAX7456ADD_CMAL, ii);
+            busRead(state.dev, MAX7456ADD_CMDO, &chr->data[ii]);
+        }
     }
 
     max7456OSDSetEnabled(enabled);
     max7456Unlock();
+    return ready;
 }
 
 bool max7456WriteNvm(uint16_t char_address, const osdCharacter_t *chr)
@@ -757,7 +771,7 @@ bool max7456WriteNvm(uint16_t char_address, const osdCharacter_t *chr)
 
     busTransfer(state.dev, NULL, spiBuff, bufPtr);
 
-    max7456WaitUntilNoBusy();
+    const bool written = max7456WaitUntilNoBusy();
 
     /* XXX: Don't call max7456OSDEnable(), it's intentionally ommited.
      * If we continue drawing while characters are being uploaded, we
@@ -766,7 +780,7 @@ bool max7456WriteNvm(uint16_t char_address, const osdCharacter_t *chr)
      */
 
     max7456Unlock();
-    return true;
+    return written;
 }
 
 
