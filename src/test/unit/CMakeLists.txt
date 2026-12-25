@@ -186,6 +186,12 @@ set_property(SOURCE mixer_battery_profile_throttle_rate_limit_unittest.cc PROPER
     "flight/mixer.c" "sensors/battery.c" "common/maths.c" "common/filter.c" "common/lulu.c")
 set_property(SOURCE mixer_battery_profile_throttle_rate_limit_unittest.cc PROPERTY definitions USE_ADC)
 
+# mixer.c is #included by the access shim so the test can reach its file-static controller
+set_property(SOURCE mixer_dynamic_idle_unittest.cc PROPERTY depends
+    "common/maths.c" "common/filter.c" "common/lulu.c")
+set_property(SOURCE mixer_dynamic_idle_unittest.cc PROPERTY extra_sources "../test/unit/mixer_dynamic_idle_access.c")
+set_property(SOURCE mixer_dynamic_idle_unittest.cc PROPERTY definitions USE_DSHOT USE_DSHOT_BIDIR)
+
 set_property(SOURCE pid_apa_iterm_update_unittest.cc PROPERTY depends
     "common/maths.c" "common/filter.c" "common/lulu.c")
 # pid.c is #included by the access shim so the test can see its file-static state

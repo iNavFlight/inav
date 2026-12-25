@@ -1,8 +1,8 @@
 {
     "build": {
         "fc_version": {
-            "major": 9,
-            "minor": 1,
+            "major": 10,
+            "minor": 0,
             "patch": 0
         }
     },
@@ -372,8 +372,12 @@
         },
         "barometerState_e": {
             "_source": "inav/src/main/sensors/barometer.c",
-            "BAROMETER_NEEDS_SAMPLES": "0",
-            "BAROMETER_NEEDS_CALCULATION": "1"
+            "BARO_STATE_TEMPERATURE_START": "0",
+            "BARO_STATE_TEMPERATURE_READ": "1",
+            "BARO_STATE_TEMPERATURE_SAMPLE": "2",
+            "BARO_STATE_PRESSURE_START": "3",
+            "BARO_STATE_PRESSURE_READ": "4",
+            "BARO_STATE_PRESSURE_SAMPLE": "5"
         },
         "baroSensor_e": {
             "_source": "inav/src/main/sensors/barometer.h",
@@ -431,6 +435,11 @@
             "BAUD_2470000": "16",
             "BAUD_MIN": "BAUD_AUTO",
             "BAUD_MAX": "BAUD_2470000"
+        },
+        "bbDirection_e": {
+            "_source": "inav/src/main/drivers/dshot/dshot_bitbang.c",
+            "BB_DIRECTION_OUTPUT": "0",
+            "BB_DIRECTION_INPUT": "1"
         },
         "beeperMode_e": {
             "_source": "inav/src/main/io/beeper.h",
@@ -681,6 +690,12 @@
             "BUSINDEX_3": "2",
             "BUSINDEX_4": "3"
         },
+        "busReadStepResult_e": {
+            "_source": "inav/src/main/drivers/bus.h",
+            "BUS_READ_STEP_BUSY": "0",
+            "BUS_READ_STEP_NEXT": "1",
+            "BUS_READ_STEP_LAST": "2"
+        },
         "busSpeed_e": {
             "_source": "inav/src/main/drivers/bus.h",
             "BUS_SPEED_INITIALIZATION": "0",
@@ -791,6 +806,7 @@
             "CRSF_FRAMETYPE_AIRSPEED_SENSOR": "10",
             "CRSF_FRAMETYPE_RPM": "12",
             "CRSF_FRAMETYPE_TEMP": "13",
+            "CRSF_FRAMETYPE_VOLTAGE": "14",
             "CRSF_FRAMETYPE_LINK_STATISTICS": "20",
             "CRSF_FRAMETYPE_RC_CHANNELS_PACKED": "22",
             "CRSF_FRAMETYPE_ATTITUDE": "30",
@@ -817,6 +833,10 @@
             "CRSF_FRAME_TEMP_INDEX": "",
             "CRSF_FRAME_RPM_INDEX": "",
             "CRSF_FRAME_AIRSPEED_INDEX": "",
+            "CRSF_FRAME_SMART_BATTERY_INDEX": [
+                "",
+                "USE_MOTOR_SRXL2"
+            ],
             "CRSF_SCHEDULE_COUNT_MAX": ""
         },
         "crsrRfMode_e": {
@@ -1026,10 +1046,30 @@
             "STATE_DRONECAN_FAILED": "3",
             "STATE_DRONECAN_COUNT": "4"
         },
+        "dshotBitbangStatus_e": {
+            "_source": "inav/src/main/drivers/dshot/dshot_bitbang.h",
+            "DSHOT_BITBANG_STATUS_OK": "0",
+            "DSHOT_BITBANG_STATUS_NO_PACER": "1",
+            "DSHOT_BITBANG_STATUS_NO_DMA": "2",
+            "DSHOT_BITBANG_STATUS_TOO_MANY_PORTS": "3"
+        },
         "dshotCommands_e": {
             "_source": "inav/src/main/drivers/pwm_output.h",
+            "DSHOT_CMD_EXTENDED_TELEMETRY_ENABLE": "13",
             "DSHOT_CMD_SPIN_DIRECTION_NORMAL": "20",
             "DSHOT_CMD_SPIN_DIRECTION_REVERSED": "21"
+        },
+        "dshotTelemetryType_e": {
+            "_source": "inav/src/main/drivers/dshot/bidir_dshot.h",
+            "DSHOT_TELEMETRY_TYPE_ERPM": "0",
+            "DSHOT_TELEMETRY_TYPE_TEMPERATURE": "1",
+            "DSHOT_TELEMETRY_TYPE_VOLTAGE": "2",
+            "DSHOT_TELEMETRY_TYPE_CURRENT": "3",
+            "DSHOT_TELEMETRY_TYPE_DEBUG1": "4",
+            "DSHOT_TELEMETRY_TYPE_DEBUG2": "5",
+            "DSHOT_TELEMETRY_TYPE_DEBUG3": "6",
+            "DSHOT_TELEMETRY_TYPE_STATE_EVENTS": "7",
+            "DSHOT_TELEMETRY_TYPE_COUNT": "8"
         },
         "dumpFlags_e": {
             "_source": "inav/src/main/fc/cli.c",
@@ -1883,36 +1923,6 @@
             "I2C_SPEED_200KHZ": "3",
             "I2C_SPEED_400KHZ": "0",
             "I2C_SPEED_800KHZ": "1"
-        },
-        "i2cState_t": {
-            "_source": "inav/src/main/drivers/bus_i2c_stm32f40x.c",
-            "I2C_STATE_STOPPED": "0",
-            "I2C_STATE_STOPPING": "1",
-            "I2C_STATE_STARTING": "2",
-            "I2C_STATE_STARTING_WAIT": "3",
-            "I2C_STATE_R_ADDR": "4",
-            "I2C_STATE_R_ADDR_WAIT": "5",
-            "I2C_STATE_R_REGISTER": "6",
-            "I2C_STATE_R_REGISTER_WAIT": "7",
-            "I2C_STATE_R_RESTARTING": "8",
-            "I2C_STATE_R_RESTARTING_WAIT": "9",
-            "I2C_STATE_R_RESTART_ADDR": "10",
-            "I2C_STATE_R_RESTART_ADDR_WAIT": "11",
-            "I2C_STATE_R_TRANSFER_EQ1": "12",
-            "I2C_STATE_R_TRANSFER_EQ2": "13",
-            "I2C_STATE_R_TRANSFER_GE2": "14",
-            "I2C_STATE_W_ADDR": "15",
-            "I2C_STATE_W_ADDR_WAIT": "16",
-            "I2C_STATE_W_REGISTER": "17",
-            "I2C_STATE_W_TRANSFER_WAIT": "18",
-            "I2C_STATE_W_TRANSFER": "19",
-            "I2C_STATE_NACK": "20",
-            "I2C_STATE_BUS_ERROR": "21"
-        },
-        "i2cTransferDirection_t": {
-            "_source": "inav/src/main/drivers/bus_i2c_stm32f40x.c",
-            "I2C_TXN_READ": "0",
-            "I2C_TXN_WRITE": "1"
         },
         "ibusCommand_e": {
             "_source": "inav/src/main/telemetry/ibus_shared.c",
@@ -3086,6 +3096,12 @@
             "NAV_MIXERAT_RETRY_STAGE_SCAN": "1",
             "NAV_MIXERAT_RETRY_STAGE_ALIGN": "2"
         },
+        "navMixerATRthCaptureStage_e": {
+            "_source": "inav/src/main/navigation/navigation.c",
+            "NAV_MIXERAT_RTH_CAPTURE_IDLE": "0",
+            "NAV_MIXERAT_RTH_CAPTURE_STOP": "1",
+            "NAV_MIXERAT_RTH_CAPTURE_ALIGN": "2"
+        },
         "navOverridesMotorStop_e": {
             "_source": "inav/src/main/navigation/navigation.h",
             "NOMS_OFF_ALWAYS": "0",
@@ -3170,6 +3186,12 @@
             "MW_NAV_STATE_HOVER_ABOVE_HOME": "13",
             "MW_NAV_STATE_EMERGENCY_LANDING": "14",
             "MW_NAV_STATE_RTH_CLIMB": "15"
+        },
+        "navVtolHeadingRecovery_e": {
+            "_source": "inav/src/main/navigation/navigation_vtol_heading_logic.h",
+            "NAV_VTOL_HEADING_RECOVERY_NONE": "0",
+            "NAV_VTOL_HEADING_RECOVERY_ALIGN": "1",
+            "NAV_VTOL_HEADING_RECOVERY_HOLD": "2"
         },
         "navVtolMixerATMode_e": {
             "_source": "inav/src/main/navigation/navigation_vtol_mission_logic.h",
@@ -3631,6 +3653,13 @@
             "OUTPUT_MODE_PINIO": "4",
             "OUTPUT_MODE_BEEPER": "5"
         },
+        "padUsage_e": {
+            "_source": "inav/src/main/io/serial_pads.c",
+            "PAD_USAGE_NONE": "0",
+            "PAD_USAGE_MOTOR": "1",
+            "PAD_USAGE_SERVO": "2",
+            "PAD_USAGE_LED": "3"
+        },
         "pageId_e": {
             "_source": "inav/src/main/io/dashboard.h",
             "PAGE_WELCOME": "0",
@@ -3750,7 +3779,8 @@
             "PWM_INIT_ERROR_TOO_MANY_SERVOS": "2",
             "PWM_INIT_ERROR_NOT_ENOUGH_MOTOR_OUTPUTS": "3",
             "PWM_INIT_ERROR_NOT_ENOUGH_SERVO_OUTPUTS": "4",
-            "PWM_INIT_ERROR_TIMER_INIT_FAILED": "5"
+            "PWM_INIT_ERROR_TIMER_INIT_FAILED": "5",
+            "PWM_INIT_ERROR_OUTPUT_ROUTED_TO_UART": "6"
         },
         "quadrant_e": {
             "_source": "inav/src/main/io/ledstrip.c",
@@ -4003,7 +4033,8 @@
             "OWNER_IRLOCK": "33",
             "OWNER_DRONECAN": "34",
             "OWNER_CURRENT_METER": "35",
-            "OWNER_TOTAL_COUNT": "36"
+            "OWNER_DSHOT_BITBANG": "36",
+            "OWNER_TOTAL_COUNT": "37"
         },
         "resourceType_e": {
             "_source": "inav/src/main/drivers/resource.h",
@@ -4282,6 +4313,12 @@
             "SENSOR_TEMP_CAL_INITIALISE": "0",
             "SENSOR_TEMP_CAL_IN_PROGRESS": "1",
             "SENSOR_TEMP_CAL_COMPLETE": "2"
+        },
+        "serialPadDirection_e": {
+            "_source": "inav/src/main/io/serial_pads.h",
+            "SERIAL_PAD_TX": "0",
+            "SERIAL_PAD_RX": "1",
+            "SERIAL_PAD_DIRECTION_COUNT": "2"
         },
         "serialPortFunction_e": {
             "_source": "inav/src/main/io/serial.h",
@@ -4887,6 +4924,33 @@
             "VTOL_MC_PROTECTION_OFF": "0",
             "VTOL_MC_PROTECTION_NAV": "1",
             "VTOL_MC_PROTECTION_NAV_AND_STABILIZED": "2"
+        },
+        "vtolWeathervaneBlock_e": {
+            "_source": "inav/src/main/navigation/navigation_vtol_weathervane_logic.h",
+            "VTOL_WV_BLOCK_CONTEXT": "1 << 0",
+            "VTOL_WV_BLOCK_TRANSITION": "1 << 1",
+            "VTOL_WV_BLOCK_CAPTURE": "1 << 2",
+            "VTOL_WV_BLOCK_RECOVERY": "1 << 3",
+            "VTOL_WV_BLOCK_HEADING_OWNER": "1 << 4",
+            "VTOL_WV_BLOCK_LANDING": "1 << 5",
+            "VTOL_WV_BLOCK_PILOT": "1 << 6",
+            "VTOL_WV_BLOCK_ESTIMATE": "1 << 7",
+            "VTOL_WV_BLOCK_MOVEMENT": "1 << 8",
+            "VTOL_WV_BLOCK_ACTIVATION": "1 << 10",
+            "VTOL_WV_BLOCK_GAP": "1 << 11"
+        },
+        "vtolWeathervaneStatus_e": {
+            "_source": "inav/src/main/navigation/navigation_vtol_weathervane_logic.h",
+            "VTOL_WV_STATUS_FORCE_UNAVAILABLE": "1U << 12",
+            "VTOL_WV_STATUS_WIND_VALID": "1U << 13",
+            "VTOL_WV_STATUS_IMU_NOT_READY": "1U << 14",
+            "VTOL_WV_STATUS_ACC_CLIPPED": "1U << 15",
+            "VTOL_WV_STATUS_ACC_NONFINITE": "1U << 16",
+            "VTOL_WV_STATUS_FORCE_RANGE": "1U << 17",
+            "VTOL_WV_STATUS_RTH_CAPTURE": "1U << 18",
+            "VTOL_WV_STATUS_MISSION_CAPTURE": "1U << 19",
+            "VTOL_WV_STATUS_PROTECTION_CAPTURE": "1U << 20",
+            "VTOL_WV_STATUS_WIND_AVAILABLE": "1U << 21"
         },
         "vtxDevType_e": {
             "_source": "inav/src/main/drivers/vtx_common.h",

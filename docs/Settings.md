@@ -805,6 +805,8 @@ Defines debug values exposed in debug variables (developer / debugging setting)
 | MAG |  |
 | I2C |  |
 | VTOL_WEATHERVANE |  |
+| RPM_FILTER |  |
+| DYN_IDLE |  |
 
 ---
 
@@ -946,6 +948,26 @@ Sets the DShot beeper tone
 
 ---
 
+### dshot_bidir_enabled
+
+Enable bidirectional DShot telemetry on motor outputs. Required for RPM filtering without a separate ESC telemetry UART
+
+| Default | Min | Max |
+| --- | --- | --- |
+| OFF | OFF | ON |
+
+---
+
+### dshot_edt_enabled
+
+Enable extended DShot telemetry (temperature, voltage, current in addition to eRPM). The ESC is asked for it on every arm, so the values appear after the first arm
+
+| Default | Min | Max |
+| --- | --- | --- |
+| OFF | OFF | ON |
+
+---
+
 ### dterm_lpf2_hz
 
 Dterm pre-differentiation LPF cutoff (Hz). Filters gyro before differentiation to reduce noise amplification. Higher = less delay, more noise. 0 = disabled. Values around 200-250Hz can add smoothing with small delay.
@@ -1028,6 +1050,16 @@ Q factor for dynamic notches
 | Default | Min | Max |
 | --- | --- | --- |
 | 120 | 1 | 1000 |
+
+---
+
+### dynamic_idle_min_rpm
+
+Multirotor only, ported from Betaflight, needs `dshot_bidir_enabled`. The slowest speed the motors are kept at once the throttle has been raised [RPM]; the low end of the motor output then moves with it, starting from the lowest DShot value instead of `throttle_idle`. Until the throttle has passed `airmode_throttle_threshold` once after arming the motors go no higher than `throttle_idle`. Betaflight's `dyn_idle_min_rpm` is in hundreds of RPM: 35 there is 3500 here. Typical values by propeller size: 10000 for a 65 mm whoop (31 mm propellers), 8000 for 2", 6500 for 2.5", 5500 for 3", 4500 for 3.5", 4000 for 4", 3500 for 5", 3000 for 6" and 7", 2000 for 8" to 10"; in between, take the closest. It starts once at least 80% of every motor's replies decode and falls back to `throttle_idle` below 50%. 0 disables it.
+
+| Default | Min | Max |
+| --- | --- | --- |
+| 0 | 0 | 20000 |
 
 ---
 
