@@ -182,24 +182,6 @@ typedef enum {
 
 uint8_t systemState = SYSTEM_STATE_INITIALISING;
 
-void flashLedsAndBeep(void)
-{
-    LED1_ON;
-    LED0_OFF;
-    for (uint8_t i = 0; i < 10; i++) {
-        LED1_TOGGLE;
-        LED0_TOGGLE;
-        delay(25);
-        if (!(getBeeperOffMask() & (1 << (BEEPER_SYSTEM_INIT - 1))))
-            BEEP_ON;
-        delay(25);
-        BEEP_OFF;
-    }
-    LED0_OFF;
-    LED1_OFF;
-}
-
-#if defined(USE_GPS) || defined(USE_MAG)
 // A Smart ESC powered during these waits would otherwise stay deaf until its power is cycled
 static void initDelay(timeMs_t ms)
 {
@@ -211,7 +193,23 @@ static void initDelay(timeMs_t ms)
 #endif
     delay(ms);
 }
-#endif
+
+void flashLedsAndBeep(void)
+{
+    LED1_ON;
+    LED0_OFF;
+    for (uint8_t i = 0; i < 10; i++) {
+        LED1_TOGGLE;
+        LED0_TOGGLE;
+        initDelay(25);
+        if (!(getBeeperOffMask() & (1 << (BEEPER_SYSTEM_INIT - 1))))
+            BEEP_ON;
+        initDelay(25);
+        BEEP_OFF;
+    }
+    LED0_OFF;
+    LED1_OFF;
+}
 
 void init(void)
 {
@@ -553,9 +551,10 @@ void init(void)
     pinioBoxInit();
 #endif
 
-#if defined(USE_GPS) || defined(USE_MAG)
-    initDelay(500);
+    // Takes 500 ms, which GPS and mag need anyway to start up
+    flashLedsAndBeep();
 
+#if defined(USE_GPS) || defined(USE_MAG)
     /* Extra 500ms delay prior to initialising hardware if board is cold-booting */
     if (!isMPUSoftReset()) {
         LED1_ON;
@@ -613,8 +612,6 @@ void init(void)
     }
 
     systemState |= SYSTEM_STATE_SENSORS_READY;
-
-    flashLedsAndBeep();
 
     pidInitFilters();
 

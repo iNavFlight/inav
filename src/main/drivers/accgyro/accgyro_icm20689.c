@@ -39,13 +39,13 @@
 
 #if defined(USE_IMU_ICM20689)
 
-static uint8_t icm20689DeviceDetect(const busDevice_t *busDev)
+static uint8_t icm20689DeviceDetect(const busDevice_t *busDev, bool quickDetect)
 {
     busSetSpeed(busDev, BUS_SPEED_INITIALIZATION);
 
     busWrite(busDev, MPU_RA_PWR_MGMT_1, ICM20689_BIT_RESET);
 
-    uint8_t attemptsRemaining = 20;
+    uint8_t attemptsRemaining = quickDetect ? 0 : 20;
     uint8_t in;
     do {
         delay(150);
@@ -120,7 +120,7 @@ bool icm20689GyroDetect(gyroDev_t *gyro)
         return false;
     }
 
-    if (!icm20689DeviceDetect(gyro->busDev)) {
+    if (!icm20689DeviceDetect(gyro->busDev, gyro->quickDetect)) {
         busDeviceDeInit(gyro->busDev);
         return false;
     }

@@ -160,13 +160,13 @@ static bool bmi088AccRead(accDev_t *acc)
     return false;
 }
 
-static bool gyroDeviceDetect(busDevice_t * busDev)
+static bool gyroDeviceDetect(busDevice_t * busDev, bool quickDetect)
 {
     uint8_t attempts;
 
     busSetSpeed(busDev, BUS_SPEED_INITIALIZATION);
 
-    for (attempts = 0; attempts < 5; attempts++) {
+    for (attempts = 0; attempts < (quickDetect ? 1 : 5); attempts++) {
         uint8_t chipId;
 
         delay(100);
@@ -226,7 +226,7 @@ bool bmi088GyroDetect(gyroDev_t *gyro)
         return false;
     }
 
-    if (!gyroDeviceDetect(gyro->busDev)) {
+    if (!gyroDeviceDetect(gyro->busDev, gyro->quickDetect)) {
         busDeviceDeInit(gyro->busDev);
         return false;
     }
