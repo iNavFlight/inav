@@ -144,10 +144,10 @@ bool mpu6000AccDetect(accDev_t *acc)
     return true;
 }
 
-static bool mpu6000DeviceDetect(busDevice_t * busDev)
+static bool mpu6000DeviceDetect(busDevice_t * busDev, bool quickDetect)
 {
     uint8_t in;
-    uint8_t attemptsRemaining = 5;
+    uint8_t attemptsRemaining = quickDetect ? 0 : 5;
 
     busSetSpeed(busDev, BUS_SPEED_INITIALIZATION);
 
@@ -194,7 +194,7 @@ bool mpu6000GyroDetect(gyroDev_t *gyro)
         return false;
     }
 
-    if (!mpu6000DeviceDetect(gyro->busDev)) {
+    if (!mpu6000DeviceDetect(gyro->busDev, gyro->quickDetect)) {
         busDeviceDeInit(gyro->busDev);
         return false;
     }

@@ -47,6 +47,7 @@ typedef struct gyroDev_s {
     float gyroADCRaw[XYZ_AXIS_COUNT];
     float gyroZero[XYZ_AXIS_COUNT];
     uint8_t imuSensorToUse;
+    bool quickDetect;                                   // Detection tries once instead of waiting for a slow chip
     uint8_t lpf;                                        // Configuration value: Hardware LPF setting
     uint32_t requestedSampleIntervalUs;                 // Requested sample interval
     volatile bool dataReady;

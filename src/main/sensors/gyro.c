@@ -340,6 +340,19 @@ static void gyroDevStart(gyroDev_t *dev)
     dev->initFn(dev);
 }
 
+// A quick round first, or a chip late in the list waits out the retries of every chip that is not there
+static gyroSensor_e gyroAutodetect(gyroDev_t *dev)
+{
+    dev->quickDetect = true;
+    const gyroSensor_e gyroHardware = gyroDetect(dev, GYRO_AUTODETECT);
+    if (gyroHardware != GYRO_NONE) {
+        return gyroHardware;
+    }
+
+    dev->quickDetect = false;
+    return gyroDetect(dev, GYRO_AUTODETECT);
+}
+
 bool gyroInit(void)
 {
     memset(&gyro, 0, sizeof(gyro));
@@ -355,7 +368,7 @@ bool gyroInit(void)
 #endif
 
     // Detecting gyro0
-    gyroSensor_e gyroHardware = gyroDetect(&gyroDev[0], GYRO_AUTODETECT);
+    gyroSensor_e gyroHardware = gyroAutodetect(&gyroDev[0]);
     if (gyroHardware == GYRO_NONE) {
         gyro.initialized = false;
         detectedSensors[SENSOR_INDEX_GYRO] = GYRO_NONE;
@@ -385,7 +398,7 @@ bool gyroInit(void)
             }
 
             gyroDev[GYRO_SECONDARY].imuSensorToUse = tag;
-            if (gyroDetect(&gyroDev[GYRO_SECONDARY], GYRO_AUTODETECT) != GYRO_NONE) {
+            if (gyroAutodetect(&gyroDev[GYRO_SECONDARY]) != GYRO_NONE) {
                 gyroDevStart(&gyroDev[GYRO_SECONDARY]);
                 gyro.secondaryInitialized = true;
                 break;

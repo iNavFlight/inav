@@ -232,10 +232,10 @@ static void lsm6dxxConfig(gyroDev_t *gyro)
 
 
 
-static bool lsm6dxxDetect(busDevice_t * dev)
+static bool lsm6dxxDetect(busDevice_t * dev, bool quickDetect)
 {
     uint8_t tmp;
-    uint8_t attemptsRemaining = 5;
+    uint8_t attemptsRemaining = quickDetect ? 0 : 5;
     busSetSpeed(dev, BUS_SPEED_INITIALIZATION);
     do {
         delay(150);
@@ -304,7 +304,7 @@ bool lsm6dGyroDetect(gyroDev_t *gyro)
         return false;
     }
 
-    if (!lsm6dxxDetect(gyro->busDev)) {
+    if (!lsm6dxxDetect(gyro->busDev, gyro->quickDetect)) {
         busDeviceDeInit(gyro->busDev);
         return false;
     }
