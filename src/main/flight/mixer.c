@@ -60,7 +60,6 @@
 #include "sensors/battery.h"
 
 #define MAX_THROTTLE 2000
-#define MAX_THROTTLE_ROVER 1850
 
 FASTRAM int16_t motor[MAX_SUPPORTED_MOTORS];
 FASTRAM int16_t motor_disarmed[MAX_SUPPORTED_MOTORS];
@@ -1035,16 +1034,5 @@ bool areMotorsStopped(void)
 }
 
 uint16_t getMaxThrottle(void) {
-
-    static uint16_t throttle = 0;
-
-    if (throttle == 0) {
-        if (STATE(ROVER) || STATE(BOAT)) {
-            throttle = MAX_THROTTLE_ROVER;
-        } else {
-            throttle = MAX_THROTTLE;
-        }
-    }
-
-    return throttle;
+    return MAX_THROTTLE;
 }
