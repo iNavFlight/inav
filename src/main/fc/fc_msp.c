@@ -3574,9 +3574,18 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
 
     case MSP_SET_RX_MAP:
         if (dataSize >= MAX_MAPPABLE_RX_INPUTS) {
+            // Like the CLI "map" command, accept only a permutation of the mappable inputs.
+            // The map is used as an index into the receiver channel data.
+            uint8_t rcmap[MAX_MAPPABLE_RX_INPUTS];
+            uint8_t usedInputs = 0;
             for (int i = 0; i < MAX_MAPPABLE_RX_INPUTS; i++) {
-                rxConfigMutable()->rcmap[i] = sbufReadU8(src);
+                rcmap[i] = sbufReadU8(src);
+                if (rcmap[i] >= MAX_MAPPABLE_RX_INPUTS || (usedInputs & (1 << rcmap[i]))) {
+                    return MSP_RESULT_ERROR;
+                }
+                usedInputs |= (1 << rcmap[i]);
             }
+            memcpy(rxConfigMutable()->rcmap, rcmap, sizeof(rcmap));
         } else
             return MSP_RESULT_ERROR;
         break;
