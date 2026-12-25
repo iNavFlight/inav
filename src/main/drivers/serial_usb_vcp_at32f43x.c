@@ -481,6 +481,12 @@ void usbVcpInitHardware(void)
 
 }
 
+void usbVcpSetLowLatency(bool lowLatency)
+{
+    // CDC_Send_DATA hands the data to the USB core at once: nothing waits for a timer
+    UNUSED(lowLatency);
+}
+
 serialPort_t *usbVcpOpen(void)
 {
     vcpPort_t *s;
