@@ -92,6 +92,7 @@
 
 #include "io/motor_srxl2.h"
 #include "flight/servos.h"
+#include "flight/servo_tester.h"
 #include "flight/pid.h"
 #include "flight/imu.h"
 #include "flight/rate_dynamics.h"
@@ -601,6 +602,14 @@ void tryArm(void)
         return;
     }
 
+#ifdef USE_SERVO_TESTER
+    // Ahead of turtle, emergency arming and the logic condition override, which all get past arming flags
+    if (isServoTesterActive()) {
+        beeperConfirmationBeeps(1);
+        return;
+    }
+#endif
+
 #ifdef USE_DSHOT
 #ifdef USE_MULTI_FUNCTIONS
     const bool turtleIsActive = IS_RC_MODE_ACTIVE(BOXTURTLE) || MULTI_FUNC_FLAG(MF_TURTLE_MODE);
@@ -990,6 +999,13 @@ void taskMainPidLoop(timeUs_t currentTimeUs)
 
     cycleTime = getTaskDeltaTime(TASK_SELF);
     dT = US2S(cycleTime);
+
+#ifdef SERVO_TESTER_ONLY
+    // It never arms, so the motors only need their disarmed value
+    mixTable(dT);
+    writeMotors();
+    return;
+#endif
 
     bool fwLaunchIsActive = STATE(AIRPLANE) && isNavLaunchEnabled() && armTime == 0;
 

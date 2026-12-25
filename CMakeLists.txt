@@ -12,6 +12,13 @@ set(TOOLS_DIR "${MAIN_DIR}/tools")
 
 option(SITL "SITL build for host system" OFF)
 
+set(SERVO_TESTER_OPTIONS OFF ON ONLY)
+set(SERVO_TESTER OFF CACHE STRING "Servo tester: OFF leaves it out, ON adds it, ONLY builds nothing but the tester")
+set_property(CACHE SERVO_TESTER PROPERTY STRINGS ${SERVO_TESTER_OPTIONS})
+if(NOT "${SERVO_TESTER}" IN_LIST SERVO_TESTER_OPTIONS)
+    message(FATAL_ERROR "Invalid SERVO_TESTER '${SERVO_TESTER}'. Valid options are: ${SERVO_TESTER_OPTIONS}")
+endif()
+
 set(TOOLCHAIN_OPTIONS none arm-none-eabi host)
 if (SITL)
     if (CMAKE_HOST_APPLE)
@@ -84,6 +91,19 @@ set(COMMON_COMPILE_DEFINITIONS
     FC_VERSION_PATCH_LEVEL=${CMAKE_PROJECT_VERSION_PATCH}
     FC_VERSION_TYPE="${VERSION_TYPE}"
 )
+
+# The variant comes ahead of the version, where a Configurator that does not know
+# it fails to parse the name instead of offering the file as the regular firmware
+if(SERVO_TESTER STREQUAL "ON")
+    list(APPEND COMMON_COMPILE_DEFINITIONS USE_SERVO_TESTER)
+    set(FIRMWARE_VARIANT "-with-servotester")
+elseif(SERVO_TESTER STREQUAL "ONLY")
+    list(APPEND COMMON_COMPILE_DEFINITIONS USE_SERVO_TESTER SERVO_TESTER_ONLY)
+    set(FIRMWARE_VARIANT "-servotester-only")
+    # What is left of a file after target/servo_tester_only.h may not use all it declares
+    list(APPEND MAIN_COMPILE_OPTIONS
+        -Wno-unused-but-set-variable -Wno-unused-function -Wno-unused-parameter -Wno-unused-variable)
+endif()
 
 if (NOT SITL)
     include(openocd)

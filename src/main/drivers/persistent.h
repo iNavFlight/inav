@@ -41,6 +41,7 @@ typedef enum {
 #define RESET_BOOTLOADER_FIRMWARE_ROLLBACK              4  // Bootloader request to rollback to stored firmware and config backup
 #define RESET_BOOTLOADER_FIRMWARE_UPDATE_SUCCESS        5
 #define RESET_BOOTLOADER_FIRMWARE_UPDATE_FAILED         6
+#define RESET_SERVO_TESTER                              7  // Boot with the servo tester driving the outputs
 
 void persistentObjectInit(void);
 uint32_t persistentObjectRead(persistentObjectId_e id);
