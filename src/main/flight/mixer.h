@@ -129,12 +129,9 @@ typedef struct motorConfig_s {
      */
     uint8_t useDshotTelemetry;              // bidirectional DSHOT (eRPM telemetry on the motor line)
     uint8_t useDshotEdt;                    // extended DSHOT telemetry (temperature, voltage, current)
-    // No version bump: they start past the end of every older record, padding included, so the defaults stay
+#ifdef USE_DSHOT_BIDIR
     uint16_t dynamicIdleMinRpm;             // Slowest motor speed the dynamic idle keeps, 0 = off
-    uint8_t dynamicIdlePGain;
-    uint8_t dynamicIdleIGain;
-    uint8_t dynamicIdleDGain;
-    uint8_t dynamicIdleMaxIncrease;         // Largest idle raise, in 0.1 % of the motor range
+#endif
 } motorConfig_t;
 
 PG_DECLARE(motorConfig_t, motorConfig);

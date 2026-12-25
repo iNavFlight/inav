@@ -79,6 +79,13 @@ static EXTENDED_FASTRAM int throttleRangeMin = 0;
 static EXTENDED_FASTRAM int throttleRangeMax = 0;
 #ifdef USE_DSHOT_BIDIR
 #define DYNAMIC_IDLE_HZ_LPF 150
+// Betaflight's default gains (50) and limit
+#define DYNAMIC_IDLE_P 0.0075f
+#define DYNAMIC_IDLE_I 0.5f
+#define DYNAMIC_IDLE_D 0.000015f
+#define DYNAMIC_IDLE_MAX_INCREASE 0.15f
+// Above this target P and D fall as it rises: motors that fast oscillate with the full ones
+#define DYNAMIC_IDLE_FULL_GAIN_RPM 3500.0f
 // Decoded replies in the last 1 s window to start, and to keep going; fewer than DYNAMIC_IDLE_MIN_REPLIES is no link
 #define DYNAMIC_IDLE_ENTER_PERCENT 80
 #define DYNAMIC_IDLE_LEAVE_PERCENT 50
@@ -130,16 +137,6 @@ PG_RESET_TEMPLATE(motorConfig_t, motorConfig,
     .useDshotEdt = 0,                                         // must stay 0, see motorConfig_t
 #ifdef USE_DSHOT_BIDIR
     .dynamicIdleMinRpm = SETTING_DYNAMIC_IDLE_MIN_RPM_DEFAULT,
-    .dynamicIdlePGain = SETTING_DYNAMIC_IDLE_P_GAIN_DEFAULT,
-    .dynamicIdleIGain = SETTING_DYNAMIC_IDLE_I_GAIN_DEFAULT,
-    .dynamicIdleDGain = SETTING_DYNAMIC_IDLE_D_GAIN_DEFAULT,
-    .dynamicIdleMaxIncrease = SETTING_DYNAMIC_IDLE_MAX_INCREASE_DEFAULT,
-#else
-    // As in settings.yaml: a zero saved here would stay if the target got USE_DSHOT_BIDIR later
-    .dynamicIdlePGain = 50,
-    .dynamicIdleIGain = 50,
-    .dynamicIdleDGain = 50,
-    .dynamicIdleMaxIncrease = 150,
 #endif
 );
 PG_REGISTER_ARRAY_WITH_RESET_FN(timerOverride_t, HARDWARE_TIMER_DEFINITION_COUNT, timerOverrides, PG_TIMER_OVERRIDE_CONFIG, 0);
@@ -505,17 +502,18 @@ static float dynamicIdleIncrease(float minHz, float dT)
     if (rcCommand[THROTTLE] > rcControlsConfig()->airmodeThrottleThreshold) {
         dynamicIdleThrottleRaised = true;
     }
-    const float maxIncrease = dynamicIdleThrottleRaised ? motorConfig()->dynamicIdleMaxIncrease * 0.001f : currentBatteryProfile->motor.throttleIdle * 0.01f;
+    const float maxIncrease = dynamicIdleThrottleRaised ? DYNAMIC_IDLE_MAX_INCREASE : currentBatteryProfile->motor.throttleIdle * 0.01f;
 
+    const float scale = MIN(1.0f, DYNAMIC_IDLE_FULL_GAIN_RPM / motorConfig()->dynamicIdleMinRpm);
     float error = motorConfig()->dynamicIdleMinRpm / 60.0f - minHz;
     // D on a smoothed copy of the speed, about 20 ms behind
-    const float smoothedHz = dynamicIdleLastHz + 40.0f * dT * (minHz - dynamicIdleLastHz);
-    const float d = (dynamicIdleLastHz - smoothedHz) * motorConfig()->dynamicIdleDGain * 0.0000003f / dT;
-    dynamicIdleLastHz = smoothedHz;
-    const float p = error * motorConfig()->dynamicIdlePGain * 0.00015f;
+    const float slowdown = 40.0f * (dynamicIdleLastHz - minHz);
+    const float d = slowdown * DYNAMIC_IDLE_D * scale;
+    dynamicIdleLastHz -= slowdown * dT;
+    const float p = error * DYNAMIC_IDLE_P * scale;
     // I rises fast and falls slowly
     error = MAX(-0.1f, error);
-    dynamicIdleI = constrainf(dynamicIdleI + error * motorConfig()->dynamicIdleIGain * 0.01f * dT, 0.0f, maxIncrease);
+    dynamicIdleI = constrainf(dynamicIdleI + error * DYNAMIC_IDLE_I * dT, 0.0f, maxIncrease);
     const float increase = constrainf(p + dynamicIdleI + d, 0.0f, maxIncrease);
 
     DEBUG_SET(DEBUG_DYN_IDLE, 0, MAX(-1000, lrintf(p * 10000)));
