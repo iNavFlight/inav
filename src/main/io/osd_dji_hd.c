@@ -87,6 +87,10 @@
 #include "rx/rx.h"
 #include "fc/rc_controls.h"
 
+#ifdef USE_TERRAIN
+#include "terrain/terrain_nav_hold.h"
+#endif
+
 #if defined(USE_DJI_HD_OSD)
 
 
@@ -103,6 +107,11 @@
 // this macro to ensure compile time length validation.
 #define OSD_MESSAGE_STR(x) ({ \
     STATIC_ASSERT(_CONST_STR_SIZE(x) <= OSD_MESSAGE_LENGTH, message_string_ ## __COUNTER__ ## _too_long); \
+    x; \
+})
+// The same for a text that must fit the craft name field
+#define DJI_CN_MESSAGE_STR(x) ({ \
+    STATIC_ASSERT(_CONST_STR_SIZE(x) < DJI_CRAFT_NAME_LENGTH, craft_name_message_too_long); \
     x; \
 })
 
@@ -995,6 +1004,35 @@ static bool osdDJIFormatAdjustments(char *buff)
 }
 
 
+#ifdef USE_TERRAIN
+// The terrain hold's warning in the words of osdGetSystemMessage(). The craft
+// name field holds 23 characters, so the two longer texts are shortened
+static const char *djiTerrainHoldMessage(terrainNavHoldWarning_e warning)
+{
+    switch (warning) {
+        case TERRAIN_NAV_HOLD_WARN_NOT_READY:
+            return DJI_CN_MESSAGE_STR(OSD_MSG_TERRAIN_NOT_READY);
+        case TERRAIN_NAV_HOLD_WARN_DATA_LOST:
+            return DJI_CN_MESSAGE_STR("TERRAIN LOST - ALT KEPT");
+        case TERRAIN_NAV_HOLD_WARN_MAX_ALT:
+            return DJI_CN_MESSAGE_STR(OSD_MSG_TERRAIN_VS_MAX_ALT);
+        case TERRAIN_NAV_HOLD_WARN_PULL_UP:
+            return DJI_CN_MESSAGE_STR(OSD_MSG_TERRAIN_PULL_UP);
+        case TERRAIN_NAV_HOLD_WARN_TURN_AWAY:
+            return DJI_CN_MESSAGE_STR(OSD_MSG_TERRAIN_TURN_AWAY);
+        case TERRAIN_NAV_HOLD_WARN_NO_HEADING:
+            return DJI_CN_MESSAGE_STR(OSD_MSG_TERRAIN_NO_HEADING);
+        case TERRAIN_NAV_HOLD_WARN_AUTO_CLIMB:
+            return DJI_CN_MESSAGE_STR("TERRAIN CLIMB TO MIN");
+        case TERRAIN_NAV_HOLD_WARN_TERRAIN_AHEAD:
+            return DJI_CN_MESSAGE_STR(OSD_MSG_TERRAIN_AHEAD);
+        case TERRAIN_NAV_HOLD_WARN_NONE:
+            break;
+    }
+    return NULL;
+}
+#endif
+
 static bool djiFormatMessages(char *buff)
 {
     bool haveMessage = false;
@@ -1073,6 +1111,19 @@ static bool djiFormatMessages(char *buff)
                 if (FLIGHT_MODE(NAV_FW_AUTOLAND)) {
                      ADD_DJI_MSG("(LAND)");
                 }
+#ifdef USE_TERRAIN
+                // The terrain hold's warning. While another warning covers the
+                // automatic climb to the minimum both take turns: the pilot
+                // sees the danger and the action already being taken
+                const terrainNavHoldWarning_e terrainWarning = terrainNavHoldGetWarning();
+                const char *terrainMessage = djiTerrainHoldMessage(terrainWarning);
+                if (terrainMessage) {
+                    ADD_DJI_MSG(terrainMessage);
+                    if (terrainNavHoldAutoClimbRunning() && terrainWarning != TERRAIN_NAV_HOLD_WARN_AUTO_CLIMB) {
+                        ADD_DJI_MSG(djiTerrainHoldMessage(TERRAIN_NAV_HOLD_WARN_AUTO_CLIMB));
+                    }
+                }
+#endif
             }
         }
         // Pick one of the available messages. Each message lasts
