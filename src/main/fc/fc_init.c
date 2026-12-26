@@ -306,24 +306,6 @@ void init(void)
     }
 #endif
 
-#ifdef USE_VCP
-    // Early initialize USB hardware.
-#if defined(USE_USB_MSC)
-    // Skip when booting into MSC mode: mscStart() re-initializes the USB
-    // device library for mass storage, and re-initializing an already
-    // running PCD (as done since the STM32F7xx HAL v1.3.3 update, PR #11514)
-    // leaves the USB core in a broken state, breaking EP0 control transfers.
-    // Only the boot flag is checked here: mscCheckButton() cannot run until
-    // mscInit() configures the button pin (later in init), and no current
-    // target uses an MSC button.
-    if (!mscCheckBoot()) {
-        usbVcpInitHardware();
-    }
-#else
-    usbVcpInitHardware();
-#endif
-#endif
-
     // Initialize MSP serial ports here so LOG can share a port with MSP.
     // XXX: Don't call mspFcInit() yet, since it initializes the boxes and needs
     // to run after the sensors have been detected.
@@ -381,6 +363,10 @@ void init(void)
     // Initialize motor and servo outpus
     if (pwmMotorAndServoInit()) {
         DISABLE_ARMING_FLAG(ARMING_DISABLED_PWM_OUTPUT_ERROR);
+#if !defined(RP2350)
+        // An ESC powered with the board would wait seconds for the scheduler to send the first signal
+        pwmStartMotorStopSignal();
+#endif
     }
     else {
         ENABLE_ARMING_FLAG(ARMING_DISABLED_PWM_OUTPUT_ERROR);
@@ -404,6 +390,25 @@ void init(void)
 #endif
 #endif
     systemState |= SYSTEM_STATE_MOTORS_READY;
+
+#ifdef USE_VCP
+    // Early initialize USB hardware, but after the motors: it waits 200 ms, 300 on H7. The MSP ports stay before them,
+    // or MSP on UART1 would take its pins back from the outputs, see checkPwmTimerConflicts().
+#if defined(USE_USB_MSC)
+    // Skip when booting into MSC mode: mscStart() re-initializes the USB
+    // device library for mass storage, and re-initializing an already
+    // running PCD (as done since the STM32F7xx HAL v1.3.3 update, PR #11514)
+    // leaves the USB core in a broken state, breaking EP0 control transfers.
+    // Only the boot flag is checked here: mscCheckButton() cannot run until
+    // mscInit() configures the button pin (later in init), and no current
+    // target uses an MSC button.
+    if (!mscCheckBoot()) {
+        usbVcpInitHardware();
+    }
+#else
+    usbVcpInitHardware();
+#endif
+#endif
 
 #ifdef USE_ESC_SENSOR
     // DSHOT supports a dedicated wire ESC telemetry. Kick off the ESC-sensor receiver initialization
@@ -833,6 +838,10 @@ void init(void)
 #if !defined(SITL_BUILD)
     // Considering that the persistent reset reason is only used during init
     persistentObjectWrite(PERSISTENT_OBJECT_RESET_REASON, RESET_NONE);
+
+#if !defined(RP2350)
+    timeSetTickCallback(NULL);
+#endif
 #endif
 
     statsInit();

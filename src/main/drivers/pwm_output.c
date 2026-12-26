@@ -88,6 +88,9 @@
 #define DHSOT_COMMAND_QUEUE_SIZE   DSHOT_COMMAND_QUEUE_LENGTH * sizeof(dshotCommands_e)
 #endif
 
+#define MOTOR_STOP_PULSE_MIN 800
+#define MOTOR_STOP_PULSE_MAX 1000
+
 typedef void (*pwmWriteFuncPtr)(uint8_t index, uint16_t value);  // function pointer used to write motors
 
 #ifdef USE_DSHOT_DMAR
@@ -101,6 +104,7 @@ static DMA_RAM timerDMASafeType_t dshotKeepaliveBuffer[DSHOT_KEEPALIVE_BUFFER_SI
 #else
 static DMA_RAM timerDMASafeType_t dshotKeepaliveBuffer[DSHOT_KEEPALIVE_BUFFER_SIZE];
 #endif
+static volatile bool dshotKeepaliveActive;
 #endif
 
 typedef struct {
@@ -297,6 +301,8 @@ void pwmSetMotorDMACircular(bool circular)
     const uint32_t keepaliveSlots = DSHOT_KEEPALIVE_SLOTS(dshotHz);
 
     if (circular) {
+        dshotKeepaliveActive = true;
+
         // A frame started by pwmCompleteMotorUpdate() may still be in flight: let it finish
         // and keep the line low for one full gap before the keep-alive stream starts
         delayMicroseconds(DSHOT_DMA_BUFFER_SIZE * DSHOT_MOTOR_BITLENGTH * 1000000UL / dshotHz + DSHOT_KEEPALIVE_GAP_US);
@@ -364,6 +370,7 @@ void pwmSetMotorDMACircular(bool circular)
                 *motors[i].pwmPort->ccr = 0;
             }
         }
+        dshotKeepaliveActive = false;
     }
 #else
     UNUSED(circular);
@@ -600,7 +607,8 @@ static bool executeDShotCommands(void){
 }
 #endif
 
-void pwmCompleteMotorUpdate(void) {
+// With two callers LTO would move it out of ITCM
+void FAST_CODE NOINLINE pwmCompleteMotorUpdate(void) {
     // This only makes sense for digital motor protocols
     if (!isMotorProtocolDigital()) {
         return;
@@ -667,6 +675,55 @@ void pwmRequestMotorTelemetry(int motorIndex)
 }
 
 #endif
+
+#ifdef USE_DSHOT
+static void dshotSendMotorStop(void)
+{
+    // The EEPROM save sends its own stop frames
+    if (dshotKeepaliveActive) {
+        return;
+    }
+
+    for (int i = 0; i < MAX_MOTORS; i++) {
+        motors[i].value = 0;
+    }
+    pwmCompleteMotorUpdate();
+}
+#endif
+
+/*
+ * Motor stop from the set-up of the pins to the end of start-up. The values are fixed or limited here on purpose: with
+ * some settings the disarmed output of the mixer is not a stop, and no setting may turn a motor during start-up.
+ */
+void pwmStartMotorStopSignal(void)
+{
+    const uint16_t stopPulse = MIN(motorConfig()->mincommand, MOTOR_STOP_PULSE_MAX);
+
+    switch (initMotorProtocol) {
+#ifdef USE_DSHOT
+        case PWM_TYPE_DSHOT600:
+        case PWM_TYPE_DSHOT300:
+        case PWM_TYPE_DSHOT150:
+            timeSetTickCallback(dshotSendMotorStop);
+            break;
+#endif
+
+        case PWM_TYPE_STANDARD:
+        case PWM_TYPE_ONESHOT125:
+        case PWM_TYPE_MULTISHOT:
+            // Written once, the timer repeats it. No pulse with reversible motors, whose stop is mid throttle for
+            // any other ESC, or with a very low min_command, which MultiShot turns into full output
+            if (stopPulse >= MOTOR_STOP_PULSE_MIN && !feature(FEATURE_REVERSIBLE_MOTORS)) {
+                for (int i = 0; i < getMotorCount(); i++) {
+                    pwmWriteStandard(i, stopPulse);
+                }
+            }
+            break;
+
+        default:
+            break;
+    }
+}
 
 void pwmMotorPreconfigure(void)
 {
