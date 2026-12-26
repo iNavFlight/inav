@@ -140,7 +140,8 @@
 #define PG_MZTC_CAMERA_CONFIG 1048
 #endif
 #define PG_SERIAL_PAD_CONFIG 1050
-#define PG_INAV_END PG_SERIAL_PAD_CONFIG
+#define PG_I2C_BUS_CONFIG 1054
+#define PG_INAV_END PG_I2C_BUS_CONFIG
 
 // OSD configuration (subject to change)
 //#define PG_OSD_FONT_CONFIG 2047
