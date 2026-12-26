@@ -402,31 +402,11 @@ uint8_t gpsUbloxGnssNotAsSet(void)
     return (ubloxGnssSelected() ^ ubx_capabilities.enabledGnss) & ubx_capabilities.supported;
 }
 
-// The selected constellations the receiver has, cut to what it can track at once: it
-// rejects a configuration it cannot run. The ones INAV has off by default go first
+// The selected constellations the receiver has. The count it reports is no limit: an M10 that says 3 runs all four
 static uint8_t ubloxGnssToEnable(void)
 {
-    static const uint8_t leaveOutFirst[] = {
-        UBX_MON_GNSS_GLONASS_MASK, UBX_MON_GNSS_BEIDOU_MASK, UBX_MON_GNSS_GALILEO_MASK
-    };
-
-    uint8_t gnss = ubloxGnssSelected();
-
     // Until MON-GNSS answers, the selection goes out as it is
-    if (!ubx_capabilities.supported) {
-        return gnss;
-    }
-
-    gnss &= ubx_capabilities.supported;
-
-    for (unsigned i = 0; i < ARRAYLEN(leaveOutFirst); i++) {
-        if (ubx_capabilities.capMaxGnss <= 0 || __builtin_popcount(gnss) <= ubx_capabilities.capMaxGnss) {
-            break;
-        }
-        gnss &= ~leaveOutFirst[i];
-    }
-
-    return gnss;
+    return ubx_capabilities.supported ? ubloxGnssSelected() & ubx_capabilities.supported : ubloxGnssSelected();
 }
 
 static int configureGNSS_GALILEO(ubx_gnss_element_t * gnss_block)
