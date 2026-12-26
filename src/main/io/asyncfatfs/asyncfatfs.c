@@ -256,6 +256,7 @@ typedef enum {
     AFATFS_APPEND_SUPERCLUSTER_PHASE_INIT = 0,
     AFATFS_APPEND_SUPERCLUSTER_PHASE_UPDATE_FREEFILE_DIRECTORY,
     AFATFS_APPEND_SUPERCLUSTER_PHASE_UPDATE_FAT,
+    AFATFS_APPEND_SUPERCLUSTER_PHASE_UPDATE_FAT_PREVIOUS,
     AFATFS_APPEND_SUPERCLUSTER_PHASE_UPDATE_FILE_DIRECTORY,
 } afatfsAppendSuperclusterPhase_e;
 
@@ -1385,7 +1386,7 @@ static afatfsOperationStatus_e afatfs_fileGetNextCluster(afatfsFilePtr_t file, u
  * specified pattern.
  *
  * AFATFS_FAT_PATTERN_TERMINATED_CHAIN - Chain the clusters together in linear sequence and terminate the final cluster
- * AFATFS_FAT_PATTERN_CHAIN            - Chain the clusters together without terminating the final entry
+ * AFATFS_FAT_PATTERN_UNTERMINATED_CHAIN - Chain the clusters together without terminating the final entry
  * AFATFS_FAT_PATTERN_FREE             - Mark the clusters as free space
  *
  * Returns -
@@ -1735,12 +1736,6 @@ static afatfsOperationStatus_e afatfs_appendSuperclusterContinue(afatfsFile_t *f
             if (opState->previousCluster == 0) {
                 // This is the new first cluster in the file so we need to update the directory entry
                 file->firstCluster = file->cursorCluster;
-            } else {
-                /*
-                 * We also need to update the FAT of the supercluster that used to end the file so that it no longer
-                 * terminates there
-                 */
-                opState->fatRewriteStartCluster -= afatfs_fatEntriesPerSector();
             }
 
             opState->phase = AFATFS_APPEND_SUPERCLUSTER_PHASE_UPDATE_FREEFILE_DIRECTORY;
@@ -1757,6 +1752,32 @@ static afatfsOperationStatus_e afatfs_appendSuperclusterContinue(afatfsFile_t *f
         break;
         case AFATFS_APPEND_SUPERCLUSTER_PHASE_UPDATE_FAT:
             status = afatfs_FATFillWithPattern(AFATFS_FAT_PATTERN_TERMINATED_CHAIN, &opState->fatRewriteStartCluster, opState->fatRewriteEndCluster);
+
+            if (status == AFATFS_OPERATION_SUCCESS) {
+                if (opState->previousCluster == 0) {
+                    opState->phase = AFATFS_APPEND_SUPERCLUSTER_PHASE_UPDATE_FILE_DIRECTORY;
+                } else {
+                    /*
+                     * The FAT of the supercluster that used to end the file must be rewritten so that it no longer
+                     * terminates there. Do that only after the new supercluster's own FAT sector has been written.
+                     * The cache flushes the oldest-dirtied sector first, so the new sector reaches the card first.
+                     *
+                     * If power is lost between the two sector writes, the file's chain still terminates at its old
+                     * end and the new supercluster is merely leaked. Written the other way round, the chain would be
+                     * left unterminated, running on into the freefile's old FAT chain and overlapping the freefile.
+                     *
+                     * The fill above has left fatRewriteStartCluster == fatRewriteEndCluster == the end of the new
+                     * supercluster, so step back to the previous supercluster from there.
+                     */
+                    opState->fatRewriteEndCluster -= afatfs_fatEntriesPerSector();
+                    opState->fatRewriteStartCluster = opState->fatRewriteEndCluster - afatfs_fatEntriesPerSector();
+                    opState->phase = AFATFS_APPEND_SUPERCLUSTER_PHASE_UPDATE_FAT_PREVIOUS;
+                }
+                goto doMore;
+            }
+        break;
+        case AFATFS_APPEND_SUPERCLUSTER_PHASE_UPDATE_FAT_PREVIOUS:
+            status = afatfs_FATFillWithPattern(AFATFS_FAT_PATTERN_UNTERMINATED_CHAIN, &opState->fatRewriteStartCluster, opState->fatRewriteEndCluster);
 
             if (status == AFATFS_OPERATION_SUCCESS) {
                 opState->phase = AFATFS_APPEND_SUPERCLUSTER_PHASE_UPDATE_FILE_DIRECTORY;
