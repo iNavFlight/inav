@@ -63,7 +63,7 @@ Quick reference covering:
 
 Comprehensive guide to all INAV logic condition operations:
 - ✅ Arithmetic: `+`, `-`, `*`, `/`, `%`
-- ✅ Comparisons: `===`, `>`, `<`, `approxEqual()`
+- ✅ Comparisons: `===`, `>`, `<`, `approxEqual()` (within 1%)
 - ✅ Logical: `&&`, `||`, `!`, `xor()`, `nand()`, `nor()`
 - ✅ Math: `Math.min()`, `Math.max()`, `Math.sin()`, `Math.cos()`, `Math.tan()`, `Math.abs()`
 - ✅ Scaling: `mapInput()`, `mapOutput()`
