@@ -38,6 +38,8 @@ extern "C" {
 #define UBLOX_BUFFER_SIZE                   MAX_UBLOX_PAYLOAD_SIZE
 #define UBLOX_SBAS_MESSAGE_LENGTH           16
 #define GPS_CAPA_INTERVAL                   5000
+// After the ACK, before the next command: a change of constellations restarts the receiver's GNSS
+#define UBLOX_GNSS_RESTART_MS               500
 
 STATIC_ASSERT(MAX_UBLOX_PAYLOAD_SIZE >= 256, ubx_size_too_small);
 

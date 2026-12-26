@@ -43,4 +43,8 @@ Other receivers:
 
 That count is not always a limit: M10 receivers with firmware SPG 5.10 say 3 and run all four. INAV asks for everything that is selected and lets the receiver decide. If the receiver refuses, it keeps the constellations it had, the settings stay as they are, and `status` says `The receiver runs other constellations than the settings`.
 
+While disarmed, a change to one of the three settings above goes to the receiver at once, without a save or a reboot, so a selection can be tried first. The Configurator does that when the selection changes: it saves only if the receiver runs everything that was asked, otherwise the previous selection comes back.
+
+Ground assistance (`gps_sbas_mode`) and QZSS do not take a place in the count.
+
 More constellations also lower the highest update rate a receiver can keep, see its datasheet.

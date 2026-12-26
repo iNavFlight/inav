@@ -2,7 +2,7 @@
     "version": {
         "major": 2,
         "minor": 2,
-        "patch": 0
+        "patch": 1
     },
     "messages": {
         "MSP_API_VERSION": {
@@ -4884,7 +4884,7 @@
                     {
                         "name": "enabledGnss",
                         "ctype": "uint8_t",
-                        "desc": "Bitmask: which of those constellations the receiver says are running. Same bit order as `supportedGnss`",
+                        "desc": "Bitmask: which of those constellations the receiver says are running. Same bit order as `supportedGnss`. 0 until it has answered for the present selection",
                         "units": "Bitmask",
                         "bitmask": true
                     },
