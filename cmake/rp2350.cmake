@@ -234,6 +234,7 @@ set(RP2350_DEFINITIONS
     PICO_CONFIG_HEADER=pico_sdk_config.h
     PICO_NO_FPGA_CHECK=1
     PICO_FLASH_SIZE_BYTES=4194304
+    MCU_FLASH_SIZE=4096
     MCU_RAM_SIZE=520
     # Tell pico_stdio_usb that TinyUSB device mode is already linked by the application.
     # Without this, stdio_usb_init() would call tusb_init() a second time AND set up its
