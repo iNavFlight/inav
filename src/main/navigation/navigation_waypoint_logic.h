@@ -46,3 +46,40 @@ static inline bool navMissionRelativeWaypointIndexToAbsolute(
     *absoluteIndex = (int16_t)resolvedIndex;
     return true;
 }
+
+/*
+ * Which autoland approach record belongs to an uploaded mission waypoint.
+ *
+ * Waypoint 1 starts a new upload; a multi mission upload numbers its waypoints
+ * straight through and flags the last one of every mission. missionIndex keeps
+ * the mission being received between calls. Returns false when no record belongs
+ * to the waypoint: special waypoints (0 = home, 255 = desired position) and
+ * missions beyond the last record.
+ */
+static inline bool navMissionUploadApproachIndex(
+    const uint8_t waypointNumber,
+    const bool isLastOfMission,
+    const uint8_t maximumWaypointCount,
+    const uint8_t firstMissionApproachIndex,
+    const uint8_t approachCount,
+    uint8_t *missionIndex,
+    uint8_t *approachIndex)
+{
+    if (waypointNumber < 1 || waypointNumber > maximumWaypointCount) {
+        return false;
+    }
+
+    if (waypointNumber == 1) {
+        *missionIndex = 0;
+    }
+
+    if (firstMissionApproachIndex + *missionIndex >= approachCount) {
+        return false;
+    }
+
+    *approachIndex = firstMissionApproachIndex + *missionIndex;
+    if (isLastOfMission) {
+        (*missionIndex)++;
+    }
+    return true;
+}

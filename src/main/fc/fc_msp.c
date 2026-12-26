@@ -116,6 +116,7 @@
 #include "navigation/navigation.h"
 #include "navigation/navigation_private.h" //for MSP_SIMULATOR
 #include "navigation/navigation_pos_estimator_private.h" //for MSP_SIMULATOR
+#include "navigation/navigation_waypoint_logic.h"
 
 #include "rx/rx.h"
 #include "rx/msp.h"
@@ -3405,12 +3406,11 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
 #ifdef USE_SAFE_HOME
             fwAppraochStartIdx = MAX_SAFE_HOMES;
 #endif
-            if (msp_wp_no == 0) {
-                mmIdx = 0;
-            } else if (msp_wp.flag == NAV_WP_FLAG_LAST) {
-                mmIdx++;
+            uint8_t approachIdx;
+            if (navMissionUploadApproachIndex(msp_wp_no, msp_wp.flag == NAV_WP_FLAG_LAST, NAV_MAX_WAYPOINTS,
+                    fwAppraochStartIdx, MAX_FW_LAND_APPOACH_SETTINGS, &mmIdx, &approachIdx)) {
+                resetFwAutolandApproach(approachIdx);
             }
-            resetFwAutolandApproach(fwAppraochStartIdx + mmIdx);
 #endif
         } else {
             return MSP_RESULT_ERROR;
