@@ -30,10 +30,20 @@
 extern uint8_t __config_start;
 extern uint8_t __config_end;
 
+// HoTT text mode is part of HoTT telemetry
+#if !defined(USE_TELEMETRY_HOTT)
+# undef USE_HOTT_TEXTMODE
+#endif
+
 // Backward compatibility for I2C OLED display
 #if !defined(USE_I2C)
 # undef USE_DASHBOARD
 # undef USE_OLED_UG2864
+#endif
+
+// HoTT text mode is part of HoTT telemetry
+#if !defined(USE_TELEMETRY_HOTT)
+# undef USE_HOTT_TEXTMODE
 #endif
 
 
