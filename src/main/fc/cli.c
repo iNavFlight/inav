@@ -218,6 +218,7 @@ static const char * const blackboxIncludeFlagNames[] = {
     "PEAKS_P",
     "PEAKS_Y",
     "SERVOS",
+    "MAG_LEARN",
     NULL
 };
 #endif

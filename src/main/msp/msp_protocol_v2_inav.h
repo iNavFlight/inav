@@ -166,6 +166,8 @@
 #define MSP2_INAV_ESC_SRXL2_STATUS              0x2233
 #define MSP2_INAV_ESC_SRXL2_CALIBRATE           0x2234
 
+#define MSP2_INAV_MAG_LEARN                     0x2235  //out message  in-flight compass offset learning: state of the current or last flight
+
 // MassZero Thermal Camera. Payload layouts are documented in msp/msp_mztc.h.
 #define MSP2_MZTC_CONFIG                        0x2240  //out message
 #define MSP2_MZTC_STATUS                        0x2241  //out message
@@ -179,3 +181,7 @@
 #define MSP2_SET_MZTC_VIGNETTING                0x2249  //in message
 #define MSP2_INAV_SERIAL_PADS                   0x2236
 #define MSP2_INAV_SET_SERIAL_PAD                0x2237
+
+// 0x2238 and 0x2239 are taken on open branches
+#define MSP2_INAV_MAG_CALIBRATION_STATUS        0x223A  //out message  guided compass calibration: phase, failure, sides asked and done, current side and its bins, residual
+#define MSP2_INAV_MAG_CALIBRATION_CANCEL        0x223B  //in message   stop the guided compass calibration, the previous one stays; payload: none
