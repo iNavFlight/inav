@@ -84,6 +84,7 @@ endif()
 
 set(SITL_DEFINITIONS
     SITL_BUILD
+    MCU_FLASH_SIZE=2048
 )
 
 function (target_sitl name)
