@@ -92,6 +92,8 @@ bool isYawZeroResetAllowed(void);
 
 void imuTransformVectorBodyToEarth(fpVector3_t * v);
 void imuTransformVectorEarthToBody(fpVector3_t * v);
+// Magnitude along the physical airframe nose axis, independent of tailsitter MC/FW frame.
+float imuGetAirframeForwardSpeed(const fpVector3_t *earthVelocity);
 
 #ifdef USE_GSF_YAW
 bool imuGetCompassHeading(float *heading);
