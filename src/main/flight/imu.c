@@ -101,6 +101,7 @@ STATIC_FASTRAM bool isAccelUpdatedAtLeastOnce;
 STATIC_FASTRAM fpVector3_t vCorrectedMagNorth;             // Magnetic North vector in EF (true North rotated by declination)
 
 FASTRAM fpQuaternion_t orientation;
+static bool tailSitterOrientationApplied;
 FASTRAM attitudeEulerAngles_t attitude;             // absolute angle inclination in multiple of 0.1 degree    180 deg = 1800
 FASTRAM float rMat[3][3];
 
@@ -254,6 +255,16 @@ void imuTransformVectorEarthToBody(fpVector3_t * v)
 
     // From earth frame to body frame
     quaternionRotateVector(v, v, &orientation);
+}
+
+float imuGetAirframeForwardSpeed(const fpVector3_t *earthVelocity)
+{
+    fpVector3_t bodyVelocity = *earthVelocity;
+    imuTransformVectorEarthToBody(&bodyVelocity);
+
+    // The physical nose is on the MC Z axis after the tailsitter rotation.
+    // Use the applied frame: the profile flag can change before the IMU update.
+    return fabsf(tailSitterOrientationApplied ? bodyVelocity.z : bodyVelocity.x);
 }
 
 #if defined(USE_GPS)
@@ -759,8 +770,7 @@ static void imuCalculateTurnRateacceleration(fpVector3_t *vEstcentrifugalAccelBF
     static float lastspeed = -1.0f;
     float currentspeed = 0;
 #ifdef USE_PITOT
-    if (pitotGetValidForAirspeed())
-    {
+    if (pitotIsValidForAirspeed(true)) {
         // first choice is airspeed
 		currentspeed = getAirspeedEstimate();
         *acc_ignore_slope_multipiler = 4.0f;
@@ -781,14 +791,15 @@ static void imuCalculateTurnRateacceleration(fpVector3_t *vEstcentrifugalAccelBF
     }
     else
     {
-        //third choice is fixedWingReferenceAirspeed
+        // third choice is fixedWingReferenceAirspeed
         currentspeed = pidProfile()->fixedWingReferenceAirspeed;
         *acc_ignore_slope_multipiler = 1.0f;
     }
+
     float speed_change = lastspeed > 0 ? currentspeed - lastspeed : 0;
-    vEstcentrifugalAccelBF->x = -speed_change/dT;
-    vEstcentrifugalAccelBF->y = -currentspeed*imuMeasuredRotationBFFiltered.z;
-    vEstcentrifugalAccelBF->z = currentspeed*imuMeasuredRotationBFFiltered.y;
+    vEstcentrifugalAccelBF->x = -speed_change / dT;
+    vEstcentrifugalAccelBF->y = -currentspeed * imuMeasuredRotationBFFiltered.z;
+    vEstcentrifugalAccelBF->z = currentspeed * imuMeasuredRotationBFFiltered.y;
     lastspeed = currentspeed;
 }
 
@@ -811,12 +822,11 @@ fpQuaternion_t* getTailSitterQuaternion(bool normal2tail){
 
 void imuUpdateTailSitter(void)
 {
-    static bool lastTailSitter=false;
-    if (((bool)STATE(TAILSITTER)) != lastTailSitter) {
+    if (((bool)STATE(TAILSITTER)) != tailSitterOrientationApplied) {
         fpQuaternion_t* rotation_for_tailsitter= getTailSitterQuaternion(STATE(TAILSITTER));
         quaternionMultiply(&orientation, &orientation, rotation_for_tailsitter);
     }
-    lastTailSitter = STATE(TAILSITTER);
+    tailSitterOrientationApplied = STATE(TAILSITTER);
 }
 
 #ifdef USE_GSF_YAW
