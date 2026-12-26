@@ -173,6 +173,11 @@ extern uint8_t __config_end;
 #define USE_MAG_CALIBRATION_ORIENTATION
 #endif
 
+// Guided compass calibration (six sides and an ellipsoid fit) instead of the 30 s spin: kept off 512 KB targets
+#if defined(USE_MAG) && !defined(USE_MAG_GUIDED_CAL) && (MCU_FLASH_SIZE > 512)
+#define USE_MAG_GUIDED_CAL
+#endif
+
 // CRSF sensor input on a dedicated UART
 #if defined(USE_SERIALRX_CRSF)
 #define USE_CRSF_SENSOR_INPUT

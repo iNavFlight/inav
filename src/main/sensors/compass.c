@@ -23,6 +23,7 @@
 #include "build/debug.h"
 
 #include "common/axis.h"
+#include "common/ellipsoid_fit.h"
 #include "common/maths.h"
 #include "common/utils.h"
 
@@ -61,6 +62,7 @@
 
 #include "sensors/boardalignment.h"
 #include "sensors/compass.h"
+#include "sensors/compass_calibration.h"
 #include "sensors/compass_orientation.h"
 #include "sensors/gyro.h"
 #include "sensors/sensors.h"
@@ -83,6 +85,10 @@ PG_RESET_TEMPLATE(compassConfig_t, compassConfig,
     .pitchDeciDegrees = SETTING_ALIGN_MAG_PITCH_DEFAULT,
     .yawDeciDegrees = SETTING_ALIGN_MAG_YAW_DEFAULT,
     .magGain = {SETTING_MAGGAIN_X_DEFAULT, SETTING_MAGGAIN_Y_DEFAULT, SETTING_MAGGAIN_Z_DEFAULT},
+#ifdef USE_MAG_GUIDED_CAL
+    .magGainCross = {SETTING_MAGGAIN_XY_DEFAULT, SETTING_MAGGAIN_XZ_DEFAULT, SETTING_MAGGAIN_YZ_DEFAULT},
+    .magCalibrationSides = SETTING_MAG_CALIBRATION_SIDES_DEFAULT,
+#endif
 );
 
 static bool magUpdatedAtLeastOnce = false;
@@ -391,16 +397,17 @@ bool compassIsReady(void)
 
 bool compassIsCalibrationComplete(void)
 {
-    if (STATE(COMPASS_CALIBRATED)) {
-        return true;
-    }
-    else {
-        return false;
-    }
+    // The guided calibration keeps the previous one in use until it succeeds: arming waits for it too
+    return STATE(COMPASS_CALIBRATED) && !compassIsCalibrating();
 }
 
 bool compassIsCalibrating(void)
 {
+#ifdef USE_MAG_GUIDED_CAL
+    if (magCalibrationIsActive()) {
+        return true;
+    }
+#endif
     return calStartedAt != 0;
 }
 
@@ -430,6 +437,44 @@ static void compassApplyDetectedOrientation(int16_t rollDD, int16_t pitchDD, int
     compassRefreshAlignment();
 }
 
+static void compassDetectOrientation(const float zero[XYZ_AXIS_COUNT])
+{
+    int16_t detectedRollDD, detectedPitchDD, detectedYawDD;
+    float confidence = 0.0f;
+    if (compassOrientationDetect(zero, compassConfig()->magGain, COMPASS_ORIENTATION_CONFIDENCE_MIN,
+                                  &detectedRollDD, &detectedPitchDD, &detectedYawDD, &confidence)) {
+        compassApplyDetectedOrientation(detectedRollDD, detectedPitchDD, detectedYawDD);
+    }
+    DEBUG_SET(DEBUG_MAG_CALIB, 0, lrintf(confidence * 100.0f));
+}
+
+#ifdef USE_MAG_GUIDED_CAL
+// calibrated = 1024 * inverse(G) * (raw - magzero), G the gain matrix: maggain on the diagonal, maggain_xy/xz/yz off it
+static void compassApplyCalibration(void)
+{
+    const int16_t *gain = compassConfig()->magGain;
+    const int16_t *cross = compassConfig()->magGainCross;
+    const float g[6] = { gain[X], gain[Y], gain[Z], cross[0], cross[1], cross[2] };
+    float scale[6];     // 1024 * inverse(G): xx, yy, zz, xy, xz, yz
+
+    // Without cross terms the arithmetic stays the one of the 30 s calibration
+    if ((cross[0] == 0 && cross[1] == 0 && cross[2] == 0) || symmetric3x3Inverse(g, 1024.0f, scale) == 0.0f) {
+        for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+            mag.magADC[axis] = (mag.magADC[axis] - compassConfig()->magZero.raw[axis]) * 1024 / gain[axis];
+        }
+        return;
+    }
+
+    float d[XYZ_AXIS_COUNT];
+    for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+        d[axis] = mag.magADC[axis] - compassConfig()->magZero.raw[axis];
+    }
+    mag.magADC[X] = scale[0] * d[X] + scale[3] * d[Y] + scale[4] * d[Z];
+    mag.magADC[Y] = scale[3] * d[X] + scale[1] * d[Y] + scale[5] * d[Z];
+    mag.magADC[Z] = scale[4] * d[X] + scale[5] * d[Y] + scale[2] * d[Z];
+}
+#endif
+
 // Delay before looking at a non-blocking bus transfer again
 #define COMPASS_READ_RETRY_US   1000
 
@@ -445,9 +490,11 @@ uint32_t compassUpdate(timeUs_t currentTimeUs)
         return COMPASS_UPDATE_PERIOD_US;
     }
 #endif
+#ifndef USE_MAG_GUIDED_CAL
     static sensorCalibrationState_t calState;
     static int16_t magPrev[XYZ_AXIS_COUNT];
     static int magAxisDeviation[XYZ_AXIS_COUNT];
+#endif
     static bool autoDetectOrientationThisSpin;
 
 #if defined(SITL_BUILD)
@@ -456,13 +503,26 @@ uint32_t compassUpdate(timeUs_t currentTimeUs)
     // Check magZero
     if (
         compassConfig()->magZero.raw[X] == 0 && compassConfig()->magZero.raw[Y] == 0 && compassConfig()->magZero.raw[Z] == 0 &&
-        compassConfig()->magGain[X] == 1024 && compassConfig()->magGain[Y] == 1024 && compassConfig()->magGain[Z] == 1024  
+        compassConfig()->magGain[X] == 1024 && compassConfig()->magGain[Y] == 1024 && compassConfig()->magGain[Z] == 1024
+#ifdef USE_MAG_GUIDED_CAL
+        && compassConfig()->magGainCross[0] == 0 && compassConfig()->magGainCross[1] == 0 && compassConfig()->magGainCross[2] == 0
+#endif
     ) {
         DISABLE_STATE(COMPASS_CALIBRATED);
     }
     else {
         ENABLE_STATE(COMPASS_CALIBRATED);
     }
+#endif
+
+#ifdef USE_MAG_GUIDED_CAL
+    // Before the read, so a compass that stops answering neither keeps a run going nor lets one survive an arming:
+    // a logic condition can ask in flight, and an emergency rearm skips the arming block
+    if (ARMING_FLAG(ARMED)) {
+        DISABLE_STATE(CALIBRATE_MAG);
+        magCalibrationCancel();
+    }
+    magCalibrationCheckTimeout(currentTimeUs);
 #endif
 
     // Non-blocking drivers deliver a sample over one or more bus transfers spread across calls
@@ -511,6 +571,32 @@ uint32_t compassUpdate(timeUs_t currentTimeUs)
         DEBUG_SET(DEBUG_MAG, axis, mag.dev.magADCRaw[axis]);
     }
 
+#ifdef USE_MAG_GUIDED_CAL
+    // Ignored while collecting (a logic condition held true asks on every pass), and without an accelerometer for the sides
+    if (STATE(CALIBRATE_MAG)) {
+        DISABLE_STATE(CALIBRATE_MAG);
+        if (!magCalibrationIsActive() && sensors(SENSOR_ACC)) {
+            autoDetectOrientationThisSpin = !STATE(COMPASS_CALIBRATED) && !STATE(ACCELEROMETER_CALIBRATED);
+            if (autoDetectOrientationThisSpin) {
+                compassOrientationBufferReset();
+            }
+            magCalibrationStart(compassConfig()->magCalibrationSides);
+        }
+    }
+
+    const magCalUpdate_e calUpdate = magCalibrationUpdate(currentTimeUs, mag.dev.magADCRaw);
+    if (autoDetectOrientationThisSpin && calUpdate != MAG_CAL_UPDATE_NONE) {
+        compassPushOrientationSample();
+        if (calUpdate == MAG_CAL_UPDATE_SAVED) {
+            const float zero[XYZ_AXIS_COUNT] = {
+                compassConfig()->magZero.raw[X], compassConfig()->magZero.raw[Y], compassConfig()->magZero.raw[Z]
+            };
+            compassDetectOrientation(zero);
+        }
+    }
+
+    compassApplyCalibration();
+#else
     if (STATE(CALIBRATE_MAG)) {
         calStartedAt = currentTimeUs;
 
@@ -580,16 +666,10 @@ uint32_t compassUpdate(timeUs_t currentTimeUs)
             }
 
             if (autoDetectOrientationThisSpin) {
-                int16_t detectedRollDD, detectedPitchDD, detectedYawDD;
-                float confidence = 0.0f;
                 // magZerof (float, pre-rounding) rather than the already-rounded
                 // compassConfig()->magZero.raw is deliberate - the more precise
                 // value is available here, use it.
-                if (compassOrientationDetect(magZerof, compassConfig()->magGain, COMPASS_ORIENTATION_CONFIDENCE_MIN,
-                                              &detectedRollDD, &detectedPitchDD, &detectedYawDD, &confidence)) {
-                    compassApplyDetectedOrientation(detectedRollDD, detectedPitchDD, detectedYawDD);
-                }
-                DEBUG_SET(DEBUG_MAG_CALIB, 0, lrintf(confidence * 100.0f));
+                compassDetectOrientation(magZerof);
             }
 
             calStartedAt = 0;
@@ -601,6 +681,8 @@ uint32_t compassUpdate(timeUs_t currentTimeUs)
             mag.magADC[axis] = (mag.magADC[axis] - compassConfig()->magZero.raw[axis]) * 1024 / compassConfig()->magGain[axis];
         }
     }
+
+#endif
 
     // Snapshot before any alignment rotation is applied below, so the Configurator can
     // read a value unaffected by the current align_mag/align_board settings (needed by the
