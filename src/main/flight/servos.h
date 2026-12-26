@@ -194,6 +194,8 @@ bool isServoOutputEnabled(void);
 void setServoOutputEnabled(bool flag);
 bool isMixerUsingServos(void);
 void writeServos(void);
+bool servoMixerInputSupported(int inputSource);
+bool servoMixerRulesValid(void);
 void loadCustomServoMixer(void);
 void servoMixer(float dT);
 void servoComputeScalingFactors(uint8_t servoIndex);

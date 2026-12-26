@@ -264,7 +264,7 @@ void validateAndFixConfig(void)
     }
 #endif
 
-    if (settingsValidate(NULL)) {
+    if (settingsValidate(NULL) && servoMixerRulesValid()) {
         DISABLE_ARMING_FLAG(ARMING_DISABLED_INVALID_SETTING);
     } else {
         ENABLE_ARMING_FLAG(ARMING_DISABLED_INVALID_SETTING);
