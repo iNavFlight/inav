@@ -812,20 +812,6 @@ static uint8_t getCurrentZones(geoZoneRuntimeConfig_t *zones[], const bool ignor
     return getZonesForPos(zones, &navGetCurrentActualPositionAndVelocity()->pos, ignoreAltitude);
 }
 
-static int geoZoneRTComp(const void *a, const void *b)
-{
-    geoZoneRuntimeConfig_t *zoneA = (geoZoneRuntimeConfig_t*)a;
-    geoZoneRuntimeConfig_t *zoneB = (geoZoneRuntimeConfig_t*)b;
-
-    if (zoneA->enable == zoneB->enable) {
-        return 0;
-    } else if (zoneA->enable) {
-        return -1;
-    } else {
-        return 1;
-    }
-}
-
 // in cm and cms/s
 static uint32_t calcTime(const int32_t distance, const int32_t speed)
 {
@@ -1456,6 +1442,17 @@ static void updateZoneInfos(void)
     geozone.nearestHorZoneHasAction = nearestHorZone && nearestHorZone->config.fenceAction != GEOFENCE_ACTION_NONE;
 }
 
+// AVOID is only valid on airplanes. Choose at action time so a VTOL
+// mixer-profile switch is honoured; geoZoneInit() only runs once.
+static fenceAction_e geoZoneEffectiveFenceAction(const geoZoneRuntimeConfig_t *zone)
+{
+    if (!STATE(AIRPLANE) && zone->config.fenceAction == GEOFENCE_ACTION_AVOID) {
+        return GEOFENCE_ACTION_POS_HOLD;
+    }
+
+    return zone->config.fenceAction;
+}
+
 void performeFenceAction(geoZoneRuntimeConfig_t *zone, fpVector3_t *intersection)
 {
     // Actions only for assisted modes now
@@ -1470,8 +1467,10 @@ void performeFenceAction(geoZoneRuntimeConfig_t *zone, fpVector3_t *intersection
 
     fpVector3_t prevPoint;
     calcPreviewPoint(&prevPoint, geoZoneConfig()->fenceDetectionDistance);
-    
-    if (zone->config.fenceAction == GEOFENCE_ACTION_AVOID) {     
+
+    const fenceAction_e fenceAction = geoZoneEffectiveFenceAction(zone);
+
+    if (fenceAction == GEOFENCE_ACTION_AVOID) {
         bool avoidFzStep = false;
         float fzStepAlt = 0;
         if (zone->config.type == GEOZONE_TYPE_INCLUSIVE) {
@@ -1539,7 +1538,7 @@ void performeFenceAction(geoZoneRuntimeConfig_t *zone, fpVector3_t *intersection
             avoidingPoint = *intersection;
             activateSendTo();
         }
-    } else if (zone->config.fenceAction == GEOFENCE_ACTION_POS_HOLD) {
+    } else if (fenceAction == GEOFENCE_ACTION_POS_HOLD) {
         actionState = GEOZONE_ACTION_STATE_POSHOLD;
         
         if (STATE(AIRPLANE)) {
@@ -1564,7 +1563,7 @@ void performeFenceAction(geoZoneRuntimeConfig_t *zone, fpVector3_t *intersection
         geozone.sticksLocked = true;
         activateForcedPosHold();
         actionStartTime = millis();
-    } else if (zone->config.fenceAction == GEOFENCE_ACTION_RTH) {
+    } else if (fenceAction == GEOFENCE_ACTION_RTH) {
         actionState = GEOZONE_ACTION_STATE_RTH;
         geozone.sticksLocked = true;
         activateForcedRTH();
@@ -1635,10 +1634,6 @@ static void geoZoneInit(void)
             }
 
             zone->isInfZone = zone->config.maxAltitude == INT32_MAX && zone->config.minAltitude == 0;
-
-            if (!STATE(AIRPLANE) && zone->config.fenceAction == GEOFENCE_ACTION_AVOID) {
-                zone->config.fenceAction = GEOFENCE_ACTION_POS_HOLD;
-            }
 
             zone->enable = true;
             activeGeoZonesCount++;
@@ -1712,13 +1707,17 @@ static void geoZoneInit(void)
         safeHomeGeozoneConfig.shape = GEOZONE_SHAPE_CIRCULAR;
         safeHomeGeozoneConfig.type = GEOZONE_TYPE_INCLUSIVE;
         safeHomeGeozoneConfig.fenceAction = geoZoneConfig()->safeHomeFenceAction;
-        safeHomeGeozoneConfig.maxAltitude = 0;
+        // From the ground up without a ceiling, like a configured zone with 0/0 altitudes
+        safeHomeGeozoneConfig.maxAltitude = INT32_MAX;
         safeHomeGeozoneConfig.minAltitude = 0;
         safeHomeGeozoneConfig.vertexCount = 1;
 
-        activeGeoZones[activeGeoZonesCount].config = safeHomeGeozoneConfig;
-        activeGeoZones[activeGeoZonesCount].verticesLocal = (fpVector2_t*)&posControl.safehomeState.nearestSafeHome;
-        activeGeoZones[activeGeoZonesCount].radius = navConfig()->general.safehome_max_distance;
+        geoZoneRuntimeConfig_t *zone = &activeGeoZones[activeGeoZonesCount];
+        zone->config = safeHomeGeozoneConfig;
+        zone->verticesLocal = (fpVector2_t*)&posControl.safehomeState.nearestSafeHome;
+        zone->radius = navConfig()->general.safehome_max_distance;
+        zone->isInfZone = true;
+        zone->enable = true;
         activeGeoZonesCount++;
     }
 
@@ -1758,7 +1757,19 @@ static void geoZoneInit(void)
     }
     geozoneIsEnabled = true;
 
-    qsort(activeGeoZones, MAX_GEOZONES, sizeof(geoZoneRuntimeConfig_t), geoZoneRTComp);
+    // Enabled zones first, both groups in their original order (stable, unlike qsort, and avoids linking it)
+    int firstDisabled = 0;
+    for (int i = 0; i < MAX_GEOZONES; i++) {
+        if (!activeGeoZones[i].enable) {
+            continue;
+        }
+        if (i != firstDisabled) {
+            geoZoneRuntimeConfig_t enabledZone = activeGeoZones[i];
+            memmove(&activeGeoZones[firstDisabled + 1], &activeGeoZones[firstDisabled], (i - firstDisabled) * sizeof(geoZoneRuntimeConfig_t));
+            activeGeoZones[firstDisabled] = enabledZone;
+        }
+        firstDisabled++;
+    }
     
     for (int i = 0; i < activeGeoZonesCount; i++) {
         if (activeGeoZones[i].config.type == GEOZONE_TYPE_INCLUSIVE) {

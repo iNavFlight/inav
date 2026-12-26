@@ -51,6 +51,7 @@
 #include "navigation/navigation_fixedwing_autospeed_logic.h"
 #include "navigation/navigation_fixedwing_turn_math.h"
 #include "navigation/navigation_private.h"
+#include "navigation/navigation_waypoint_logic.h"
 
 #include "programming/logic_condition.h"
 
@@ -86,6 +87,9 @@
 #define NAV_FW_ARC_EXIT_BANK_CD      1000.0f    // [centideg] ... and below this bank; the residual hands over into the tracker
 #define NAV_FW_ARC_AWAY_TIMEOUT_FACTOR 1.5f     // half away-circle traverse times, before the away arc is abandoned
 #define NAV_FW_ARC_SHARP_TURN_CD     15000      // [centideg] beyond this the tangents explode toward the reversal -> capture only
+#define NAV_FW_ARC_ENTRY_PAST_CM     1000.0f    // [cm] turn-in point this far behind still flies the arc: a corner engaged slightly late
+#define NAV_FW_ARC_ENTRY_PAST_R      0.2f       // ... but never more than this fraction of the radius, where the arc law saturates
+#define NAV_FW_BANK_RESERVE_FACTOR   1.4f       // lateral-accel reserve over nav_fw_bank_angle for wind correction on arcs/loiter
 
 // FW energy/altitude bank guard thresholds (conservative; observable via DEBUG_FW_TURN)
 #define NAV_FW_GUARD_PHI_FLOOR_DEG       15.0f    // minimum effective bank limit
@@ -427,6 +431,7 @@ void resetFixedWingPositionController(void)
     // transition, e.g. RTH -> CRUISE) seed from the last applied command so the level-off/turn change
     // is eased; after a pilot-flown phase seed neutral so a roll-out in progress is not re-commanded.
     fwRollSmoothSeedCd = ((micros() - fwLastNavRollCmdTimeUs) < MAX_POSITION_UPDATE_INTERVAL_US) ? fwLastNavRollCmdCd : 0.0f;
+    fwLastNavRollCmdCd = fwRollSmoothSeedCd;    // the arc engage and the handback blend from it: a stale bank must not seed them
     fwRollSmoothReseed = true;
 
     pt1FilterSetCutoff(&fwCrossTrackErrorRateFilterState, NAV_FW_CROSSTRACK_RATE_CUTOFF_HZ);
@@ -521,13 +526,27 @@ static float applyFwRollInSmoothing(float rollTargetCd, timeDelta_t deltaMicros,
     return out;
 }
 
-// Hard roll ceiling [deg]: the global angle-mode limit (max_angle_inclination_rll)
+// Hard roll ceiling [deg]: max_angle_inclination_rll is a stick-feel limit and must not become a nav bank
 static float getFwBankCeilingDeg(void)
 {
-    return (float)pidProfile()->max_angle_inclination[FD_ROLL] / 10.0f;
+    static float ceilingDeg;
+    static int16_t cachedInclination;
+    static uint8_t cachedBank;
+
+    const uint8_t bank = navConfig()->fw.max_bank_angle;
+    const int16_t inclination = pidProfile()->max_angle_inclination[FD_ROLL];
+    // Called every PID loop: redo the trig only when a setting changes
+    if (bank != cachedBank || inclination != cachedInclination) {
+        const float bankRad = DEGREES_TO_RADIANS((float)bank);
+        const float reserveDeg = RADIANS_TO_DEGREES(atan2_approx(NAV_FW_BANK_RESERVE_FACTOR * sin_approx(bankRad), cos_approx(bankRad)));
+        ceilingDeg = MIN(reserveDeg, (float)inclination / 10.0f);
+        cachedBank = bank;
+        cachedInclination = inclination;
+    }
+    return ceilingDeg;
 }
 
-// Output bank ceiling [deg]: hard ceiling reduced by the energy guard; nav_fw_bank_angle is only the planning target
+// Output bank ceiling [deg]: hard ceiling reduced by the energy guard
 static float getFwEffectiveBankLimit(void)
 {
     const float ceiling = getFwBankCeilingDeg();
@@ -936,18 +955,10 @@ static void fwArcPlanCornerTurn(const fwArcCtx_t *c, bool capped)
     fwPlanTurn(c->v, &plan);
     const float omegaNomCds = DEGREES_TO_CENTIDEGREES(RADIANS_TO_DEGREES(c->v / plan.r));   // v/R == g*tan(phi)/v
     const float psiTmp = 0.5f * omegaNomCds * (plan.tEaseMs / 1000.0f);
-    if (capped || ABS(c->hdgErrToLeg) > NAV_FW_ARC_SHARP_TURN_CD) {
-        // Capped or near-reversal: no valid tangent circle - fly the bounded capture directly
-        fwTurn.arc.engaged = true;
-        fwTurn.arc.bankCmd = c->lastNavRollCmdCd;   // blend from the current command: no engage step
-        fwTurn.arc.rampMs = 0.0f;
-        fwTurn.arc.rampStartCd = 0.0f;
-        fwTurn.arc.r = plan.r;                      // capture ignores it, but the away timeout is sized from it
-        fwTurn.arc.dir = (c->hdgErrToLeg > 0) ? 1 : -1;
-        fwTurn.arc.phiNomCd = plan.phiNomCd;
-        fwTurn.arc.tEaseMs = plan.tEaseMs;
-        fwArcCaptureToLeg(c->legBearing);
-    } else if (2.0f * psiTmp < (float)ABS(c->hdgErrToLeg)) {   // enough turn left for a steady arc between the ease ramps
+    if (!capped && ABS(c->hdgErrToLeg) <= NAV_FW_ARC_SHARP_TURN_CD) {
+        if (!(2.0f * psiTmp < (float)ABS(c->hdgErrToLeg))) {   // too little turn for a steady arc between the ease ramps
+            return;
+        }
         const int8_t dirTmp = (c->hdgErrToLeg > 0) ? 1 : -1;
         // Centre = intersection of both legs shifted R inside (inscribed circle), so the exit lands ON the out-leg
         const float cogRad = CENTIDEGREES_TO_RADIANS((float)c->cog);
@@ -963,8 +974,26 @@ static void fwArcPlanCornerTurn(const fwArcCtx_t *c, bool capped)
             cx = p1x;
             cy = p1y;
         }
-        fwArcEngageRampIn(&plan, dirTmp, cx, cy, c->legBearing, c->lastNavRollCmdCd);
+        // Turn-in tangency well behind us: the arc law would start far outside the circle and saturate the bank
+        if (fwAlongLegCm(cx, cy, p1x, p1y, d1x, d1y) >= -MIN(NAV_FW_ARC_ENTRY_PAST_CM, NAV_FW_ARC_ENTRY_PAST_R * plan.r)) {
+            fwArcEngageRampIn(&plan, dirTmp, cx, cy, c->legBearing, c->lastNavRollCmdCd);
+            return;
+        }
+        if (!navConfig()->fw.wp_tracking_accuracy) {
+            return;     // no leg line to capture without tracking: the heading controller flies straight at the waypoint
+        }
     }
+
+    // Capped, near-reversal or turn-in point well behind: no reachable tangent circle - fly the bounded capture directly
+    fwTurn.arc.engaged = true;
+    fwTurn.arc.bankCmd = c->lastNavRollCmdCd;   // blend from the current command: no engage step
+    fwTurn.arc.rampMs = 0.0f;
+    fwTurn.arc.rampStartCd = 0.0f;
+    fwTurn.arc.r = plan.r;                      // capture ignores it, but the away timeout is sized from it
+    fwTurn.arc.dir = (c->hdgErrToLeg > 0) ? 1 : -1;
+    fwTurn.arc.phiNomCd = plan.phiNomCd;
+    fwTurn.arc.tEaseMs = plan.tEaseMs;
+    fwArcCaptureToLeg(c->legBearing);
 }
 
 static void fwArcPlanNewLeg(const fwArcCtx_t *c, bool capped)
@@ -1057,6 +1086,16 @@ static void fwArcRetargetOnLegChange(const fwArcCtx_t *c)
 // S sequencer while an arc is engaged: bound the away arc, then pick up the second one
 static void fwArcSequencerEngaged(const fwArcCtx_t *c)
 {
+    if (navWaypointShouldCancelTurnAnticipation(
+            c->turnMode == NAV_FW_WP_TURN_COORD_FLY_INTO,
+            fwTurn.s.stage == FW_INTO_AWAY,
+            posControl.activeWaypoint.nextTurnAngle)) {
+        // A WP jump can preserve the leg bearing, so the bearing-change check
+        // alone cannot invalidate an old S. Keep the bank slew, not its pickup.
+        fwTurn.s.stage = FW_INTO_DONE;
+        fwArcCaptureToLeg(c->legBearing);
+    }
+
     // Along-track distance to the tangency point, so a lateral residual cannot miss the pickup;
     // the heading gate blocks a trigger early in the first arc, where the point lies behind us
     float outUx, outUy;
@@ -1811,7 +1850,7 @@ bool isFixedWingFlying(void)
 {
     float airspeed = 0.0f;
 #ifdef USE_PITOT
-    if (sensors(SENSOR_PITOT) && pitotIsHealthy()) {
+    if (pitotIsValidForAirspeed(false)) {
         airspeed = getAirspeedEstimate();
     }
 #endif
@@ -2015,7 +2054,7 @@ void applyAutoSpeedThrottleDemand(int16_t *throttleCommand, timeUs_t currentTime
         uint16_t groundSpeedBoost = 0;
 
 #ifdef USE_PITOT
-        if (pitotGetValidForAirspeed()) {
+        if (pitotIsValidForAirspeed(true)) {
             // Pitot available and airspeed source selected or low airspeed boost applied when using ground speed source
             if (useAirSpeed || autoSpeedAirspeedBoost) {
                 actualSpeed = getAirspeedEstimate();

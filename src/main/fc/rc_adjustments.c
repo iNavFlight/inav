@@ -41,6 +41,10 @@
 #include "fc/rc_curves.h"
 #include "fc/settings.h"
 
+#ifdef USE_MZTC
+#include "io/mztc_camera.h"
+#endif
+
 #include "navigation/navigation.h"
 #include "navigation/navigation_private.h"
 
@@ -293,7 +297,7 @@ static const adjustmentConfig_t defaultAdjustmentConfigs[ADJUSTMENT_FUNCTION_COU
     }, {
         .adjustmentFunction = ADJUSTMENT_FW_TPA_TIME_CONSTANT,
         .mode = ADJUSTMENT_MODE_STEP,
-        .data = { .stepConfig = { .step = 5 }}
+        .data = { .stepConfig = { .step = 10 }}
     }, {
         .adjustmentFunction = ADJUSTMENT_FW_LEVEL_TRIM,
         .mode = ADJUSTMENT_MODE_STEP,
@@ -306,6 +310,16 @@ static const adjustmentConfig_t defaultAdjustmentConfigs[ADJUSTMENT_FUNCTION_COU
         .adjustmentFunction = ADJUSTMENT_NAV_FW_ALT_CONTROL_RESPONSE,
         .mode = ADJUSTMENT_MODE_STEP,
         .data = { .stepConfig = { .step = 1 }}
+#ifdef USE_MZTC
+    }, {
+        .adjustmentFunction = ADJUSTMENT_MZTC_ZOOM,
+        .mode = ADJUSTMENT_MODE_STEP,
+        .data = { .stepConfig = { .step = 1 }}
+    }, {
+        .adjustmentFunction = ADJUSTMENT_MZTC_PALETTE,
+        .mode = ADJUSTMENT_MODE_STEP,
+        .data = { .stepConfig = { .step = 1 }}
+#endif
     }
 };
 
@@ -593,6 +607,32 @@ static void applyStepAdjustment(controlConfig_t *controlConfig, uint8_t adjustme
             }
             break;
 #endif
+#ifdef USE_MZTC
+        case ADJUSTMENT_MZTC_ZOOM:
+            {
+                // Step through 1x, 2x, 4x and 8x. mztcSetZoom writes the camera
+                // and stores the level together, so the switch position and the
+                // saved setting still agree after a reconnect.
+                const int current = mztcConfig()->zoom_level;
+                const int wanted = constrain(current + delta, MZTC_ZOOM_1X, MZTC_ZOOM_8X);
+                if (wanted != current && mztcSetZoom((mztcZoomLevel_e)wanted)) {
+                    blackboxLogInflightAdjustmentEvent(ADJUSTMENT_MZTC_ZOOM, wanted);
+                }
+            }
+            break;
+        case ADJUSTMENT_MZTC_PALETTE:
+            {
+                // Step through the fourteen palettes. mztcSetPalette writes the
+                // camera and stores the choice together, so the switch position
+                // and the saved setting still agree after a reconnect.
+                const int current = mztcConfig()->palette_mode;
+                const int wanted = constrain(current + delta, MZTC_PALETTE_WHITE_HOT, MZTC_PALETTE_RED_HOT);
+                if (wanted != current && mztcSetPalette((mztcPaletteMode_e)wanted)) {
+                    blackboxLogInflightAdjustmentEvent(ADJUSTMENT_MZTC_PALETTE, wanted);
+                }
+            }
+            break;
+#endif
         case ADJUSTMENT_TPA:
             applyAdjustmentU8(ADJUSTMENT_TPA, &controlConfig->throttle.dynPID, delta, 0, SETTING_TPA_RATE_MAX);
             break;
@@ -601,6 +641,7 @@ static void applyStepAdjustment(controlConfig_t *controlConfig, uint8_t adjustme
             break;
         case ADJUSTMENT_FW_TPA_TIME_CONSTANT:
             applyAdjustmentU16(ADJUSTMENT_FW_TPA_TIME_CONSTANT, &controlConfig->throttle.fixedWingTauMs, delta, SETTING_FW_TPA_TIME_CONSTANT_MIN, SETTING_FW_TPA_TIME_CONSTANT_MAX);
+            pidResetTPAFilter();
             break;
         case ADJUSTMENT_NAV_FW_CONTROL_SMOOTHNESS:
             applyAdjustmentU8(ADJUSTMENT_NAV_FW_CONTROL_SMOOTHNESS, &navConfigMutable()->fw.control_smoothness, delta, SETTING_NAV_FW_CONTROL_SMOOTHNESS_MIN, SETTING_NAV_FW_CONTROL_SMOOTHNESS_MAX);
