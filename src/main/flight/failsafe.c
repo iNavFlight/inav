@@ -432,8 +432,9 @@ void failsafeUpdateState(void)
                     } else
 #endif
                     if (!receivingRxDataAndNotFailsafeMode) {
-                        if ((failsafeConfig()->failsafe_throttle_low_delay && (millis() > failsafeState.throttleLowPeriod)) || STATE(NAV_MOTOR_STOP_OR_IDLE)) {
+                        if ((failsafeConfig()->failsafe_throttle_low_delay && (millis() > failsafeState.throttleLowPeriod)) || (STATE(NAV_MOTOR_STOP_OR_IDLE) && !FLIGHT_MODE(SOARING_MODE))) {
                             // JustDisarm: throttle was LOW for at least 'failsafe_throttle_low_delay' seconds or waiting for launch
+                            // Not while soaring: nav_fw_soaring_motor_stop also sets NAV_MOTOR_STOP_OR_IDLE in flight
                             // Don't disarm at all if `failsafe_throttle_low_delay` is set to zero
                             failsafeSetActiveProcedure(FAILSAFE_PROCEDURE_DROP_IT);
                             failsafeActivate(FAILSAFE_LANDED);  // skip auto-landing procedure
