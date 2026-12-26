@@ -242,7 +242,7 @@ uint8_t mscStart(void)
         }
     */
 
-    // msc_struct lives in .fastram_bss, which the AT32 startup code does not zero
+    // Reset the class state each time MSC is initialized.
     memset(msc_class_handler.pdata, 0, sizeof(msc_type));
 
     /* init usb */

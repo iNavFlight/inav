@@ -86,6 +86,17 @@ LoopFillZerobss:
   cmp  r2, r3
   bcc  FillZerobss
 
+/* FASTRAM is outside _sbss.._ebss. Leave the following persistent data intact. */
+  ldr  r2, =_sfastram_bss
+  ldr  r3, =_efastram_bss
+  movs r0, #0
+LoopZeroFastBss:
+  cmp  r2, r3
+  bcs  FastBssDone
+  str  r0, [r2], #4
+  b    LoopZeroFastBss
+FastBssDone:
+
 /* Mark the heap and stack */
   ldr  r2, =_heap_stack_begin
   b  LoopMarkHeapStack
