@@ -134,7 +134,7 @@ void systemInit(void)
 
 timeUs_t micros(void)
 {
-    return (timeUs_t)time_us_32();
+    return (timeUs_t)time_us_64();
 }
 
 uint64_t microsISR(void)
