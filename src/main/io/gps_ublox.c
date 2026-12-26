@@ -809,7 +809,7 @@ static bool gpsParseFrameUBLOX(void)
                 for (int j = 40; j + 30 <= _payload_length; j += 30) {
                     const char * line = (const char *)(_buffer.bytes + j);
 
-                    const char * mod = strnstr(line, "MOD=", 30);
+                    const char * mod = sl_strnstr(line, "MOD=", 30);
                     if (mod) {
                         const char * name = mod + 4;
                         const size_t room = (size_t)(line + 30 - name);
@@ -817,13 +817,13 @@ static bool gpsParseFrameUBLOX(void)
                         ubxModuleName[UBLOX_MODULE_NAME_LEN - 1] = '\0';
                     }
 
-                    if (strnstr(line, "SBAS", 30)) {
+                    if (sl_strnstr(line, "SBAS", 30)) {
                         ubxExtendedGnss |= UBLOX_EXT_GNSS_SBAS;
                     }
-                    if (strnstr(line, "QZSS", 30)) {
+                    if (sl_strnstr(line, "QZSS", 30)) {
                         ubxExtendedGnss |= UBLOX_EXT_GNSS_QZSS;
                     }
-                    if (strnstr(line, "NAVIC", 30)) {
+                    if (sl_strnstr(line, "NAVIC", 30)) {
                         ubxExtendedGnss |= UBLOX_EXT_GNSS_NAVIC;
                     }
                 }
