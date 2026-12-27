@@ -86,7 +86,8 @@
 #define NAV_FW_ARC_EXIT_BANK_CD      1000.0f    // [centideg] ... and below this bank; the residual hands over into the tracker
 #define NAV_FW_ARC_AWAY_TIMEOUT_FACTOR 1.5f     // half away-circle traverse times, before the away arc is abandoned
 #define NAV_FW_ARC_SHARP_TURN_CD     15000      // [centideg] beyond this the tangents explode toward the reversal -> capture only
-#define NAV_FW_ARC_ENTRY_PAST_CM     1000.0f    // [cm] turn-in point this far behind still flies the arc: a corner engaged slightly late
+// [cm] turn-in point this far behind still flies the arc: a corner engaged slightly late
+#define NAV_FW_ARC_ENTRY_PAST_CM     1000.0f
 #define NAV_FW_ARC_ENTRY_PAST_R      0.2f       // ... but never more than this fraction of the radius, where the arc law saturates
 #define NAV_FW_BANK_RESERVE_FACTOR   1.4f       // lateral-accel reserve over nav_fw_bank_angle for wind correction on arcs/loiter
 

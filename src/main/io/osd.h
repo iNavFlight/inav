@@ -620,7 +620,6 @@ int32_t osdGetAltitude(void);
 
 bool osdUsingScaledThrottle(void);
 
-void osdStartedSaveProcess(void);
 void osdShowEEPROMSavedNotification(void);
 
 void osdCrosshairPosition(uint8_t *x, uint8_t *y);
