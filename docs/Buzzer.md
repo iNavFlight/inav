@@ -44,8 +44,8 @@ Sequences:
     11   ACTION_SUCCESS            5, 5, 5, 5                 Waypoint list saved or loaded by sticks; compass
                                                               calibration started (without a compass: heading set to
                                                               north); temperature auto-calibration ended with a
-                                                              correction; settings saved (which saves beep:
-                                                              see Controls.md)
+                                                              correction; settings saved (not by Configurator
+                                                              or CLI `save`; see Controls.md)
     12   ACTION_FAIL               20, 15, 35, 5              Waypoint list save or load by sticks failed, or list
                                                               erased by sticks; temperature auto-calibration ended
                                                               without a correction
