@@ -260,7 +260,7 @@ static const char * const hardwareSensorStatusNames[] = {
     "NONE", "OK", "UNAVAILABLE", "FAILING"
 };
 
-// Not a hardwareSensorStatus_e value: MSP and blackbox pack that enum into two bits
+// Not a hardwareSensorStatus_e value: blackbox packs that enum into two bits, MSP/MAVLink/OSD use it as is
 static const char *hardwareSensorStatusName(hardwareSensorStatus_e status, bool isCalibrated)
 {
     if (status == HW_SENSOR_OK && !isCalibrated) {
@@ -945,6 +945,14 @@ static void cliSerial(char *cmdline)
         return;
     }
 
+    const uint32_t duplicatedFunctions = serialGetDuplicatedSinglePortFunctions(&portConfig);
+    // Warn rather than reject: a backup restore replays ports one at a time, so a port
+    // may briefly duplicate a function that a later line removes from its old port.
+    if (duplicatedFunctions) {
+        cliPrintLinef("# Warning: function %d is also assigned to another port, only the first one listed by 'serial' uses it",
+            __builtin_ctz(duplicatedFunctions));
+    }
+
     memcpy(currentConfig, &portConfig, sizeof(portConfig));
 }
 
@@ -1010,9 +1018,9 @@ static void cliSerialPassthrough(char *cmdline)
                 baud = fastA2I(tok);
                 break;
             case 2:
-                if (strstr(tok, "rx") || strstr(tok, "RX"))
+                if (sl_strstr(tok, "rx") || sl_strstr(tok, "RX"))
                     mode |= MODE_RX;
-                if (strstr(tok, "tx") || strstr(tok, "TX"))
+                if (sl_strstr(tok, "tx") || sl_strstr(tok, "TX"))
                     mode |= MODE_TX;
                 break;
             case 3:
@@ -1776,7 +1784,7 @@ static void cliGeozone(char* cmdLine)
         uint8_t argumentCount = 1;
 
         idx = fastA2I(ptr);
-        if (idx < 0 || idx > MAX_GEOZONES_IN_CONFIG) {
+        if (idx < 0 || idx >= MAX_GEOZONES_IN_CONFIG) {
             cliShowArgumentRangeError("geozone index", 0, MAX_GEOZONES_IN_CONFIG - 1);
             return;
         }
@@ -2433,7 +2441,7 @@ static void cliServoMix(char *cmdline)
         if (
             i >= 0 && i < MAX_SERVO_RULES &&
             args[TARGET] >= 0 && args[TARGET] < MAX_SUPPORTED_SERVOS &&
-            args[INPUT] >= 0 && args[INPUT] < INPUT_SOURCE_COUNT &&
+            servoMixerInputSupported(args[INPUT]) &&
             args[RATE] >= -1000 && args[RATE] <= 1000 &&
             args[SPEED] >= 0 && args[SPEED] <= MAX_SERVO_SPEED &&
             args[CONDITION] >= -1 && args[CONDITION] < MAX_LOGIC_CONDITIONS
@@ -4025,7 +4033,7 @@ static void cliSet(char *cmdline)
             cliPrintVar(val, len); // when len is 1 (when * is passed as argument), it will print min/max values as well, for gui
             cliPrintLinefeed();
         }
-    } else if ((eqptr = strstr(cmdline, "=")) != NULL) {
+    } else if ((eqptr = strchr(cmdline, '=')) != NULL) {
         // has equals
 
         char *lastNonSpaceCharacter = eqptr;
@@ -4298,6 +4306,9 @@ static void cliStatus(char *cmdline)
             settingGetName(settingGet(invalidIndex), buf);
             cliPrintErrorLinef("Invalid setting: %s", buf);
         }
+        if (!servoMixerRulesValid()) {
+            cliPrintErrorLinef("Servo mixer rule uses an input this board does not support");
+        }
     }
 
 #if defined(USE_OSD)
@@ -4378,9 +4389,9 @@ static void cliStatus(char *cmdline)
         }
         cliPrintLinefeed();
         cliPrintLinef("  SATS: %i", gpsSol.numSat);
-        cliPrintLinef("  HDOP: %f", (double)(gpsSol.hdop / (float)HDOP_SCALE));
-        cliPrintLinef("  EPH : %f m", (double)(gpsSol.eph / 100.0f));
-        cliPrintLinef("  EPV : %f m", (double)(gpsSol.epv / 100.0f));
+        cliPrintLinef("  HDOP: %d.%02d", gpsSol.hdop / HDOP_SCALE, gpsSol.hdop % HDOP_SCALE);
+        cliPrintLinef("  EPH : %d.%02d m", gpsSol.eph / 100, gpsSol.eph % 100);
+        cliPrintLinef("  EPV : %d.%02d m", gpsSol.epv / 100, gpsSol.epv % 100);
         //cliPrintLinef("  GNSS Capabilities: %d", gpsUbloxCapLastUpdate());
         cliPrintLinef("  GNSS Capabilities:");
         cliPrintLine("    GNSS Provider active/default");

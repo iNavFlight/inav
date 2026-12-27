@@ -2625,8 +2625,13 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
     case MSP_SET_SERVO_MIX_RULE:
         sbufReadU8Safe(&tmp_u8, src);
         if ((dataSize >= 9) && (tmp_u8 < MAX_SERVO_RULES)) {
-            customServoMixersMutable(tmp_u8)->targetChannel = sbufReadU8(src);
-            customServoMixersMutable(tmp_u8)->inputSource = sbufReadU8(src);
+            const uint8_t targetChannel = sbufReadU8(src);
+            const uint8_t inputSource = sbufReadU8(src);
+            if (!servoMixerInputSupported(inputSource)) {
+                return MSP_RESULT_ERROR;
+            }
+            customServoMixersMutable(tmp_u8)->targetChannel = targetChannel;
+            customServoMixersMutable(tmp_u8)->inputSource = inputSource;
             customServoMixersMutable(tmp_u8)->rate = sbufReadU16(src);
             customServoMixersMutable(tmp_u8)->speed = sbufReadU8(src);
             sbufReadU16(src); //Read 2bytes for min/max and ignore it
@@ -2639,8 +2644,13 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
     case MSP2_INAV_SET_SERVO_MIXER:
         sbufReadU8Safe(&tmp_u8, src);
         if ((dataSize >= 7) && (tmp_u8 < MAX_SERVO_RULES)) {
-            customServoMixersMutable(tmp_u8)->targetChannel = sbufReadU8(src);
-            customServoMixersMutable(tmp_u8)->inputSource = sbufReadU8(src);
+            const uint8_t targetChannel = sbufReadU8(src);
+            const uint8_t inputSource = sbufReadU8(src);
+            if (!servoMixerInputSupported(inputSource)) {
+                return MSP_RESULT_ERROR;
+            }
+            customServoMixersMutable(tmp_u8)->targetChannel = targetChannel;
+            customServoMixersMutable(tmp_u8)->inputSource = inputSource;
             customServoMixersMutable(tmp_u8)->rate = sbufReadU16(src);
             customServoMixersMutable(tmp_u8)->speed = sbufReadU8(src);
         #ifdef USE_PROGRAMMING_FRAMEWORK
@@ -3761,11 +3771,11 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
     case MSP2_INAV_OSD_SET_LAYOUT_ITEM:
         {
             uint8_t layout;
-            if (!sbufReadU8Safe(&layout, src)) {
+            if (!sbufReadU8Safe(&layout, src) || layout >= OSD_LAYOUT_COUNT) {
                 return MSP_RESULT_ERROR;
             }
             uint8_t item;
-            if (!sbufReadU8Safe(&item, src)) {
+            if (!sbufReadU8Safe(&item, src) || item >= OSD_ITEM_COUNT) {
                 return MSP_RESULT_ERROR;
             }
             if (!sbufReadU16Safe(&osdLayoutsConfigMutable()->item_pos[layout][item], src)) {
@@ -4242,7 +4252,7 @@ static bool mspSetSettingCommand(sbuf_t *dst, sbuf_t *src)
                 if (!sbufReadU8Safe(&val, src)) {
                     return false;
                 }
-                if (val > max) {
+                if (val < min || val > max) {
                     return false;
                 }
                 *((uint8_t*)ptr) = val;
@@ -4266,7 +4276,7 @@ static bool mspSetSettingCommand(sbuf_t *dst, sbuf_t *src)
                 if (!sbufReadU16Safe(&val, src)) {
                     return false;
                 }
-                if (val > max) {
+                if (val < min || val > max) {
                     return false;
                 }
                 *((uint16_t*)ptr) = val;
@@ -4290,7 +4300,7 @@ static bool mspSetSettingCommand(sbuf_t *dst, sbuf_t *src)
                 if (!sbufReadU32Safe(&val, src)) {
                     return false;
                 }
-                if (val > max) {
+                if (val < (uint32_t)min || val > max) {
                     return false;
                 }
                 *((uint32_t*)ptr) = val;

@@ -128,8 +128,6 @@
 #undef USE_SPI
 
 // Some dummys
-#define MCU_FLASH_SIZE 2048
-
 #define LED_STRIP_TIMER 1
 #define SOFTSERIAL_1_TIMER 2
 #define SOFTSERIAL_2_TIMER 3
@@ -220,7 +218,6 @@ typedef enum
 extern bool lockMainPID(void);
 extern void unlockMainPID(void);
 extern void parseArguments(int argc, char *argv[]);
-extern char *strnstr(const char *s, const char *find, size_t slen);
 extern int lookupAddress (char *, int, int, struct sockaddr *, socklen_t*);
 
 #define IPADDRESS_PRINT_BUFLEN (INET6_ADDRSTRLEN + 16)
