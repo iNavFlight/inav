@@ -70,6 +70,8 @@ typedef struct {
 #define BMP085_CTRL_MEAS_REG    0xF4
 #define BMP085_ADC_OUT_MSB_REG  0xF6
 #define BMP085_ADC_OUT_LSB_REG  0xF7
+#define BMP085_UT_DATA_LEN      2
+#define BMP085_UP_DATA_LEN      3
 #define BMP085_CHIP_ID__POS     0
 #define BMP085_CHIP_ID__MSK     0xFF
 #define BMP085_CHIP_ID__LEN     8
@@ -100,10 +102,15 @@ STATIC_UNIT_TESTED bmp085_t bmp085;
 STATIC_UNIT_TESTED uint16_t bmp085_ut;  // static result of temperature measurement
 STATIC_UNIT_TESTED uint32_t bmp085_up;  // static result of pressure measurement
 
-static void bmp085_get_cal_param(baroDev_t *baro)
+static uint8_t bmp085_ut_data[BMP085_UT_DATA_LEN];
+static uint8_t bmp085_up_data[BMP085_UP_DATA_LEN];
+
+static bool bmp085_get_cal_param(baroDev_t *baro)
 {
     uint8_t data[BMP085_PROM_DATA__LEN];
-    busReadBuf(baro->busDev, BMP085_PROM_START__ADDR, data, BMP085_PROM_DATA__LEN);
+    if (!busReadBuf(baro->busDev, BMP085_PROM_START__ADDR, data, BMP085_PROM_DATA__LEN)) {
+        return false;
+    }
 
     /* parameters AC1-AC6 */
     bmp085.cal_param.ac1 = (data[0] << 8) | data[1];
@@ -121,6 +128,8 @@ static void bmp085_get_cal_param(baroDev_t *baro)
     bmp085.cal_param.mb = (data[16] << 8) | data[17];
     bmp085.cal_param.mc = (data[18] << 8) | data[19];
     bmp085.cal_param.md = (data[20] << 8) | data[21];
+
+    return true;
 }
 
 static int32_t bmp085_get_temperature(uint32_t ut)
@@ -176,44 +185,45 @@ static int32_t bmp085_get_pressure(uint32_t up)
     return pressure;
 }
 
+// Each phase triggers one conversion, waits for it and reads the result bytes. The reads land in static buffers
+// filled by the bus driver in the background, the get_* hooks only parse them
 static bool bmp085_start_ut(baroDev_t *baro)
 {
-    bool ack = busWrite(baro->busDev, BMP085_CTRL_MEAS_REG, BMP085_T_MEASURE);
-    return ack;
+    return busWriteStart(baro->busDev, BMP085_CTRL_MEAS_REG, BMP085_T_MEASURE);
+}
+
+static bool bmp085_read_ut(baroDev_t *baro)
+{
+    return busReadBufStart(baro->busDev, BMP085_ADC_OUT_MSB_REG, bmp085_ut_data, BMP085_UT_DATA_LEN);
 }
 
 static bool bmp085_get_ut(baroDev_t *baro)
 {
-    uint8_t data[2];
-    bool ack = busReadBuf(baro->busDev, BMP085_ADC_OUT_MSB_REG, data, 2);
-    if (ack) {
-        bmp085_ut = (data[0] << 8) | data[1];
-    }
+    UNUSED(baro);
 
-    return ack;
+    bmp085_ut = (bmp085_ut_data[0] << 8) | bmp085_ut_data[1];
+    return true;
 }
 
 static bool bmp085_start_up(baroDev_t *baro)
 {
-    uint8_t ctrl_reg_data = BMP085_P_MEASURE + (bmp085.oversampling_setting << 6);
-    bool ack = busWrite(baro->busDev, BMP085_CTRL_MEAS_REG, ctrl_reg_data);
-    return ack;
+    const uint8_t ctrl = BMP085_P_MEASURE + (bmp085.oversampling_setting << 6);
+    return busWriteStart(baro->busDev, BMP085_CTRL_MEAS_REG, ctrl);
 }
 
-/** read out up for pressure conversion
- depending on the oversampling ratio setting up can be 16 to 19 bit
- \return up parameter that represents the uncompensated pressure value
- */
+static bool bmp085_read_up(baroDev_t *baro)
+{
+    return busReadBufStart(baro->busDev, BMP085_ADC_OUT_MSB_REG, bmp085_up_data, BMP085_UP_DATA_LEN);
+}
+
+// Depending on the oversampling setting the uncompensated pressure is 16 to 19 bit
 static bool bmp085_get_up(baroDev_t *baro)
 {
-    uint8_t data[3];
-    bool ack = busReadBuf(baro->busDev, BMP085_ADC_OUT_MSB_REG, data, 3);
+    UNUSED(baro);
 
-    if (ack) {
-        bmp085_up = (((uint32_t) data[0] << 16) | ((uint32_t) data[1] << 8) | (uint32_t) data[2]) >> (8 - bmp085.oversampling_setting);
-    }
-
-    return ack;
+    const uint32_t raw = ((uint32_t) bmp085_up_data[0] << 16) | ((uint32_t) bmp085_up_data[1] << 8) | (uint32_t) bmp085_up_data[2];
+    bmp085_up = raw >> (8 - bmp085.oversampling_setting);
+    return true;
 }
 
 STATIC_UNIT_TESTED bool bmp085_calculate(baroDev_t *baro, int32_t *pressure, int32_t *temperature)
@@ -261,14 +271,19 @@ bool bmp085Detect(baroDev_t *baro)
     }
 
     bmp085.oversampling_setting = 3;
-    bmp085_get_cal_param(baro); /* readout bmp085 calibparam structure */
+    if (!bmp085_get_cal_param(baro)) {
+        busDeviceDeInit(baro->busDev);
+        return false;
+    }
 
     baro->ut_delay = UT_DELAY;
     baro->start_ut = bmp085_start_ut;
+    baro->read_ut = bmp085_read_ut;
     baro->get_ut = bmp085_get_ut;
 
     baro->up_delay = UP_DELAY;
     baro->start_up = bmp085_start_up;
+    baro->read_up = bmp085_read_up;
     baro->get_up = bmp085_get_up;
 
     baro->calculate = bmp085_calculate;
