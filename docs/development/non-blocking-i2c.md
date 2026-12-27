@@ -3,8 +3,8 @@
 How a driver starts an I2C transfer without waiting for it, how the platform
 drivers carry it to the end, and what happens when it fails. This document
 covers the bus layer, the barometer and the compass, the first sensors
-converted to it. The other sensor layers (pitot, rangefinder) follow in
-later changes.
+converted to it, and the VL53L1X rangefinder. The pitot and the other
+rangefinders follow in later changes.
 
 ## Why
 
@@ -174,11 +174,58 @@ byte is read first; the six data bytes only when `DRDY` confirms a fresh
 sample, otherwise `read()` reports the miss as before. A sample costs three
 task runs about 1 ms apart, then the task sleeps for the rest of the period.
 
+## Rangefinder (`sensors/rangefinder.c`, `drivers/rangefinder/rangefinder.h`)
+
+A rangefinder driver keeps its whole measurement cycle in `update()`. A
+driver that works with non-blocking transfers sets `updatePending` in its
+`rangefinderDev_t` while it is in the middle of one; `rangefinderUpdate()`
+then asks the scheduler for the next call after 1 ms
+(`RANGEFINDER_UPDATE_RETRY_US`) instead of the driver's `delayMs`. `read()`
+returns `RANGEFINDER_NO_NEW_DATA` on those runs, so the position estimator is
+fed only when a new range arrived. Drivers that never set the flag run
+exactly as before.
+
+Converted so far:
+
+* **VL53L1X**: continuous ranging at the 40 ms task period, one transfer
+  per `update()` call. The chip has 16 bit register indexes, so a register
+  read is a raw write of the index followed by a raw read. A regular update
+  reads the data ready flag (`GPIO__TIO_HV_STATUS`, two transfers); while
+  the chip is still ranging the driver clears `updatePending` and asks again
+  on the next period. Once the flag is set it reads the two range bytes (two
+  transfers) and clears the interrupt (one transfer), which lets the chip
+  start the next ranging. The range is published only after the clear went
+  through: after a failed clear the interrupt may still be latched, and the
+  next cycle reads the same ranging again and publishes it once. The
+  interrupt polarity is read once in the initialisation instead of before
+  every flag read. A start refused because another device holds the bus is
+  retried on the next short call with the same step. The driver asks
+  `busIsBusy()` before every retry: a failure it shows for the first time is
+  reported at once, a failure still showing from an earlier transfer is not
+  reported again while the start is retried, and after three refused starts
+  it is reported once more and the driver waits for the next regular period,
+  so a bus that stays held gives one failure per period. A failed transfer
+  (NACK, bus error) reports `RANGEFINDER_HARDWARE_FAILURE` until a later
+  transfer succeeds, and the cycle starts over with the flag read on the
+  next period. Detection and `VL53L1X_SensorInit` stay blocking. The init
+  waits at most 500 ms for its first ranging and stops at the first bus
+  error; a failed init stops the ranging and leaves the driver reporting
+  `RANGEFINDER_HARDWARE_FAILURE` without touching the bus.
+
+  A run without a new ranging costs two transfers over three calls, a run
+  with one five transfers over six calls, about 1 ms apart; then the task
+  sleeps for the regular period.
+
 ## Converting a driver
 
 1. Replace the bus access in the periodic measurement path with a static
    buffer and a `busReadBufStart()` / `busWriteStart()` call. Return "busy"
    to the caller when the start call refuses, and try again on the next run.
+   A refused start says only "not now": before the retry ask
+   `busIsBusy(dev, &error)` as well. It reports no error while another
+   device merely has the bus, and the failure the I2C driver recorded for
+   this device once it gave up on a held bus. A driver that skips the
+   question retries for ever and never reports the sensor as failed.
 2. Pick up the result on a later run: `busIsBusy(dev, &error)` is `false`
    once the transfer is over, `error` says whether the buffer is valid.
 3. Keep the parse step free of bus access.
