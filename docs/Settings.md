@@ -966,7 +966,7 @@ Dterm low pass filter cutoff frequency. Default setting is very conservative and
 
 ### dterm_lpf_type
 
-Defines the type of stage 1 D-term LPF filter. Possible values: `PT1`, `BIQUAD`, `PT2`, `PT3`.
+Defines the type of stage 1 D-term LPF filter. Possible values: `PT1`, `BIQUAD`, `PT2`, `PT3`, `LULU`.
 
 | Allowed Values |  |
 | --- | --- |
