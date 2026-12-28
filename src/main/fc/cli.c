@@ -4306,7 +4306,7 @@ static void cliStatus(char *cmdline)
             cliPrintErrorLinef("Invalid setting: %s", buf);
         }
         if (!servoMixerRulesValid()) {
-            cliPrintErrorLinef("Servo mixer rule uses an input this board does not support");
+            cliPrintErrorLinef("Servo mixer rule uses a servo or an input this board does not support");
         }
     }
 
