@@ -34,7 +34,6 @@
 #include "drivers/time.h"
 #include "drivers/io.h"
 #include "drivers/bus.h"
-#include "drivers/bus_i2c.h"
 
 #include "drivers/sensor.h"
 #include "drivers/compass/compass.h"
@@ -187,16 +186,6 @@ bool ak8963Detect(magDev_t * mag)
     if (mag->busDev == NULL) {
         return false;
     }
-
-#ifdef USE_I2C
-    // TEST: on an MPU9250 module the AK8963 sits behind the MPU's I2C master; INT_PIN_CFG.BYPASS_EN (0x37 = 0x02)
-    // puts it on the host bus at 0x0C. The MPU strap can be 0x68 or 0x69, the write to the absent one just NAKs
-    if (mag->busDev->busType == BUSTYPE_I2C) {
-        i2cWrite(mag->busDev->busdev.i2c.i2cBus, 0x68, 0x37, 0x02, true);
-        i2cWrite(mag->busDev->busdev.i2c.i2cBus, 0x69, 0x37, 0x02, true);
-        delay(10);
-    }
-#endif
 
     if (!deviceDetect(mag)) {
         busDeviceDeInit(mag->busDev);
