@@ -29,17 +29,12 @@
 
 void targetConfiguration(void)
 {
-    serialConfigMutable()->portConfigs[findSerialPortIndexByIdentifier(SERIAL_PORT_USART1)].functionMask = FUNCTION_ESCSERIAL;
-    serialConfigMutable()->portConfigs[findSerialPortIndexByIdentifier(SERIAL_PORT_USART3)].functionMask = FUNCTION_GPS;
-    serialConfigMutable()->portConfigs[findSerialPortIndexByIdentifier(SERIAL_PORT_USART4)].functionMask = FUNCTION_RX_SERIAL;
+    serialFindPortConfiguration(SERIAL_PORT_USART1)->functionMask = FUNCTION_ESCSERIAL;
 
+    // Activating USER1 turns off the 12 V VTX supply.
     pinioBoxConfigMutable()->permanentId[0] = BOX_PERMANENT_ID_USER1;
 
-    // PINIO1 (PC12) drives the 12V BEC enable and is active LOW, so the rail is
-    // powered as soon as pinioInit() drives the pin low. Activating the USER1
-    // box therefore turns the 12V rail OFF.
-
-    // Prefer the LSM6DSK320X, matching the Betaflight target default.
+    // Prefer the second footprint (SPI2), normally populated with LSM6DSK320X.
     gyroConfigMutable()->gyro_to_use = 1;
 
     compassConfigMutable()->mag_align = CW270_DEG;
