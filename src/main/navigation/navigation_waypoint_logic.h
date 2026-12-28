@@ -52,9 +52,10 @@ static inline bool navMissionRelativeWaypointIndexToAbsolute(
  *
  * Waypoint 1 starts a new upload; a multi mission upload numbers its waypoints
  * straight through and flags the last one of every mission. missionIndex keeps
- * the mission being received between calls. Returns false when no record belongs
- * to the waypoint: special waypoints (0 = home, 255 = desired position) and
- * missions beyond the last record.
+ * the mission being received between calls, lastWaypointNumber the last waypoint
+ * handled. Returns false when there is no record to clear: special waypoints
+ * (0 = home, 255 = desired position), missions beyond the last record, and
+ * waypoints sent again, which must not count a mission twice.
  */
 static inline bool navMissionUploadApproachIndex(
     const uint8_t waypointNumber,
@@ -63,6 +64,7 @@ static inline bool navMissionUploadApproachIndex(
     const uint8_t firstMissionApproachIndex,
     const uint8_t approachCount,
     uint8_t *missionIndex,
+    uint8_t *lastWaypointNumber,
     uint8_t *approachIndex)
 {
     if (waypointNumber < 1 || waypointNumber > maximumWaypointCount) {
@@ -71,7 +73,10 @@ static inline bool navMissionUploadApproachIndex(
 
     if (waypointNumber == 1) {
         *missionIndex = 0;
+    } else if (waypointNumber <= *lastWaypointNumber) {
+        return false;
     }
+    *lastWaypointNumber = waypointNumber;
 
     if (firstMissionApproachIndex + *missionIndex >= approachCount) {
         return false;

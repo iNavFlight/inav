@@ -3402,13 +3402,13 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
             setWaypoint(msp_wp_no, &msp_wp);
 
 #ifdef USE_FW_AUTOLAND
-            static uint8_t mmIdx = 0, fwAppraochStartIdx = 8;
+            static uint8_t mmIdx = 0, lastWpNo = 0, fwAppraochStartIdx = 8;
 #ifdef USE_SAFE_HOME
             fwAppraochStartIdx = MAX_SAFE_HOMES;
 #endif
             uint8_t approachIdx;
             if (navMissionUploadApproachIndex(msp_wp_no, msp_wp.flag == NAV_WP_FLAG_LAST, NAV_MAX_WAYPOINTS,
-                    fwAppraochStartIdx, MAX_FW_LAND_APPOACH_SETTINGS, &mmIdx, &approachIdx)) {
+                    fwAppraochStartIdx, MAX_FW_LAND_APPOACH_SETTINGS, &mmIdx, &lastWpNo, &approachIdx)) {
                 resetFwAutolandApproach(approachIdx);
             }
 #endif
