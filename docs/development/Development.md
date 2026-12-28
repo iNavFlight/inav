@@ -122,6 +122,17 @@ The tests are currently always compiled with debugging information enabled, ther
 
 Tests are verified and working with (native) GCC 11.20.
 
+### Legacy VTOL integration tests
+
+On Linux, build the 512 KB navigation and mixer paths with one and two mixer profiles.
+The tests use a simulated clock to exercise the return and landing legs of normal and failsafe RTH.
+
+```sh
+cmake -S . -B build/legacy -DSITL=ON -DLEGACY_VTOL_TESTS=ON -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/legacy --target legacy_vtol_1 legacy_vtol_2 -j4
+ctest --test-dir build/legacy --output-on-failure
+```
+
 ## Using git and github
 
 Ensure you understand the github workflow: https://guides.github.com/introduction/flow/index.html
