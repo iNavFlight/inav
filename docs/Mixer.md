@@ -84,7 +84,9 @@ Each servo mixing rule has the following parameters:
 | 28 | Stabilized YAW-          | Clipped between -1000 and 0 |
 | 29 | FIXED-VALUE (MAX)        | Fixed percentage of total range |
 
-The + and - inputs allow different weights for each direction, e.g. for aileron differential. Servo autotrim adjusts servos that use both directions of an axis. A servo that deflects to one side only (e.g. a spoiler) keeps its midpoint.
+The + and - inputs allow different weights for each direction, e.g. for aileron differential. Servo autotrim adjusts servos that use both directions of an axis. A servo that deflects to one side only (e.g. a spoiler) keeps its midpoint, and so does a servo that FIXED-VALUE rules without a logic condition hold at an endpoint (100 % or more in total, e.g. a tilt servo in the airplane profile). A servo that a logic condition, an RC channel or a global variable holds in place is trimmed like any other surface, so hold tilt servos with fixed values.
+
+Servo autotrim moves the min and max endpoints together with the midpoint, so the throw in each direction stays the same. Leave some mechanical travel beyond the endpoints. Endpoints never leave the range of 500 to 2500 us: `feature FW_AUTOTRIM` stops moving a servo that reaches it, the `AUTOTRIM` mode then does not trim at all. The same applies to the midpoint and its range of 1300 to 1700 us. Flaps, camber and other inputs that are not stabilized do not change the trim. If they take a trimmed servo to its endpoint, the mode does not trim either.
 
 The `smix reset` command removes all the existing motor mixing rules.
 
