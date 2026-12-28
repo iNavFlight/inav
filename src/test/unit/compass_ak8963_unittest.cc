@@ -102,7 +102,6 @@ static magDev_t mag;
 static std::vector<transfer_t> started;     // accepted non-blocking transfers
 static int blockingCalls;
 static int refusedStartCalls;
-static bool fakeSynchronous;                // SPI: a start call completes the transfer
 static bool fakeBusTaken;                   // another device holds the bus: start calls are refused
 static bool fakeUnplugged;                  // every transfer ends with an error and does nothing
 static int fakeFailTransfer;                // index in started[] of a transfer that ends with an error; -1 = none
@@ -185,6 +184,12 @@ static void chipRead(uint8_t reg, uint8_t *data, uint8_t length)
     }
 }
 
+// SPI like bus.c: a start call completes the transfer and busIsBusy() never reports an error
+static bool fakeIsSpi(void)
+{
+    return fakeBusDevice.busType == BUSTYPE_SPI;
+}
+
 static void fakeComplete(void)
 {
     const int index = started.size() - 1;
@@ -212,7 +217,7 @@ static bool fakeStart(const busDevice_t *dev, const transfer_t &transfer, uint8_
     fakeReadBuffer = readBuffer;
     fakeTransferPending = true;
     fakeBusyPolls = BUSY_POLLS;
-    if (fakeSynchronous) {
+    if (fakeIsSpi()) {
         fakeComplete();
         return !fakeLastError;
     }
@@ -282,7 +287,7 @@ extern "C" {
             }
             fakeComplete();
         }
-        *error = fakeLastError && !fakeSynchronous;     // bus.c never reports an SPI error here
+        *error = fakeLastError && !fakeIsSpi();
         return false;
     }
 }
@@ -346,7 +351,6 @@ protected:
         started.clear();
         blockingCalls = 0;
         refusedStartCalls = 0;
-        fakeSynchronous = false;
         fakeBusTaken = false;
         fakeUnplugged = false;
         fakeFailTransfer = -1;
@@ -535,7 +539,6 @@ TEST_F(Ak8963Test, UnpluggedSensorNeverHangsAndRecovers)
 TEST_F(Ak8963Test, TransferCompletedInStartCall)
 {
     fakeBusDevice.busType = BUSTYPE_SPI;
-    fakeSynchronous = true;
     detectAndInit();
 
     EXPECT_EQ(SAMPLE_OK, runSample());
@@ -553,7 +556,6 @@ TEST_F(Ak8963Test, TransferCompletedInStartCall)
 TEST_F(Ak8963Test, SpiFailedDataReadEndsTheSample)
 {
     fakeBusDevice.busType = BUSTYPE_SPI;
-    fakeSynchronous = true;
     detectAndInit();
     EXPECT_EQ(SAMPLE_OK, runSample());
     started.clear();
@@ -573,7 +575,6 @@ TEST_F(Ak8963Test, SpiFailedDataReadEndsTheSample)
 TEST_F(Ak8963Test, SpiPersistentFailureNeverLoops)
 {
     fakeBusDevice.busType = BUSTYPE_SPI;
-    fakeSynchronous = true;
     detectAndInit();
     EXPECT_EQ(SAMPLE_OK, runSample());
 
@@ -589,7 +590,6 @@ TEST_F(Ak8963Test, SpiPersistentFailureNeverLoops)
 TEST_F(Ak8963Test, SpiFailedTriggerStillPublishesTheSample)
 {
     fakeBusDevice.busType = BUSTYPE_SPI;
-    fakeSynchronous = true;
     detectAndInit();
     fakeFailTransfer = 1;
 
@@ -598,9 +598,19 @@ TEST_F(Ak8963Test, SpiFailedTriggerStillPublishesTheSample)
     expectField(100, -200, 300);
     EXPECT_EQ(1, chipMeasurements);         // the trigger got lost, the chip sits in power-down
 
+    // The next sample starts clean: a full read and trigger, a miss only for the missing DRDY
     fakeFailTransfer = -1;
-    EXPECT_EQ(SAMPLE_MISS, runSample());    // no data ready, but the trigger goes out
+    chipField[0] = -50;                     // latched by the trigger of this sample
+    started.clear();
+    EXPECT_EQ(SAMPLE_MISS, runSample());
+    EXPECT_EQ(fullSample, started);
+    EXPECT_EQ(2, chipMeasurements);         // the trigger went out
+
+    // and the sample after it carries the new measurement, not the stale vector
+    started.clear();
     EXPECT_EQ(SAMPLE_OK, runSample());
+    EXPECT_EQ(fullSample, started);
+    expectField(-50, -200, 300);
 }
 
 // I2C: a refused start is a busy bus and is retried, never a failed sample
