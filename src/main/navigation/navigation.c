@@ -6871,7 +6871,9 @@ static navigationFSMEvent_t selectNavEventFromBoxModeInput(void)
         }
 
 #ifdef USE_GEOZONE
-        if (posControl.flags.sendToActive) {
+        // Any other state would drop the event and leave the mode switches unread
+        if (posControl.flags.sendToActive && (posControl.navState == NAV_STATE_SEND_TO_IN_PROGESS ||
+            navFSM[posControl.navState].onEvent[NAV_FSM_EVENT_SWITCH_TO_SEND_TO] != NAV_STATE_UNDEFINED)) {
             return NAV_FSM_EVENT_SWITCH_TO_SEND_TO;
         }
 
