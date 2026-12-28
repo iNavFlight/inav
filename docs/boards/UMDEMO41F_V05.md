@@ -4,7 +4,6 @@
 
 * **MCU**: Unicmicro UM3241F-RGT6 (Cortex-M4F, 288 MHz, 512 KB internal Flash + 512 KB in-package QSPI XIP Flash, 128 KB SRAM1 + 32 KB SRAM2 + 32 KB SRAM3)
 * **Board identifier**: `UMIC`
-* **Default loop rate**: 4 kHz Gyro / 4 kHz PID (`looptime = 250`)
 * **IMU**: Auto-detected on SPI3 (`MPU6000`, `ICM42605` / `ICM42688P`, `BMI270`, `LSM6DXX`; `CW180_DEG`)
 * **Barometer / Magnetometer**: Auto-detected on I2C2 (`PB14` SCL, `PB15` SDA)
 * **OSD**: AT7456E / MAX7456 on SPI1
@@ -26,11 +25,11 @@
 | UART3 | TX `PD8`, RX `PB11` |
 | UART4 | TX `PA0`, RX `PA1` |
 | UART5 | TX `PC12`, RX `PD2` |
-| UART6 | TX `PC6`, RX `PC7` |
+| UART6 | TX `PC6`, RX `PC7` (onboard fixed SBUS hardware inverter on RX) |
 | ADC (VBAT / Current) | `PC0` (`vbat_scale = 1100`) / `PC1` (`current_meter_scale = 170`) |
 | LED Strip | `PE5` (`TIM9` CH1, DMA2 CH1) |
 
-> **Note on UART1 Half-Duplex**: The UM324xF 16550 UART has no internal single-wire TX/RX mux. When `UART1` is used in half-duplex mode (e.g., SmartAudio / SmartPort), `PB6` (TX) and `PB7` (RX) are bridged on the board and the driver switches `PB6` between AF push-pull and floating input per direction.
+> **Note on UART1 Half-Duplex**: The UM324xF 16550 UART has no internal single-wire TX/RX mux. When `UART1` is used in half-duplex mode (e.g., SmartAudio / Tramp / SmartPort / SRXL2), `PB6` (TX) and `PB7` (`UART1_BIDIR_RX_PIN`) are bridged on the board: the driver disconnects `PB7` during TX and uses `LPTIM2` to poll `LSR.TEMT` before reconnecting `PB7` and releasing `PB6` back to input (pull-up bias via `UART1_BIDIR_PULLUP`).
 
 ## Motor and Servo Outputs
 

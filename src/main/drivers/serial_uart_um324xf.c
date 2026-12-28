@@ -21,10 +21,18 @@
  * Bus clocks: UART1 on APB2, UART2 on APB0, UART3..UART6 on APB1.
  *
  * Half-duplex (SERIAL_BIDIR): UM324xF has neither single-wire UART mode nor
- * open-drain GPIO outputs. Boards supporting half-duplex connect TX and an RX
- * pad externally (configurable via UARTn_BIDIR_RX_PIN). RX remains active at
- * all times; TX switches to AF push-pull while transmitting and returns to
- * pulled input once the echo of the final transmitted byte has been consumed.
+ * open-drain GPIO outputs. Boards supporting half-duplex bridge TX and a
+ * dedicated RX pad externally (declared via UARTn_BIDIR_RX_PIN, e.g. UART1
+ * PB6 + PB7). Following betaflight-2026's serial_uart_bidir.c design:
+ *  - Idle/RX: bidir RX pad is AF listening; TX pad is input (with optional
+ *    pull-up via UARTn_BIDIR_PULLUP) and never drives the shared bus.
+ *  - TX: bidir RX pad disconnects to floating input (suppressing TX echo) and
+ *    TX switches to AF push-pull.
+ *  - Turnaround: once the TX buffer drains, LPTIM2 (no GPIO mux, leaving all
+ *    TIM1..TIM14 outputs untouched) polls LSR.TEMT until the shift register
+ *    and stop bits finish, flushes any RX FIFO noise, reconnects RX first,
+ *    then releases TX back to input. A bounded fault deadline prevents a
+ *    stalled peripheral from holding the shared line indefinitely.
  */
 
 #include <stdbool.h>
@@ -32,15 +40,18 @@
 
 #include "platform.h"
 
+#include "build/atomic.h"
 #include "build/build_config.h"
 #include "common/utils.h"
 
 #include "drivers/io.h"
+#include "drivers/io_impl.h"
 #include "drivers/nvic.h"
 #include "drivers/rcc.h"
 #include "drivers/serial.h"
 #include "drivers/serial_uart.h"
 #include "drivers/serial_uart_impl.h"
+#include "drivers/time.h"
 #include "drivers/uart_inverter.h"
 
 #define UART_RX_BUFFER_SIZE UART1_RX_BUFFER_SIZE
@@ -87,22 +98,22 @@
 #endif
 
 #ifndef UART1_BIDIR_RX_PIN
-#define UART1_BIDIR_RX_PIN UART1_RX_PIN
+#define UART1_BIDIR_RX_PIN NONE
 #endif
 #ifndef UART2_BIDIR_RX_PIN
-#define UART2_BIDIR_RX_PIN UART2_RX_PIN
+#define UART2_BIDIR_RX_PIN NONE
 #endif
 #ifndef UART3_BIDIR_RX_PIN
-#define UART3_BIDIR_RX_PIN UART3_RX_PIN
+#define UART3_BIDIR_RX_PIN NONE
 #endif
 #ifndef UART4_BIDIR_RX_PIN
-#define UART4_BIDIR_RX_PIN UART4_RX_PIN
+#define UART4_BIDIR_RX_PIN NONE
 #endif
 #ifndef UART5_BIDIR_RX_PIN
-#define UART5_BIDIR_RX_PIN UART5_RX_PIN
+#define UART5_BIDIR_RX_PIN NONE
 #endif
 #ifndef UART6_BIDIR_RX_PIN
-#define UART6_BIDIR_RX_PIN UART6_RX_PIN
+#define UART6_BIDIR_RX_PIN NONE
 #endif
 
 #ifdef UART1_BIDIR_PULLUP
@@ -136,25 +147,38 @@
 #define UART_FORCE_BIDIR_PULLUP_6 false
 #endif
 
+typedef struct uartBidirState_s {
+    uint32_t deadline;
+    ioConfig_t activeConfig;
+    ioConfig_t idleConfig;
+    uint8_t intervalUs;
+    bool active;
+    volatile bool transmitting;
+    volatile bool waiting;
+    volatile bool fault;
+} uartBidirState_t;
+
 typedef struct uartDevice_s {
     UART_TypeDef *dev;
     uartPort_t port;
     rccPeriphTag_t rcc;
     uint32_t irqPriority;
-    volatile uint16_t echoPending;
     IRQn_Type irq;
     ioTag_t rx;
     ioTag_t bidirRx;
-    ioTag_t activeRx;
     ioTag_t tx;
     uint8_t rx_af;
     uint8_t tx_af;
     uint8_t resourceIndex;
     bool bidirPullup;
-    volatile bool txDriven;
+    uartBidirState_t bidir;
     volatile uint8_t rxBuffer[UART_RX_BUFFER_SIZE];
     volatile uint8_t txBuffer[UART_TX_BUFFER_SIZE];
 } uartDevice_t;
+
+static bool bidirTimerInitialized;
+static uint8_t bidirArmedIntervalUs;
+static uint32_t bidirTimerClockHz;
 
 #define UART_DEVICE(n, regs, rccTag)                            \
 static uartDevice_t uart ## n = {                               \
@@ -222,68 +246,222 @@ static uartDevice_t *uartFindDevice(const uartPort_t *uartPort)
     return NULL;
 }
 
-static bool isBidirWithRx(const uartDevice_t *uart)
+static bool isUartRxOwned(const uartDevice_t *uart, IO_t io)
 {
-    return (uart->port.port.options & SERIAL_BIDIR) && uart->activeRx && uart->activeRx != uart->tx;
+    if (!io) {
+        return false;
+    }
+    const ioRec_t *rec = IO_Rec(io);
+    return rec->owner == OWNER_SERIAL && rec->resource == RESOURCE_UART_RX && rec->index == uart->resourceIndex;
+}
+
+static bool uartBidirCanOpen(const uartDevice_t *uart, uint32_t baudRate)
+{
+    if (!baudRate || !uart->tx || !uart->bidirRx || uart->bidirRx == uart->tx) {
+        return false;
+    }
+    const IO_t rx = IOGetByTag(uart->bidirRx);
+    if (!rx) {
+        return false;
+    }
+    const ioRec_t *rec = IO_Rec(rx);
+    return rec->owner == OWNER_FREE || isUartRxOwned(uart, rx);
+}
+
+static uint32_t uartFrameTimeUs(const uartPort_t *s, unsigned frames)
+{
+    const unsigned bits = 1U + 8U
+        + ((s->port.options & SERIAL_PARITY_EVEN) ? 1U : 0U)
+        + ((s->port.options & SERIAL_STOPBITS_2) ? 2U : 1U);
+    return (frames * bits * 1000000U + s->port.baudRate - 1U) / s->port.baudRate;
 }
 
 static uint8_t uartPull(const uartDevice_t *uart)
 {
-    return !uart->bidirPullup && (uart->port.port.options & SERIAL_BIDIR_NOPULL)
+    const portOptions_t options = uart->port.port.options;
+    const bool forcePullup = uart->bidirPullup && !(options & SERIAL_INVERTED);
+    return !forcePullup && (options & SERIAL_BIDIR_NOPULL)
         ? UM324xF_IO_PULL_NONE : UM324xF_IO_PULL_UP;
 }
 
-static void uartDriveTxPin(uartDevice_t *uart)
+static void uartBidirArmTimer(void)
 {
-    IOConfigGPIOAF(IOGetByTag(uart->tx), IO_CONFIG(UM324xF_IO_MODE_AF, UM324xF_IO_DRIVE_8MA, UM324xF_IO_PP, uartPull(uart)), uart->tx_af);
-    uart->txDriven = true;
+    unsigned interval = 101U;
+    for (uint32_t i = 0; i < UARTDEV_MAX; i++) {
+        const uartDevice_t *uart = uartHardwareMap[i];
+        if (uart && uart->bidir.waiting && uart->bidir.intervalUs < interval) {
+            interval = uart->bidir.intervalUs;
+        }
+    }
+    // Never postpone an armed check for a slower port; a faster port may shorten it.
+    if (interval == 101U || ((LPTIM2->CTRL & LPTIM_CTRL_LPTEN) && interval >= bidirArmedIntervalUs)) {
+        return;
+    }
+    LPTIM2->CTRL = 0U;
+    bidirArmedIntervalUs = (uint8_t)interval;
+    uint32_t ticks = (uint32_t)(((uint64_t)bidirTimerClockHz * interval + 999999U) / 1000000U);
+    if (ticks < 1U) {
+        ticks = 1U;
+    } else if (ticks > UINT16_MAX) {
+        ticks = UINT16_MAX;
+    }
+    LPTIM2->TARGET = ticks;
+    LPTIM2->IF = LPTIM_IF_OVIF;
+    LPTIM2->IE = LPTIM_IE_OVIE;
+    LPTIM2->CTRL = LPTIM_CTRL_LPTEN;
 }
 
-static void uartReleaseTxPin(uartDevice_t *uart)
+static void uartBidirResetState(uartDevice_t *uart)
 {
-    IOConfigGPIO(IOGetByTag(uart->tx), IO_CONFIG(UM324xF_IO_MODE_INPUT, UM324xF_IO_DRIVE_4MA, UM324xF_IO_PP, uartPull(uart)));
-    uart->txDriven = false;
+    if (uart->bidir.active) {
+        const IO_t bidirRx = IOGetByTag(uart->bidirRx);
+        if (bidirRx && uart->bidirRx != uart->rx && isUartRxOwned(uart, bidirRx)) {
+            IOConfigGPIO(bidirRx, IOCFG_IN_FLOATING);
+            IOInit(bidirRx, OWNER_FREE, RESOURCE_NONE, 0);
+        }
+    }
+    uart->bidir = (uartBidirState_t) { 0 };
 }
 
-static void uartConfigurePins(uartDevice_t *uart)
+static void uartBidirConfigure(uartDevice_t *uart)
+{
+    uartBidirResetState(uart);
+
+    const portOptions_t options = uart->port.port.options;
+    const uint32_t baudRate = uart->port.port.baudRate;
+    if (!(options & SERIAL_BIDIR) || !uartBidirCanOpen(uart, baudRate)) {
+        return;
+    }
+
+    if (!bidirTimerInitialized) {
+        LL_PMU_Unlock();
+        LL_PMU_EnableClock(LL_PMU_PERIPH_LPTIM2);
+        LL_PMU_ForceReset(LL_PMU_PERIPH_LPTIM2);
+        LL_PMU_ReleaseReset(LL_PMU_PERIPH_LPTIM2);
+        LPTIM2->CFG = LPTIM_CFG_CLKSEL_1 | LPTIM_CFG_DIVSEL | LPTIM_CFG_MODE;
+
+        LL_RCM_ClocksTypeDef clocks;
+        LL_RCM_GetSystemClocksFreq(&clocks);
+        bidirTimerClockHz = clocks.PCLK0_Frequency / 128U;
+
+        NVIC_SetPriority(LPTIM2_IRQn, NVIC_PRIO_SERIALUART);
+        NVIC_EnableIRQ(LPTIM2_IRQn);
+        bidirTimerInitialized = true;
+    }
+
+    const uint8_t pull = uartPull(uart);
+    uart->bidir.activeConfig = IO_CONFIG(UM324xF_IO_MODE_AF, UM324xF_IO_DRIVE_8MA, UM324xF_IO_PP, pull);
+    uart->bidir.idleConfig = IO_CONFIG(UM324xF_IO_MODE_INPUT, UM324xF_IO_DRIVE_4MA, UM324xF_IO_PP, pull);
+
+    const uint32_t bitUs = (1000000U + baudRate - 1U) / baudRate;
+    uart->bidir.intervalUs = (uint8_t)(bitUs < 10U ? 10U : (bitUs > 100U ? 100U : bitUs));
+
+    const IO_t normalRx = IOGetByTag(uart->rx);
+    if (normalRx && uart->rx != uart->tx && uart->rx != uart->bidirRx && isUartRxOwned(uart, normalRx)) {
+        IOConfigGPIO(normalRx, IOCFG_IN_FLOATING);
+        IOInit(normalRx, OWNER_FREE, RESOURCE_NONE, 0);
+    }
+
+    const IO_t tx = IOGetByTag(uart->tx);
+    const IO_t rx = IOGetByTag(uart->bidirRx);
+    IOInit(tx, OWNER_SERIAL, RESOURCE_UART_TXRX, uart->resourceIndex);
+    IOInit(rx, OWNER_SERIAL, RESOURCE_UART_RX, uart->resourceIndex);
+    IOConfigGPIO(tx, uart->bidir.idleConfig);
+    IOConfigGPIOAF(rx, uart->bidir.activeConfig, uart->rx_af);
+    uart->bidir.active = true;
+}
+
+static bool uartBidirStart(uartDevice_t *uart)
+{
+    if (!uart->bidir.active) {
+        return true;
+    }
+    if (uart->bidir.fault) {
+        return false;
+    }
+    uart->bidir.waiting = false;
+    if (!uart->bidir.transmitting) {
+        IOConfigGPIO(IOGetByTag(uart->bidirRx), IOCFG_IN_FLOATING);
+        IOConfigGPIOAF(IOGetByTag(uart->tx), uart->bidir.activeConfig, uart->tx_af);
+        uart->bidir.transmitting = true;
+    }
+    return true;
+}
+
+static void uartBidirRelease(uartDevice_t *uart)
+{
+    UART_TypeDef *UARTx = uart->dev;
+
+    // Discard noise accumulated while the RX pad was disconnected. Do this
+    // before reconnecting it, so a prompt peer response is never flushed.
+    for (unsigned i = 0; i < LL_UART_FIFO_DEPTH && LL_UART_IsActiveFlag_RXNE(UARTx); i++) {
+        (void)LL_UART_ReceiveData8(UARTx);
+    }
+    (void)LL_UART_ReadLineStatus(UARTx);
+
+    // Enable the RX input before releasing TX; an input never drives the bus.
+    IOConfigGPIOAF(IOGetByTag(uart->bidirRx), uart->bidir.activeConfig, uart->rx_af);
+    IOConfigGPIO(IOGetByTag(uart->tx), uart->bidir.idleConfig);
+    uart->bidir.transmitting = false;
+    uart->bidir.waiting = false;
+}
+
+static void uartBidirDrain(uartDevice_t *uart)
+{
+    if (!uart->bidir.transmitting) {
+        return;
+    }
+    if (LL_UART_IsActiveFlag_TC(uart->dev)) {
+        uartBidirRelease(uart);
+        return;
+    }
+    // Bound a stuck peripheral to two character times plus 1 ms (fault recovery).
+    const uint32_t frameUs = uartFrameTimeUs(&uart->port, 1U);
+    uart->bidir.deadline = micros() + 2U * frameUs + 1000U;
+    uart->bidir.waiting = true;
+    uartBidirArmTimer();
+}
+
+void LPTIM2_IRQHandler(void);
+void LPTIM2_IRQHandler(void)
+{
+    ATOMIC_BLOCK(NVIC_PRIO_SERIALUART) {
+        LPTIM2->IF = LPTIM_IF_OVIF;
+        LPTIM2->CTRL = 0U;
+        LPTIM2->IE = 0U;
+
+        for (uint32_t i = 0; i < UARTDEV_MAX; i++) {
+            uartDevice_t *uart = uartHardwareMap[i];
+            if (!uart || !uart->bidir.waiting) {
+                continue;
+            }
+            if (uart->port.port.txBufferHead != uart->port.port.txBufferTail) {
+                uart->bidir.waiting = false;
+            } else if (LL_UART_IsActiveFlag_TC(uart->dev)) {
+                uartBidirRelease(uart);
+            } else if ((int32_t)(micros() - uart->bidir.deadline) >= 0) {
+                uart->bidir.fault = true;
+                uartBidirRelease(uart);
+            }
+        }
+        uartBidirArmTimer();
+    }
+}
+
+static void uartConfigureNormalPins(uartDevice_t *uart)
 {
     const portMode_t mode = uart->port.port.mode;
-    const bool bidir = uart->port.port.options & SERIAL_BIDIR;
-    const ioTag_t rxTag = bidir ? uart->bidirRx : uart->rx;
+    const IO_t tx = IOGetByTag(uart->tx);
+    const IO_t rx = IOGetByTag(uart->rx);
 
-    if (uart->activeRx && uart->activeRx != rxTag && uart->activeRx != uart->tx) {
-        IO_t oldRx = IOGetByTag(uart->activeRx);
-        IOConfigGPIO(oldRx, IOCFG_IN_FLOATING);
-        IOInit(oldRx, OWNER_FREE, RESOURCE_NONE, 0);
+    if ((mode & MODE_TX) && tx) {
+        IOInit(tx, OWNER_SERIAL, RESOURCE_UART_TX, uart->resourceIndex);
+        IOConfigGPIOAF(tx, IOCFG_AF_PP, uart->tx_af);
     }
-    uart->activeRx = rxTag;
 
-    IO_t tx = IOGetByTag(uart->tx);
-    IO_t rx = IOGetByTag(rxTag);
-
-    if (bidir) {
-        IOInit(tx, OWNER_SERIAL, RESOURCE_UART_TXRX, uart->resourceIndex);
-        uartReleaseTxPin(uart);
-        if (rx && rx != tx) {
-            IOInit(rx, OWNER_SERIAL, RESOURCE_UART_RX, uart->resourceIndex);
-            IOConfigGPIOAF(rx, IO_CONFIG(UM324xF_IO_MODE_AF, UM324xF_IO_DRIVE_4MA, UM324xF_IO_PP, uartPull(uart)), uart->rx_af);
-        }
-        if ((mode & MODE_TX) && !isBidirWithRx(uart)) {
-            uartDriveTxPin(uart);
-        }
-    } else {
-        if ((mode & MODE_TX) && tx) {
-            IOInit(tx, OWNER_SERIAL, RESOURCE_UART_TX, uart->resourceIndex);
-            IOConfigGPIOAF(tx, IOCFG_AF_PP, uart->tx_af);
-            uart->txDriven = true;
-        } else if (uart->txDriven) {
-            uartReleaseTxPin(uart);
-        }
-
-        if ((mode & MODE_RX) && rx) {
-            IOInit(rx, OWNER_SERIAL, RESOURCE_UART_RX, uart->resourceIndex);
-            IOConfigGPIOAF(rx, IO_CONFIG(UM324xF_IO_MODE_AF, UM324xF_IO_DRIVE_4MA, UM324xF_IO_PP, UM324xF_IO_PULL_UP), uart->rx_af);
-        }
+    if ((mode & MODE_RX) && rx) {
+        IOInit(rx, OWNER_SERIAL, RESOURCE_UART_RX, uart->resourceIndex);
+        IOConfigGPIOAF(rx, IO_CONFIG(UM324xF_IO_MODE_AF, UM324xF_IO_DRIVE_4MA, UM324xF_IO_PP, UM324xF_IO_PULL_UP), uart->rx_af);
     }
 }
 
@@ -315,6 +493,10 @@ static bool uartReconfigure(uartPort_t *uartPort)
     UART_TypeDef *UARTx = uartPort->USARTx;
     const portOptions_t options = uartPort->port.options;
 
+    if ((options & SERIAL_BIDIR) && !uartBidirCanOpen(uart, uartPort->port.baudRate)) {
+        return false;
+    }
+
     NVIC_DisableIRQ(uart->irq);
 
     LL_UART_InitTypeDef init;
@@ -326,20 +508,29 @@ static bool uartReconfigure(uartPort_t *uartPort)
     init.HardwareFlowControl = LL_UART_HWCONTROL_NONE;
     init.FIFOConfig = UART_FIFO_CONFIG;
 
-    if (LL_UART_Init(UARTx, &init) != SUCCESS) {
-        // Ensure peripheral interrupts remain masked if LL_UART_Init aborted early
-        // (e.g. out-of-range divisor) before clearing IER.
-        LL_UART_WriteReg(UARTx, IER, 0U);
+    bool initOk;
+    ATOMIC_BLOCK(NVIC_PRIO_SERIALUART) {
+        uartBidirResetState(uart);
+        initOk = (LL_UART_Init(UARTx, &init) == SUCCESS);
+        if (!initOk) {
+            // Ensure peripheral interrupts remain masked if LL_UART_Init aborted early
+            // (e.g. out-of-range divisor) before clearing IER.
+            LL_UART_WriteReg(UARTx, IER, 0U);
+        } else {
+            usartConfigurePinInversion(uartPort);
+            uartBidirConfigure(uart);
+            if (!uart->bidir.active) {
+                uartConfigureNormalPins(uart);
+            }
+        }
+    }
+
+    if (!initOk) {
         NVIC_ClearPendingIRQ(uart->irq);
         return false;
     }
 
-    usartConfigurePinInversion(uartPort);
-
-    uart->echoPending = 0;
-    uartConfigurePins(uart);
-
-    if ((uartPort->port.mode & MODE_RX) || isBidirWithRx(uart)) {
+    if (uartPort->port.mode & MODE_RX) {
         LL_UART_EnableIT_RXNE(UARTx);
     }
 
@@ -359,10 +550,8 @@ static FAST_CODE void uartReceiveData(uartDevice_t *uart, UART_TypeDef *UARTx)
     while (LL_UART_IsActiveFlag_RXNE(UARTx)) {
         const uint8_t ch = LL_UART_ReceiveData8(UARTx);
 
-        if (uart->echoPending) {
-            if (--uart->echoPending == 0 && s->port.txBufferTail == s->port.txBufferHead && !LL_UART_IsEnabledIT_TXE(UARTx)) {
-                uartReleaseTxPin(uart);
-            }
+        if (uart->bidir.transmitting) {
+            // Ignore receiver noise while the bidir RX pad is disconnected.
             continue;
         }
 
@@ -381,21 +570,20 @@ static FAST_CODE void uartTransmitData(uartDevice_t *uart, UART_TypeDef *UARTx)
 
     if (s->port.txBufferTail == s->port.txBufferHead) {
         LL_UART_DisableIT_TXE(UARTx);
+        uartBidirDrain(uart);
         return;
     }
 
-    const bool bidirWithRx = isBidirWithRx(uart);
-
-    if (bidirWithRx && !uart->txDriven) {
-        uartDriveTxPin(uart);
+    if (!uartBidirStart(uart)) {
+        // Fault latched after a peripheral stall: drop queued bytes rather than holding the bus.
+        s->port.txBufferTail = s->port.txBufferHead;
+        LL_UART_DisableIT_TXE(UARTx);
+        return;
     }
 
     for (unsigned i = 0; i < LL_UART_FIFO_DEPTH && s->port.txBufferTail != s->port.txBufferHead; i++) {
         LL_UART_TransmitData8(UARTx, s->port.txBuffer[s->port.txBufferTail]);
         s->port.txBufferTail = (s->port.txBufferTail + 1) % s->port.txBufferSize;
-        if (bidirWithRx) {
-            uart->echoPending++;
-        }
     }
 }
 
@@ -440,7 +628,7 @@ void uartGetPortPins(UARTDevice_e device, serialPortPins_t *pins)
 
     if (uart) {
         pins->txPin = uart->tx;
-        pins->rxPin = (uart->port.port.options & SERIAL_BIDIR) ? uart->bidirRx : uart->rx;
+        pins->rxPin = ((uart->port.port.options & SERIAL_BIDIR) && uart->bidirRx) ? uart->bidirRx : uart->rx;
     } else {
         pins->txPin = IO_TAG(NONE);
         pins->rxPin = IO_TAG(NONE);
@@ -461,6 +649,10 @@ static uartPort_t *serialUART(UARTDevice_e device, uint32_t baudRate, portMode_t
 {
     uartDevice_t *uart = uartHardwareMap[device];
     if (!uart) {
+        return NULL;
+    }
+
+    if ((options & SERIAL_BIDIR) && !uartBidirCanOpen(uart, baudRate)) {
         return NULL;
     }
 

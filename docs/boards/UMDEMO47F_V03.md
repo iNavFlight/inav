@@ -4,7 +4,6 @@
 
 * **MCU**: Unicmicro UM3247F (Cortex-M4F, 336 MHz, 512 KB internal Flash + 512 KB in-package QSPI XIP Flash, 128 KB SRAM1 + 32 KB SRAM2 + 32 KB SRAM3)
 * **Board identifier**: `UMIC`
-* **Default loop rate**: 4 kHz Gyro / 4 kHz PID (`looptime = 250`)
 * **IMU**: Auto-detected on SPI1 (`MPU6000`, `ICM42605` / `ICM42688P`; `CW90_DEG`)
 * **Barometer / Magnetometer**: Auto-detected on I2C1 (`PB8` SCL, `PB9` SDA)
 * **OSD**: AT7456E / MAX7456 on SPI3
@@ -28,10 +27,12 @@
 | UART3 | TX `PC10`, RX `PC11` |
 | UART4 | TX `PA0`, RX `PA1` |
 | UART5 | TX `PC12`, RX `PD2` |
-| UART6 | TX `PC6`, RX `PC7` |
+| UART6 | TX `PC6`, RX `PC7` (onboard fixed SBUS hardware inverter on RX) |
 | CAN2 (DroneCAN) | RX `PB12`, TX `PB13` (onboard `SN65HVD230`, always enabled) |
 | ADC (VBAT / Current) | `PC0` (`vbat_scale = 1100`) / `PC1` (`current_meter_scale = 170`) |
 | PINIO (`USER1` / `USER2`) | `PC13` / `PC15` |
+
+> **Note on UART1 Half-Duplex**: The UM324xF 16550 UART has no internal single-wire TX/RX mux. When `UART1` is used in half-duplex mode (e.g., SmartAudio / Tramp / SmartPort / SRXL2), `PB6` (TX) and `PB7` (`UART1_BIDIR_RX_PIN`) are bridged on the board: the driver disconnects `PB7` during TX and uses `LPTIM2` to poll `LSR.TEMT` before reconnecting `PB7` and releasing `PB6` back to input (pull-up bias via `UART1_BIDIR_PULLUP`).
 
 ## Motor and Servo Outputs
 
