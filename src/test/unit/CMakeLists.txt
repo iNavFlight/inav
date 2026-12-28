@@ -27,6 +27,10 @@ set_property(SOURCE battery_ina226_unittest.cc PROPERTY definitions USE_INA226 U
 
 set_property(SOURCE bitarray_unittest.cc PROPERTY depends "common/bitarray.c")
 
+set_property(SOURCE compass_ak8963_unittest.cc PROPERTY depends
+    "drivers/compass/compass_ak8963.c" "common/maths.c")
+set_property(SOURCE compass_ak8963_unittest.cc PROPERTY definitions USE_MAG_AK8963)
+
 set_property(SOURCE compass_orientation_unittest.cc PROPERTY depends
     "common/maths.c" "sensors/compass_orientation.c")
 set_property(SOURCE compass_orientation_unittest.cc PROPERTY definitions USE_MAG USE_MAG_CALIBRATION_ORIENTATION)
