@@ -47,7 +47,7 @@
 
 //#define USE_SDCARD_SDIO_CACHE
 
-#if !defined(SDCARD_SDIO_DMA)
+#if !defined(STM32H7) && !defined(UM324xF) && !defined(SDCARD_SDIO_DMA)
 #define SDCARD_SDIO_DMA         DMA_TAG(2,3,4)
 #endif
 
@@ -134,7 +134,7 @@ static sdcardReceiveBlockStatus_e sdcard_receiveDataBlock(uint8_t *buffer, int c
         return SDCARD_RECEIVE_BLOCK_IN_PROGRESS;
     }
 
-    if (SD_GetState() != true) {
+    if (ret != SD_OK || SD_GetState() != true) {
         return SDCARD_RECEIVE_ERROR;
     }
 
@@ -248,7 +248,7 @@ static sdcardOperationStatus_e sdcard_endWriteBlocks(void)
  */
 static bool sdcardSdio_poll(void)
 {
-#if !defined(STM32H7) // H7 uses IDMA
+#if !defined(STM32H7) && !defined(UM324xF) // H7 and UM324xF use internal IDMA
     if (!sdcard.dma) {
         sdcard.state = SDCARD_STATE_NOT_PRESENT;
         return false;
@@ -292,8 +292,10 @@ static bool sdcardSdio_poll(void)
             } // else keep waiting for the CID to arrive
         break;
         case SDCARD_STATE_SENDING_WRITE:
+        {
             // Have we finished sending the write yet?
-            if (SD_CheckWrite() == SD_OK) {
+            const SD_Error_t writeStatus = SD_CheckWrite();
+            if (writeStatus == SD_OK) {
 
                 // The SD card is now busy committing that write to the card
                 sdcard.state = SDCARD_STATE_WAITING_FOR_WRITE;
@@ -303,7 +305,16 @@ static bool sdcardSdio_poll(void)
                 if (sdcard.pendingOperation.callback) {
                     sdcard.pendingOperation.callback(SDCARD_BLOCK_OPERATION_WRITE, sdcard.pendingOperation.blockIndex, sdcard.pendingOperation.buffer, sdcard.pendingOperation.callbackData);
                 }
+            } else if (writeStatus != SD_BUSY) {
+                sdcardSdio_reset();
+
+                if (sdcard.pendingOperation.callback) {
+                    sdcard.pendingOperation.callback(SDCARD_BLOCK_OPERATION_WRITE, sdcard.pendingOperation.blockIndex, NULL, sdcard.pendingOperation.callbackData);
+                }
+
+                goto doMore;
             }
+        }
         break;
         case SDCARD_STATE_WAITING_FOR_WRITE:
             if (SD_GetState()) {
@@ -592,7 +603,7 @@ static bool sdcardSdio_readBlock(uint32_t blockIndex, uint8_t *buffer, sdcard_op
  */
 void sdcardSdio_init(void)
 {
-#if !defined(STM32H7) // H7 uses IDMA
+#if !defined(STM32H7) && !defined(UM324xF) // H7 and UM324xF use internal IDMA
     sdcard.dma = dmaGetByTag(SDCARD_SDIO_DMA);
 
     if (!sdcard.dma) {

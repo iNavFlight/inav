@@ -47,6 +47,8 @@
 #define AFATFS_NUM_CACHE_SECTORS 24
 #elif defined(STM32F4) && !defined(USE_SDCARD_SDIO)
 #define AFATFS_NUM_CACHE_SECTORS 24
+#elif defined(UM324xF)
+#define AFATFS_NUM_CACHE_SECTORS 16
 #else
 #define AFATFS_NUM_CACHE_SECTORS 8
 #endif
@@ -503,6 +505,8 @@ typedef struct afatfs_t {
 
 #ifdef AFATFS_CACHE_IN_FASTRAM
 static FASTRAM uint8_t afatfs_cache[AFATFS_SECTOR_SIZE * AFATFS_NUM_CACHE_SECTORS] __attribute__((aligned(32)));
+#elif defined(UM324xF)
+static DMA_RAM uint8_t afatfs_cache[AFATFS_SECTOR_SIZE * AFATFS_NUM_CACHE_SECTORS] __attribute__((aligned(32)));
 #else
 static uint8_t afatfs_cache[AFATFS_SECTOR_SIZE * AFATFS_NUM_CACHE_SECTORS] __attribute__((aligned(32)));
 #endif
@@ -3713,6 +3717,9 @@ bool afatfs_isCurrentDirRoot(void)
 
 void afatfs_init(void)
 {
+#if defined(UM324xF)
+    memset(afatfs_cache, 0, sizeof(afatfs_cache));
+#endif
     afatfs.cache = afatfs_cache;
     afatfs.filesystemState = AFATFS_FILESYSTEM_STATE_INITIALIZATION;
     afatfs.initPhase = AFATFS_INITIALIZATION_READ_MBR;

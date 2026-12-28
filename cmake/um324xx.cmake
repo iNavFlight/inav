@@ -42,6 +42,7 @@ main_sources(UM324xx_SDCARD_SRC
     drivers/sdcard/sdcard_spi.c
     drivers/sdcard/sdcard_sdio.c
     drivers/sdcard/sdcard_standard.c
+    drivers/sdcard/sdmmc_sdio_um324xf.c
 )
 
 main_sources(UM324xx_ASYNCFATFS_SRC
