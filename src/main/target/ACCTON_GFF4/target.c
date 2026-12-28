@@ -22,7 +22,17 @@
 #include "drivers/bus.h"
 #include "drivers/io.h"
 #include "drivers/pwm_mapping.h"
+#include "drivers/sensor.h"
 #include "drivers/timer.h"
+
+BUSDEV_REGISTER_SPI(busdev_icm42605, DEVHW_ICM42605, GYRO_1_SPI_BUS, GYRO_1_CS_PIN,
+    GYRO_1_EXTI_PIN, DEVFLAGS_NONE, GYRO_1_ALIGN);
+BUSDEV_REGISTER_SPI(busdev_lsm6dsk320x, DEVHW_LSM6D, GYRO_1_SPI_BUS, GYRO_1_CS_PIN,
+    GYRO_1_EXTI_PIN, DEVFLAGS_NONE, GYRO_1_ALIGN);
+
+// S2 selects CAD0 on the optional IST8310. CAD1 is tied to ground.
+BUSDEV_REGISTER_I2C(busdev_ist8310_0, DEVHW_IST8310_0, MAG_I2C_BUS, 0x0C, NONE, DEVFLAGS_NONE, 0);
+BUSDEV_REGISTER_I2C(busdev_ist8310_1, DEVHW_IST8310_1, MAG_I2C_BUS, 0x0D, NONE, DEVFLAGS_NONE, 0);
 
 timerHardware_t timerHardware[] = {
     DEF_TIM(TIM8,  CH1,  PC6,    TIM_USE_OUTPUT_AUTO,  0, 1),  // M1 DMA2_S2_Ch7
