@@ -105,6 +105,7 @@
 #define USE_MAX7456
 #define MAX7456_SPI_BUS         BUS_SPI1
 #define MAX7456_CS_PIN          PA4
+#define MAX7456_SPI_FLAGS       DEVFLAGS_NONE   // SPI mode 3
 
 // *************** Serial ports *******************
 #define USE_VCP
