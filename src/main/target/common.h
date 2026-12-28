@@ -22,7 +22,7 @@
 #error "MCU_FLASH_SIZE (KiB) must be defined by the MCU's cmake file"
 #endif
 
-#if defined(STM32F7) || defined(STM32H7) || defined(UM324xF)
+#if defined(STM32F7) || defined(STM32H7)
 #define USE_ITCM_RAM
 #endif
 
@@ -34,14 +34,11 @@
 #define NOINLINE
 #endif
 
-/* RP2350_FAST_CODE: marks large hot functions for SRAM placement on targets with >= 32 KB
- * code RAM (RP2350, UM324xF CODERAM). Too large for STM32F7's 16 KB ITCM budget, so they
- * cannot use plain FAST_CODE on all targets. Overridden by RP2350_PICO target.h as well. */
-#if defined(UM324xF)
-#define RP2350_FAST_CODE            FAST_CODE
-#else
+/* RP2350_FAST_CODE: marks large hot functions for SRAM placement on RP2350 only.
+ * These functions are too large for F7 ITCM (budget ~5 KB free before RP2350 port),
+ * so they cannot use plain FAST_CODE on all targets.  Overridden to FAST_CODE by
+ * the RP2350_PICO target.h.  No-op on all other targets. */
 #define RP2350_FAST_CODE
-#endif
 
 #define DYNAMIC_HEAP_SIZE   2048
 
@@ -87,7 +84,7 @@
 // usually fly on sit around 77 % with some 200 KB free. The F7 family is not included
 // because parts of it are very tight, ZEEZF73030V3 being at 97.9 %; any of those can opt in
 // with a #define USE_MOTOR_SRXL2 in its own target.h, which is included after this file
-#if !defined(USE_MOTOR_SRXL2) && (defined(STM32H7) || defined(AT32F43x) || defined(STM32F405xx))
+#if !defined(USE_MOTOR_SRXL2) && (defined(STM32H7) || defined(AT32F43x) || defined(STM32F405xx) || defined(UM324xF))
 #define USE_MOTOR_SRXL2
 #endif
 
@@ -446,7 +443,9 @@
 #endif
 
 // Keep larger optional features off 512 KB targets to preserve flash space.
-#if (MCU_FLASH_SIZE > 512)
+// UM324xF has 512 KB internal Flash (MCU_FLASH_SIZE=512) plus 512 KB co-packaged
+// QSPI XIP Flash (1024 KB executable space total), so it enables the full feature set.
+#if (MCU_FLASH_SIZE > 512) || defined(UM324xF)
 #define USE_AUTO_TRANSITION
 #define USE_TELEMETRY_MAVLINK
 #define USE_SERIALRX_MAVLINK
@@ -467,7 +466,7 @@
 #define MAX_MIXER_PROFILE_COUNT 1
 #endif
 
-#if (MCU_FLASH_SIZE <= 512)
+#if (MCU_FLASH_SIZE <= 512) && !defined(UM324xF)
     #define SKIP_CLI_COMMAND_HELP
     #undef USE_SERIALRX_SPEKTRUM
     #undef USE_TELEMETRY_SRXL

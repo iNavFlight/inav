@@ -115,16 +115,11 @@ void systemInit(void)
 
     systemClockConfig();
 
-    // Cold code (XIP) and CODERAM load images reside in the co-packaged QSPI Flash;
-    // enter DFU if the QSPI partition was not programmed or belongs to a different build
+    // Cold code (XIP) resides in the co-packaged QSPI Flash; enter DFU if the
+    // QSPI partition was not programmed or belongs to a different build
     if (!qspiXipInit()) {
         systemResetToBootloader();
     }
-
-    // Copy FAST_CODE (.tcm_code) from QSPI Flash into 0-wait-state CODERAM
-    initialiseMemorySections();
-    __DSB();
-    __ISB();
 
     NVIC_SetPriorityGrouping(NVIC_PRIORITY_GROUPING);
 

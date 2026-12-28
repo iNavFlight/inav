@@ -148,16 +148,16 @@ function(set_um324xx_linker_script target script)
     target_link_options(${target} PRIVATE -T${script_path})
 endfunction()
 
-# Internal Flash is at 0x08000000 and QSPI LMA (.qspi_xip + .tcm_code) is at
+# Internal Flash is at 0x08000000 and QSPI XIP LMA (.qspi_xip) is at
 # 0x38000000; emit separate raw binaries for each region so objcopy -Obinary
 # does not zero-pad the 768 MB gap.
 function(add_um324xx_bin_target name exe bin qspi_bin)
     escape_env(escaped_path PATH)
     add_custom_target(${name}
         COMMAND ${CMAKE_COMMAND} -E env PATH="${escaped_path}"
-            ${CMAKE_OBJCOPY} -Obinary -R .qspi_xip -R .tcm_code $<TARGET_FILE:${exe}> ${bin}
+            ${CMAKE_OBJCOPY} -Obinary -R .qspi_xip $<TARGET_FILE:${exe}> ${bin}
         COMMAND ${CMAKE_COMMAND} -E env PATH="${escaped_path}"
-            ${CMAKE_OBJCOPY} -Obinary -j .qspi_xip -j .tcm_code $<TARGET_FILE:${exe}> ${qspi_bin}
+            ${CMAKE_OBJCOPY} -Obinary -j .qspi_xip $<TARGET_FILE:${exe}> ${qspi_bin}
         BYPRODUCTS ${bin} ${qspi_bin}
     )
 endfunction()

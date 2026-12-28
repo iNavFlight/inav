@@ -61,12 +61,10 @@
 #define STORAGE_BLK_NBR                  0x10000
 #define STORAGE_BLK_SIZ                  0x200
 
-// H7 SDMMC and UM324xF SDIO IDMA require aligned DMA-accessible buffers
-// USB MSC bot_data buffer may not be aligned, so use an intermediate buffer
-#if defined(STM32H7) && defined(USE_SDCARD_SDIO)
+// H7 SDMMC and UM324xF SDIO IDMA require 32-byte-aligned DMA-accessible buffers
+// in normal CPU-readable SRAM (USB MSC bot_data buffer may not be aligned)
+#if (defined(STM32H7) || defined(UM324xF)) && defined(USE_SDCARD_SDIO)
 __attribute__((aligned(32))) static uint8_t alignedBuffer[512];
-#elif defined(UM324xF) && defined(USE_SDCARD_SDIO)
-static DMA_RAM uint8_t alignedBuffer[512];
 #endif
 
 static int8_t STORAGE_Init (uint8_t lun);

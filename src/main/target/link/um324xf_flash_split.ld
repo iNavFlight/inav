@@ -83,31 +83,12 @@ SECTIONS
     _etext = .;
   } >FLASH
 
-  /*
-    Hot flight-loop code and high-rate ISR handlers execute from 0-wait-state
-    CODERAM (top 32 KB of SRAM1). Their Flash load image follows .qspi_xip in
-    the 512 KB QSPI Flash and is copied by initialiseMemorySections() right
-    after qspiXipInit().
-  */
-  tcm_code = LOADADDR(.tcm_code);
-  .tcm_code :
-  {
-    . = ALIGN(4);
-    tcm_code_start = .;
-    *(.tcm_code)
-    *(.tcm_code*)
-    . = ALIGN(4);
-    tcm_code_end = .;
-  } >CODERAM AT >QSPI_LOAD
-
-  __qspi_load_end = LOADADDR(.tcm_code) + SIZEOF(.tcm_code);
+  __qspi_load_end = LOADADDR(.qspi_xip) + SIZEOF(.qspi_xip);
 
   ASSERT(ADDR(.qspi_xip) - ORIGIN(QSPI_XIP) == LOADADDR(.qspi_xip) - ORIGIN(QSPI_LOAD),
          "UM324xF: QSPI execution/load alias offsets differ")
-  ASSERT(SIZEOF(.tcm_code) == 0 || LOADADDR(.tcm_code) >= LOADADDR(.qspi_xip) + SIZEOF(.qspi_xip),
-         "UM324xF: QSPI XIP and CODERAM load images overlap")
   ASSERT(__qspi_load_end <= ORIGIN(QSPI_LOAD) + LENGTH(QSPI_LOAD),
-         "UM324xF: QSPI load images exceed physical 512 KB QSPI Flash")
+         "UM324xF: QSPI load image exceeds physical 512 KB QSPI Flash")
 
   .ARM.extab   : { *(.ARM.extab* .gnu.linkonce.armextab.*) } >FLASH
   .ARM : {
@@ -197,6 +178,49 @@ SECTIONS
   } >FASTRAM
 
   . = ALIGN(4);
+  _sidata = LOADADDR(.data);
+
+  /* SRAM2 (32 KB): initialized data and cold CPU-accessible .sram2_bss.
+     Placed before .bss so object-matched cold sections claim their symbols
+     out of SRAM1 before the catch-all .bss rule runs. */
+  .data :
+  {
+    . = ALIGN(4);
+    _sdata = .;
+    *(.data)
+    *(.data*)
+
+    . = ALIGN(4);
+    _edata = .;
+  } >SRAM2 AT> MOVABLE_FLASH
+
+  . = ALIGN(4);
+  .sram2_bss (NOLOAD) :
+  {
+    _ssram2_bss = .;
+    __sram2_bss_start__ = _ssram2_bss;
+    *(.sram2_bss)
+    *(SORT_BY_ALIGNMENT(.sram2_bss*))
+    */navigation/navigation_geozone.c.o* (.bss .bss.* COMMON)
+
+    . = ALIGN(4);
+    _esram2_bss = .;
+    __sram2_bss_end__ = _esram2_bss;
+  } >SRAM2
+
+  /* SRAM3 (32 KB streaming DMA SRAM: CPU/DMA write, DMA read, CPU single-address
+     read only): pure DMA buffers, excluded from CPU startup zeroing. */
+  .DMA_RAM (NOLOAD) :
+  {
+    . = ALIGN(32);
+    __dmaram_start__ = .;
+    KEEP(*(.DMA_RAM))
+    *(.DMA_RAM*)
+    . = ALIGN(32);
+    __dmaram_end__ = .;
+  } >SRAM3
+
+  . = ALIGN(4);
   .bss (NOLOAD) :
   {
     _sbss = .;
@@ -217,44 +241,6 @@ SECTIONS
     . = ALIGN(4);
     __persistent_data_end__ = .;
   } >RAM
-
-  _sidata = LOADADDR(.data);
-
-  /* SRAM2 (32 KB): initialized data and cold CPU-accessible .sram2_bss */
-  .data :
-  {
-    . = ALIGN(4);
-    _sdata = .;
-    *(.data)
-    *(.data*)
-
-    . = ALIGN(4);
-    _edata = .;
-  } >SRAM2 AT> MOVABLE_FLASH
-
-  . = ALIGN(4);
-  .sram2_bss (NOLOAD) :
-  {
-    _ssram2_bss = .;
-    __sram2_bss_start__ = _ssram2_bss;
-    *(.sram2_bss)
-    *(SORT_BY_ALIGNMENT(.sram2_bss*))
-
-    . = ALIGN(4);
-    _esram2_bss = .;
-    __sram2_bss_end__ = _esram2_bss;
-  } >SRAM2
-
-  /* SRAM3 (32 KB streaming DMA SRAM): pure DMA buffers, excluded from CPU startup zeroing */
-  .DMA_RAM (NOLOAD) :
-  {
-    . = ALIGN(32);
-    __dmaram_start__ = .;
-    KEEP(*(.DMA_RAM))
-    *(.DMA_RAM*)
-    . = ALIGN(32);
-    __dmaram_end__ = .;
-  } >SRAM3
 
   /* Stack and heap reservation at top of STACKRAM (painted by Reset_Handler) */
   _heap_stack_end = ORIGIN(STACKRAM) + LENGTH(STACKRAM) - _Hot_Reboot_Flags_Size;

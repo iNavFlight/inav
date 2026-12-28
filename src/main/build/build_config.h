@@ -65,8 +65,8 @@
 #define SLOW_RAM
 #endif
 
-// Cold CPU-accessible data (PG shadow copies, USB MSC directory) placed in
-// zero-initialized SRAM2 on UM324xF so 0-wait-state SRAM1 stays free
+// Cold CPU-accessible data (PG shadow copies) placed in zero-initialized SRAM2
+// on UM324xF so 0-wait-state SRAM1 stays free for real-time state and stack
 #if defined(UM324xF) && !defined(UNIT_TEST)
 #define UM324XF_SRAM2_BSS           __attribute__ ((section(".sram2_bss"), aligned(4)))
 #define PG_COPY_ATTRIBUTES          UM324XF_SRAM2_BSS

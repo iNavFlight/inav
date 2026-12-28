@@ -56,21 +56,27 @@ main_sources(UM324xF_SRC
 main_sources(UM324xF_QSPI_XIP_SRC
     drivers/usb_msc_um324xf.c
     fc/cli.c
+    fc/fc_mavlink.c
     fc/fc_msp.c
     fc/fc_msp_box.c
     fc/settings.c
     io/dashboard.c
-    io/osd_dji_hd.c
+    io/frsky_osd.c
+    io/smartport_master.c
     io/vtx_ffpv24g.c
     io/vtx_smartaudio.c
     io/vtx_tramp.c
     msp/msp_serial.c
     navigation/navigation_declination_gen.c
+    navigation/navigation_geozone.c
 )
 file(GLOB UM324xF_QSPI_XIP_GLOB
     "${MAIN_SRC_DIR}/cms/*.c"
+    "${MAIN_SRC_DIR}/io/osd*.c"
+    "${MAIN_SRC_DIR}/io/osd/*.c"
     "${MAIN_SRC_DIR}/io/rcdevice*.c"
     "${MAIN_SRC_DIR}/io/serial_4way*.c"
+    "${MAIN_SRC_DIR}/mavlink/*.c"
     "${MAIN_SRC_DIR}/msc/*.c"
     "${MAIN_SRC_DIR}/telemetry/*.c"
 )
@@ -119,6 +125,18 @@ function(target_um324xf name)
     set_source_files_properties(${UM324xF_QSPI_XIP_SRC}
         DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         PROPERTIES COMPILE_OPTIONS "-fno-lto"
+    )
+    # Vendored lib/main/MAVLink/protocol.h uses strncpy(dest, src, 50) for fixed-width
+    # STATUSTEXT payloads, which trips -Werror=stringop-truncation when compiled -fno-lto.
+    set_property(SOURCE "${MAIN_SRC_DIR}/mavlink/mavlink_streams.c"
+        DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        APPEND PROPERTY COMPILE_OPTIONS "-Wno-stringop-truncation"
+    )
+    # osdDrawPointGetGrid() switches on all enum values without a default branch, which
+    # trips -Werror=maybe-uninitialized when inlined at -O2 -fno-lto.
+    set_property(SOURCE "${MAIN_SRC_DIR}/io/osd_common.c"
+        DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        APPEND PROPERTY COMPILE_OPTIONS "-Wno-maybe-uninitialized"
     )
     target_um324xx(
         NAME ${name}
