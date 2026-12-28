@@ -153,6 +153,10 @@ If `mixer_automated_switch = ON` in a mixer profile, INAV is allowed to run an a
 
 If `mixer_automated_switch = OFF` in all mixer profiles, automated VTOL transition is disabled.
 
+On 512 KB targets, RTH uses a timer for these switches. It needs a second profile of the appropriate type.
+If there is only one profile, or the other profile cannot perform the requested leg, RTH continues in the
+current profile without starting the timer. This also applies to failsafe RTH.
+
 ### Unified VTOL transition controller
 
 Manual `MIXER TRANSITION` and mission-requested VTOL transition both use the same internal transition controller.

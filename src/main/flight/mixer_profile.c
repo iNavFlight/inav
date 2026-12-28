@@ -1018,18 +1018,15 @@ bool checkMixerATRequired(mixerProfileATRequest_e required_action)
 
     return requestAllowed && isTailSitterTransitionRequestSupported(required_action);
 #else
-    // Legacy 512 KB targets keep the original automated-switch behaviour.
-    if(currentMixerConfig.automated_switch){
-        if ((required_action == MIXERAT_REQUEST_RTH) && STATE(MULTIROTOR))
-        {
-            return true;
-        }
-        if ((required_action == MIXERAT_REQUEST_LAND) && STATE(AIRPLANE))
-        {
-            return true;
-        }
+    // Without a suitable target, RTH would restart the timer after every switch attempt.
+    if (!currentMixerConfig.automated_switch || !checkMixerProfileHotSwitchAvalibility() ||
+        nextMixerProfileIndex == currentMixerProfileIndex) {
+        return false;
     }
-    return false;
+
+    const flyingPlatformType_e target = mixerConfigByIndex(nextMixerProfileIndex)->platformType;
+    return (required_action == MIXERAT_REQUEST_RTH && STATE(MULTIROTOR) && target == PLATFORM_AIRPLANE) ||
+        (required_action == MIXERAT_REQUEST_LAND && STATE(AIRPLANE) && isMultirotorTypePlatform(target));
 #endif
 }
 
