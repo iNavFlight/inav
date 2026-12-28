@@ -79,7 +79,10 @@ void initialisePreBootHardware(void)
     // INAV caches the accelerometer driver and one set of calibration values.
     // Relearn them only when the selected socket or its fitted part has changed.
     accelerometerConfig_t *accConfig = accelerometerConfigMutable();
-    if (tag == preferred && (accConfig->acc_hardware == ACC_AUTODETECT || accConfig->acc_hardware == type)) {
+    // ACC_NONE is a user choice, not a sign that the fitted part changed.
+    if (tag == preferred && (accConfig->acc_hardware == ACC_NONE ||
+                             accConfig->acc_hardware == ACC_AUTODETECT ||
+                             accConfig->acc_hardware == type)) {
         return;
     }
 
@@ -87,7 +90,9 @@ void initialisePreBootHardware(void)
     config->gyro_to_use = tag;
     config->init_gyro_cal_enabled = true;
     config->gravity_cmss_cal = 0;
-    accConfig->acc_hardware = ACC_AUTODETECT;
+    if (accConfig->acc_hardware != ACC_NONE) {
+        accConfig->acc_hardware = ACC_AUTODETECT;
+    }
     accConfig->acc_temp_correction = 0;
     for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
         config->gyro_zero_cal[axis] = 0;
