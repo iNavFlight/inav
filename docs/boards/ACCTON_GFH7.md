@@ -20,7 +20,9 @@ INAV saves the working selection and uses it for both gyro and accelerometer.
 
 An automatic change of footprint or a mismatch with the saved accelerometer
 driver clears the old IMU calibration and enables gyro calibration on startup.
-This also restores accelerometer detection if a previous boot saved `NONE`.
+`acc_hardware = NONE` is kept across boots, including when detection falls back
+to the other socket. If a boot finds no IMU while `acc_hardware` is still
+`AUTO`, the saved setting is left so a later boot can detect the sensor again.
 Recalibrate the accelerometer after replacing or switching IMUs, including
 manual changes between two sensors of the same type.
 

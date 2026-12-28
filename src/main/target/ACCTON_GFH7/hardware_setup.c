@@ -25,6 +25,8 @@
 #include "drivers/accgyro/accgyro_lsm6dxx.h"
 #include "drivers/bus.h"
 #include "drivers/time.h"
+#include "fc/config.h"
+#include "rx/rx.h"
 #include "sensors/acceleration.h"
 #include "sensors/gyro.h"
 
@@ -63,6 +65,13 @@ static accelerationSensor_e detectImu(uint8_t tag)
     return detected;
 }
 
+static void savePreBootImuConfig(void)
+{
+    suspendRxSignal();
+    writeEEPROM();
+    resumeRxSignal();
+}
+
 void initialisePreBootHardware(void)
 {
     const uint8_t preferred = gyroConfig()->gyro_to_use;
@@ -72,17 +81,35 @@ void initialisePreBootHardware(void)
         tag = 1 - tag;
         type = detectImu(tag);
     }
+
+    accelerometerConfig_t *accConfig = accelerometerConfigMutable();
     if (type == ACC_NONE) {
+        // sensorsAutodetect() saves the detected accelerometer, including NONE,
+        // whenever acc_hardware is still AUTODETECT. A boot with no IMU would
+        // then store NONE, and the next boot could not tell that apart from a
+        // user who set NONE on purpose. Keep a concrete driver in RAM so that
+        // failed result is not written. Saved AUTODETECT is retried next boot
+        // unless another sensor's autodetect save stores this placeholder, in
+        // which case the next successful probe corrects the driver.
+        if (accConfig->acc_hardware == ACC_AUTODETECT) {
+            accConfig->acc_hardware = ACC_LSM6DXX;
+        }
         return;
     }
 
     // INAV caches the accelerometer driver and one set of calibration values.
     // Relearn them only when the selected socket or its fitted part has changed.
-    accelerometerConfig_t *accConfig = accelerometerConfigMutable();
     // ACC_NONE is a user choice, not a sign that the fitted part changed.
-    if (tag == preferred && (accConfig->acc_hardware == ACC_NONE ||
-                             accConfig->acc_hardware == ACC_AUTODETECT ||
-                             accConfig->acc_hardware == type)) {
+    const bool accDisabled = accConfig->acc_hardware == ACC_NONE;
+    if (tag == preferred && (accDisabled || accConfig->acc_hardware == type)) {
+        return;
+    }
+
+    if (tag == preferred && accConfig->acc_hardware == ACC_AUTODETECT) {
+        // Resolve AUTODETECT here so a later failed accelerometer probe cannot
+        // save NONE over a setting that should stay AUTODETECT.
+        accConfig->acc_hardware = type;
+        savePreBootImuConfig();
         return;
     }
 
@@ -90,8 +117,8 @@ void initialisePreBootHardware(void)
     config->gyro_to_use = tag;
     config->init_gyro_cal_enabled = true;
     config->gravity_cmss_cal = 0;
-    if (accConfig->acc_hardware != ACC_NONE) {
-        accConfig->acc_hardware = ACC_AUTODETECT;
+    if (!accDisabled) {
+        accConfig->acc_hardware = type;
     }
     accConfig->acc_temp_correction = 0;
     for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
@@ -100,4 +127,7 @@ void initialisePreBootHardware(void)
         accConfig->accGain.raw[axis] = 4096;
     }
     accSetCalibrationValues();
+    // sensorsAutodetect() only writes EEPROM for AUTODETECT. Persist the new
+    // socket, driver and cleared calibration even when the accelerometer is NONE.
+    savePreBootImuConfig();
 }
