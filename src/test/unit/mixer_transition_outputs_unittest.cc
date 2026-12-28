@@ -2,7 +2,7 @@
 #include <cstring>
 
 extern "C" {
-#include "target/common.h"
+#include "platform.h"
 #undef MAX_MIXER_PROFILE_COUNT
 #define MAX_MIXER_PROFILE_COUNT 2
 #include "build/debug.h"

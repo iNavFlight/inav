@@ -6,7 +6,7 @@ endif()
 
 list(REMOVE_ITEM COMMON_SRC "${MAIN_SRC_DIR}/main.c")
 list(APPEND SITL_SRC "${CMAKE_CURRENT_LIST_DIR}/vtol_navigation.c")
-list(APPEND SITL_DEFINITIONS SITL USE_AUTO_TRANSITION USE_MARKER_GUIDANCE)
+list(APPEND SITL_DEFINITIONS SITL)
 list(APPEND SITL_COMPILE_OPTIONS -fsanitize=bounds -fno-sanitize-recover=bounds)
 list(APPEND SITL_LINK_OPTIONS -fsanitize=bounds)
 foreach(symbol millis micros isImuReady accIsCalibrationComplete navIsCalibrationComplete

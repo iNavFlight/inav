@@ -280,7 +280,7 @@ static const char * const hardwareSensorStatusNames[] = {
     "NONE", "OK", "UNAVAILABLE", "FAILING"
 };
 
-// Not a hardwareSensorStatus_e value: MSP and blackbox pack that enum into two bits
+// Not a hardwareSensorStatus_e value: blackbox packs that enum into two bits, MSP/MAVLink/OSD use it as is
 static const char *hardwareSensorStatusName(hardwareSensorStatus_e status, bool isCalibrated)
 {
     if (status == HW_SENSOR_OK && !isCalibrated) {
@@ -966,9 +966,11 @@ static void cliSerial(char *cmdline)
     }
 
     const uint32_t duplicatedFunctions = serialGetDuplicatedSinglePortFunctions(&portConfig);
+    // Warn rather than reject: a backup restore replays ports one at a time, so a port
+    // may briefly duplicate a function that a later line removes from its old port.
     if (duplicatedFunctions) {
-        cliPrintErrorLinef("Function %d is already assigned to another port", (int)duplicatedFunctions);
-        return;
+        cliPrintLinef("# Warning: function %d is also assigned to another port, only the first one listed by 'serial' uses it",
+            __builtin_ctz(duplicatedFunctions));
     }
 
     memcpy(currentConfig, &portConfig, sizeof(portConfig));
@@ -1859,7 +1861,7 @@ static void cliGeozone(char* cmdLine)
         uint8_t argumentCount = 1;
 
         idx = fastA2I(ptr);
-        if (idx < 0 || idx > MAX_GEOZONES_IN_CONFIG) {
+        if (idx < 0 || idx >= MAX_GEOZONES_IN_CONFIG) {
             cliShowArgumentRangeError("geozone index", 0, MAX_GEOZONES_IN_CONFIG - 1);
             return;
         }
@@ -2516,7 +2518,7 @@ static void cliServoMix(char *cmdline)
         if (
             i >= 0 && i < MAX_SERVO_RULES &&
             args[TARGET] >= 0 && args[TARGET] < MAX_SUPPORTED_SERVOS &&
-            args[INPUT] >= 0 && args[INPUT] < INPUT_SOURCE_COUNT &&
+            servoMixerInputSupported(args[INPUT]) &&
             args[RATE] >= -1000 && args[RATE] <= 1000 &&
             args[SPEED] >= 0 && args[SPEED] <= MAX_SERVO_SPEED &&
             args[CONDITION] >= -1 && args[CONDITION] < MAX_LOGIC_CONDITIONS
@@ -4385,6 +4387,9 @@ static void cliStatus(char *cmdline)
         if (!settingsValidate(&invalidIndex)) {
             settingGetName(settingGet(invalidIndex), buf);
             cliPrintErrorLinef("Invalid setting: %s", buf);
+        }
+        if (!servoMixerRulesValid()) {
+            cliPrintErrorLinef("Servo mixer rule uses an input this board does not support");
         }
     }
 

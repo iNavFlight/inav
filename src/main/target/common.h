@@ -17,6 +17,11 @@
 
 #pragma once
 
+// The preprocessor reads an undefined MCU_FLASH_SIZE as 0, which would quietly build a target as a 512 KB board
+#ifndef MCU_FLASH_SIZE
+#error "MCU_FLASH_SIZE (KiB) must be defined by the MCU's cmake file"
+#endif
+
 // SPI reads started by a device's data-ready interrupt (drivers/bus_spi_data_ready.c)
 #if defined(STM32F4) || defined(STM32F7) || defined(STM32H7)
 #define USE_SPI_DATA_READY

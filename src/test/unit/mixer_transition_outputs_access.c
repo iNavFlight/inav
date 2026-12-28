@@ -1,6 +1,6 @@
-// The host has no MCU_FLASH_SIZE; common.h otherwise selects a one-profile
-// small-flash target. Exercise the real controller with its two-profile layout.
-#include "target/common.h"
+#include "platform.h"
+
+// The test platform defaults to one profile. Exercise transitions with the two-profile layout.
 #undef MAX_MIXER_PROFILE_COUNT
 #define MAX_MIXER_PROFILE_COUNT 2
 #include "flight/mixer_profile.c"
