@@ -104,6 +104,13 @@
 #define FW_COURSE_LOCK_FORCE_TIMEOUT_MS 2500 // failsafe: force the lock this long after stick centre even if still banked
 
 #ifdef USE_AUTO_TRANSITION
+// Limit inlining in the three largest wind navigation routines on the F405.
+#if defined(STM32F405xx) && defined(__GNUC__) && !defined(__clang__)
+#define VTOL_OPTIMIZE_SIZE __attribute__((optimize("Os")))
+#else
+#define VTOL_OPTIMIZE_SIZE
+#endif
+
 // One-shot MC->FW mission retry after airspeed-timeout: yaw scan, align to best pitot heading.
 #define NAV_MIXERAT_RETRY_SCAN_STEP_CD       DEGREES_TO_CENTIDEGREES(20)
 #define NAV_MIXERAT_RETRY_HEADING_TOL_CD     NAV_VTOL_DEPARTURE_TOL_CD
@@ -3103,7 +3110,7 @@ static bool vtolMissionHoldAllowsDrift(void)
 }
 
 // Called after the vertical protection update, before consuming this cycle's XY command.
-bool navigationApplyVtolDrift(void)
+bool VTOL_OPTIMIZE_SIZE navigationApplyVtolDrift(void)
 {
     vtolWvDrift_t *s = &navMixerATRthCapture.drift;
     const bool stop = navMixerATRthCapture.stage == NAV_MIXERAT_RTH_CAPTURE_STOP &&
@@ -3576,7 +3583,7 @@ static void beginMissionTransitionRetry(const mixerProfileATRequest_e request)
     navMixerATMissionTransition.retryHeadingReachedTimeMs = 0;
 }
 
-static navMixerATRetryScanResult_e updateWindDeparture(void)
+static navMixerATRetryScanResult_e VTOL_OPTIMIZE_SIZE updateWindDeparture(void)
 {
     vtolDeparture_t *departure = &navMixerATMissionTransition.departure;
     const timeMs_t now = millis();
@@ -7030,7 +7037,7 @@ static void getVtolWindSample(vtolWvSample_t *sample)
     sample->slope[1] = forward * posControl.actualState.sinYaw + right * posControl.actualState.cosYaw;
 }
 
-void navigationUpdateVtolWeathervane(void)
+void VTOL_OPTIMIZE_SIZE navigationUpdateVtolWeathervane(void)
 {
     if (!weathervaneEnabled()) {
         if (navWeathervane.initialized) {
