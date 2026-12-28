@@ -115,6 +115,7 @@ static uint8_t *fakeReadBuffer;
 // Core state of compassUpdate()
 static bool corePending;
 static bool coreLastStarted;
+static int coreRetries;                     // COMPASS_READ_RETRY_US returns in the last sample
 
 static void chipPowerOn(void)
 {
@@ -281,7 +282,7 @@ extern "C" {
             }
             fakeComplete();
         }
-        *error = fakeLastError;
+        *error = fakeLastError && !fakeSynchronous;     // bus.c never reports an SPI error here
         return false;
     }
 }
@@ -291,11 +292,13 @@ extern "C" {
 static sampleResult_e runSample(void)
 {
     chipMeasurementEnds();
+    coreRetries = 0;
 
     for (int call = 0; call < MAX_SAMPLE_CALLS; call++) {
         bool busError = false;
 
         if (corePending && busIsBusy(mag.busDev, &busError) && !busError) {
+            coreRetries++;
             continue;
         }
 
@@ -311,6 +314,7 @@ static sampleResult_e runSample(void)
                 corePending = true;
                 coreLastStarted = (result == BUS_READ_STEP_LAST);
             }
+            coreRetries++;
             continue;
         }
 
@@ -350,6 +354,7 @@ protected:
         fakeLastError = false;
         corePending = false;
         coreLastStarted = false;
+        coreRetries = 0;
     }
 
     void TearDown() override
@@ -541,4 +546,74 @@ TEST_F(Ak8963Test, TransferCompletedInStartCall)
     EXPECT_EQ(SAMPLE_OK, runSample());
     EXPECT_EQ(SAMPLE_OK, runSample());
     expectField(-50, -200, 300);
+}
+
+// SPI: a start call that returns false is a failed transfer, not a busy bus. The sample ends as a miss
+// (compassUpdate() zeroes the vector and goes back to the normal period) instead of a 1 ms retry loop
+TEST_F(Ak8963Test, SpiFailedDataReadEndsTheSample)
+{
+    fakeBusDevice.busType = BUSTYPE_SPI;
+    fakeSynchronous = true;
+    detectAndInit();
+    EXPECT_EQ(SAMPLE_OK, runSample());
+    started.clear();
+
+    fakeFailTransfer = 0;
+    EXPECT_EQ(SAMPLE_MISS, runSample());
+    EXPECT_EQ(1, coreRetries);              // one 1 ms wait for the step, then read()
+    ASSERT_EQ(1u, started.size());          // no trigger after a failed read
+
+    started.clear();
+    fakeFailTransfer = -1;
+    EXPECT_EQ(SAMPLE_OK, runSample());      // the failure flag does not stick
+    EXPECT_EQ(fullSample, started);
+    expectField(100, -200, 300);
+}
+
+TEST_F(Ak8963Test, SpiPersistentFailureNeverLoops)
+{
+    fakeBusDevice.busType = BUSTYPE_SPI;
+    fakeSynchronous = true;
+    detectAndInit();
+    EXPECT_EQ(SAMPLE_OK, runSample());
+
+    fakeUnplugged = true;
+    for (int i = 0; i < 5; i++) {
+        EXPECT_EQ(SAMPLE_MISS, runSample());
+        EXPECT_EQ(1, coreRetries);
+    }
+    EXPECT_EQ(0, blockingCalls);
+}
+
+// SPI: the data is already read when the trigger fails, so the sample is published
+TEST_F(Ak8963Test, SpiFailedTriggerStillPublishesTheSample)
+{
+    fakeBusDevice.busType = BUSTYPE_SPI;
+    fakeSynchronous = true;
+    detectAndInit();
+    fakeFailTransfer = 1;
+
+    EXPECT_EQ(SAMPLE_OK, runSample());
+    EXPECT_EQ(fullSample, started);
+    expectField(100, -200, 300);
+    EXPECT_EQ(1, chipMeasurements);         // the trigger got lost, the chip sits in power-down
+
+    fakeFailTransfer = -1;
+    EXPECT_EQ(SAMPLE_MISS, runSample());    // no data ready, but the trigger goes out
+    EXPECT_EQ(SAMPLE_OK, runSample());
+}
+
+// I2C: a refused start is a busy bus and is retried, never a failed sample
+TEST_F(Ak8963Test, I2cRefusedStartStaysBusy)
+{
+    detectAndInit();
+    fakeBusTaken = true;
+
+    EXPECT_EQ(BUS_READ_STEP_BUSY, mag.readStart(&mag, true));
+    EXPECT_EQ(BUS_READ_STEP_BUSY, mag.readStart(&mag, false));
+    EXPECT_TRUE(started.empty());
+
+    fakeBusTaken = false;
+    EXPECT_EQ(SAMPLE_OK, runSample());
+    EXPECT_EQ(fullSample, started);
 }

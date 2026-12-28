@@ -89,6 +89,9 @@ static int16_t magGain[3];
 // ST1, the data and ST2, filled by the bus driver in the background
 static uint8_t ak8963Buf[AK8963_SAMPLE_LENGTH];
 
+// The burst read of the current sample failed on SPI, ak8963Read() rejects the sample
+static bool ak8963SampleFailed = false;
+
 static bool ak8963Init(magDev_t * mag)
 {
     bool ack;
@@ -128,18 +131,28 @@ static int16_t parseMag(const uint8_t *raw, int16_t gain, int sign)
     return constrain(ret, INT16_MIN, INT16_MAX);
 }
 
-// Two transfers per sample: ST1 to ST2 in one read, then the trigger of the next single measurement
+// Two transfers per sample: ST1 to ST2 in one read, then the trigger of the next single measurement.
+// On I2C a refused start means a busy bus and is retried. On SPI the start call completes the transfer,
+// so false is a failed transfer: retrying it would loop every 1 ms on a stale vector
 static busReadStepResult_e ak8963ReadStart(magDev_t * mag, bool firstStep)
 {
+    const bool spi = (mag->busDev->busType == BUSTYPE_SPI);
+
     if (firstStep) {
+        ak8963SampleFailed = false;
         if (!busReadBufStart(mag->busDev, AK8963_MAG_REG_STATUS1, ak8963Buf, sizeof(ak8963Buf))) {
+            if (spi) {
+                ak8963SampleFailed = true;
+                return BUS_READ_STEP_LAST;
+            }
             return BUS_READ_STEP_BUSY;
         }
         return BUS_READ_STEP_NEXT;
     }
 
-    // Written even without DRDY: a lost trigger or a power cycle leaves the chip in power-down
-    if (!busWriteStart(mag->busDev, AK8963_MAG_REG_CNTL, CNTL_BIT_16_BIT | CNTL_MODE_ONCE)) {
+    // Written even without DRDY: a lost trigger or a power cycle leaves the chip in power-down.
+    // A failed trigger on SPI costs the next sample only, the data of this one is already read
+    if (!busWriteStart(mag->busDev, AK8963_MAG_REG_CNTL, CNTL_BIT_16_BIT | CNTL_MODE_ONCE) && !spi) {
         return BUS_READ_STEP_BUSY;
     }
 
@@ -148,6 +161,10 @@ static busReadStepResult_e ak8963ReadStart(magDev_t * mag, bool firstStep)
 
 static bool ak8963Read(magDev_t * mag)
 {
+    if (ak8963SampleFailed) {
+        return false;
+    }
+
     if ((ak8963Buf[AK8963_BUF_ST1] & STATUS1_DATA_READY) == 0) {
         return false;
     }
