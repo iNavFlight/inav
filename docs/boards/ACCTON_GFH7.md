@@ -41,7 +41,7 @@ logs the other gyro to Blackbox as `gyroRaw2`. INAV does not switch IMUs in flig
 | UART8 | Digital VTX | Unassigned |
 
 - J5 carries outputs 1–4 (TIM1). J8 carries outputs 5–8 (TIM8). PB10 drives the LED strip.
-- Blackbox uses the microSD card on SDMMC2. Analog OSD uses MAX7456-compatible firmware on the STM32G431 and is enabled by default.
+- Blackbox uses the microSD card on SDMMC2. Analog OSD uses MAX7456-compatible firmware on the STM32G431 and is disabled by default.
 - **USER1 cuts power to the 12 V VTX rail.** The rail is on at startup.
 - The 160 kΩ / 10 kΩ divider gives `vbat_scale = 1700`. Check the value if reusing a saved configuration.
   Calibrate the current scale for the ESC connected to J5.
