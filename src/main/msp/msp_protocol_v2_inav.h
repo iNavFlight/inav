@@ -155,7 +155,6 @@
 #define MSP2_INAV_TIMESYNC                      0x2228  //out message local monotonic boot time in nanoseconds; payload: U64 time_ns
 
 #define MSP2_INAV_SET_AUX_RC                    0x2230
-
 #define MSP2_INAV_WIND                          0x2231
 
 #define MSP2_INAV_MAG_UNALIGNED                 0x2232  //out message  compass reading with zero/gain calibration applied but no alignment rotation; payload: 3x I16 (X,Y,Z)
@@ -165,3 +164,19 @@
 // command keeps its number, an unmerged one has no claim on it.
 #define MSP2_INAV_ESC_SRXL2_STATUS              0x2233
 #define MSP2_INAV_ESC_SRXL2_CALIBRATE           0x2234
+
+#define MSP2_INAV_SET_MARKER_GUIDANCE_TARGET    0x2235  //in message  NE pose, yaw error, AGL, capture time/age (20 bytes)
+#define MSP2_INAV_SERIAL_PADS                   0x2236
+#define MSP2_INAV_SET_SERIAL_PAD                0x2237
+
+// MassZero Thermal Camera. Payload layouts are documented in msp/msp_mztc.h.
+#define MSP2_MZTC_CONFIG                        0x2240  //out message
+#define MSP2_MZTC_STATUS                        0x2241  //out message
+#define MSP2_SET_MZTC_CONFIG                    0x2242  //in message
+#define MSP2_SET_MZTC_PRESET                    0x2243  //in message
+#define MSP2_SET_MZTC_PALETTE                   0x2244  //in message
+#define MSP2_SET_MZTC_ZOOM                      0x2245  //in message
+#define MSP2_SET_MZTC_SHUTTER                   0x2246  //in message
+#define MSP2_SET_MZTC_IMAGE_PARAMS              0x2247  //in message
+#define MSP2_SET_MZTC_CORRECTION                0x2248  //in message
+#define MSP2_SET_MZTC_VIGNETTING                0x2249  //in message

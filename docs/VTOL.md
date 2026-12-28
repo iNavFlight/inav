@@ -181,11 +181,48 @@ Use the normal two-profile arrangement:
 - **FW profile:** `platform_type = AIRPLANE`, with `tailsitter_orientation_offset = OFF`.
 - **MC profile:** a multirotor platform type, with `tailsitter_orientation_offset = ON`.
 - Enable `mixer_vtol_manualswitch_autotransition_controller = ON` in both profiles.
-- Keep `mixer_vtol_transition_dynamic_mixer = OFF` in both profiles. Dynamic motor/authority blending is not validated for a tailsitter yet.
+- Leave `mixer_vtol_transition_dynamic_mixer = OFF` in both profiles for the original manual tailsitter behavior. The optional authority-only path described below is experimental; it does not enable quadplane propulsion blending.
 
-For a FW-to-MC request, configure a non-zero `vtol_transition_to_mc_max_airspeed_cm_s` and use a valid airspeed source. Real pitot and a valid virtual pitot are accepted. The controller does **not** use `mixer_switch_trans_timer` as a FW-to-MC fallback for tailsitters: changing a tailsitter into MC orientation at unknown airspeed is unsafe. If valid airspeed is not available, OSD shows `VTOL NO SPEED`; after `mixer_vtol_transition_airspeed_timeout_ms`, the transition aborts and the aircraft remains in FW.
+Tailsitters use the same airspeed/timer selection as tilt-motor and pusher configurations in **both directions**:
 
-When measured airspeed is at or below the configured MC limit, INAV switches to the MC profile and keeps the existing 45 degree tailsitter transition pitch target. OSD shows `VTOL TAILSITTER CAPTURE` until the MC-orientation pitch estimate stays within 35 to 55 degrees for 300 ms. It then clears the transition and reports completion. If the pilot moves the switch back to the FW endpoint during this capture phase, INAV starts the ordinary MC-to-FW transition instead of direct-switching the profile.
+- **MC -> FW:** `vtol_transition_to_fw_min_airspeed_cm_s = 0` explicitly selects timer-based profile switching. The timer comes from `mixer_switch_trans_timer` in the **MC/source profile**.
+- **FW -> MC:** `vtol_transition_to_mc_max_airspeed_cm_s = 0` explicitly selects timer-based profile switching. The timer comes from `mixer_switch_trans_timer` in the **FW/source profile**.
+- With a non-zero threshold and a usable real or virtual pitot, the configured airspeed condition controls switching instead. A virtual pitot without a valid estimate, including before its first valid wind estimate, is treated as unavailable and does not block timer fallback. Firmware validity does not guarantee that a pitot reading is physically accurate while the airframe rotates relative to the airflow.
+- Virtual airspeed uses the wind-corrected velocity component along the physical airframe nose axis in both profiles. In the rotated tailsitter MC frame this is the Z axis, not the MC forward X axis. Changing profiles therefore does not change the physical axis used for the estimate. This remains a longitudinal estimate, not total 3D speed: lateral motion does not satisfy the forward-speed threshold. GPS/wind validity checks, speed confirmation, timer fallback and real-pitot measurements are unchanged.
+- If no usable airspeed is available, the source profile's timer is used. A brief airspeed dropout is held for the existing 300 ms confirmation window; a persistent loss allows timer fallback. The timer is measured from the start of the transition, not restarted when airspeed is lost, so it may already have elapsed. Set the threshold for that direction to `0` if you want timer-only behavior even when airspeed is available or later becomes valid.
+- `mixer_vtol_transition_airspeed_timeout_ms` only aborts an airspeed-controlled attempt that has not reached its speed condition; it does not abort a timer-only attempt. A manual airspeed timeout does not execute the navigation `FORCE_SWITCH` fail action.
+
+For a propeller-free bench check, the following example selects timer-only switching in both directions. It assumes profile 1 is MC and profile 2 is FW; reverse the profile numbers if your setup is different. The five-second values are for observing bench behavior, **not recommended flight timings**:
+
+```text
+set vtol_transition_to_fw_min_airspeed_cm_s = 0
+set vtol_transition_to_mc_max_airspeed_cm_s = 0
+mixer_profile 1
+set mixer_switch_trans_timer = 50
+mixer_profile 2
+set mixer_switch_trans_timer = 50
+save
+```
+
+`mixer_switch_trans_timer` uses deciseconds: `50` means 5 seconds; `0` allows an immediate profile switch when using the timer path. This timer decides when to change the mixer profile, not whether the physical rotation has completed.
+
+After the FW -> MC speed or timer condition is met, INAV switches to the MC profile and keeps the existing 45 degree tailsitter transition pitch target. OSD shows `VTOL TAILSITTER CAPTURE` until the MC-orientation pitch estimate stays within 35 to 55 degrees for 300 ms. It then clears the transition and reports completion. Capture has no automatic timeout: while the angle is not confirmed, the transition pitch offset remains active. If the pilot moves the switch back to the FW endpoint during this capture phase, INAV starts the ordinary MC-to-FW transition instead of direct-switching the profile. During the bench check, verify the profile switches after its timer and that moving the airframe through the expected capture attitude releases this phase; do not interpret a timer expiry alone as a successful physical transition.
+
+#### Optional tailsitter authority scaling
+
+No additional CLI settings are needed. For transitions starting from a profile with `mixer_vtol_transition_dynamic_mixer = ON`, the canonical tailsitter pair uses an **authority-only** path:
+
+- **MC -> FW:** the active MC roll/pitch/yaw corrections decrease from full authority toward `vtol_transition_mc_authority_min_percent`, following the same confirmed airspeed/timer progress as the transition controller.
+- **FW -> MC:** the active FW controller is not attenuated by this option before the profile switch. After the switch, MC corrections start at the configured minimum and recover to full authority over `mixer_vtol_transition_scale_ramp_time_ms` captured from the **FW/source profile**. Attitude capture and authority recovery finish independently: the attitude confirmation above releases the transition pitch offset, even if authority is still recovering. The remaining authority ramp continues from the original hot-switch time, without restarting its duration or jumping to full authority. Conversely, reaching full authority does not bypass attitude capture. A zero ramp time gives full MC authority immediately, but still requires attitude capture.
+- The common scale affects MC motor PID corrections and stabilized roll/pitch/yaw servo inputs, including their positive/negative variants. It does **not** scale collective throttle, servo centers, `INPUT_MAX`, RC passthrough inputs, or the 45 degree transition attitude target. Existing servo limits and rule speeds still apply.
+- `transition_pid_mmix_multiplier_roll/pitch/yaw` remain separate, signed, **motor-only** factors applied once. They do not change servo authority. Existing PID integration and anti-windup remain in place; the new scale attenuates the combined PID correction, including I, without resetting it. This is not an aerodynamic guarantee against saturation.
+- `vtol_transition_mc_authority_min_percent = 100` keeps full authority. With either profile's dynamic mixer enabled, a zero minimum is rejected for tailsitter auto-transition requests: it would disable the only active MC controller. Start bench testing at `100`; any reduction requires airframe-specific validation.
+- No target-profile PID preview, quadplane lift/pusher scaling, or cross-profile servo handoff is applied during a tailsitter auto-transition. The reference-frame change remains a real profile switch, not a blend of MC and FW PID outputs. `vtol_transition_lift_min_percent` and `vtol_transition_fw_authority_min_percent` do not control this tailsitter path.
+- Reversing during capture starts MC -> FW from the current authority, rather than jumping to full authority first. Once capture completes, authority recovery does not block a new transition or an authorized direct switch: the normal switch policy applies (`vtol_autotransition_always` still selects a transition instead of a direct switch). A new MC -> FW transition starts from the current authority. Aborting back into the active MC profile restores reduced authority over the captured ramp time; repeated abort requests during recovery do not restart that timer. Disarming clears recovery. An authorized direct profile switch clears it immediately. Existing signed motor transition multipliers still end with transition mixing, as before.
+
+For example, with a 20% minimum and a 2000 ms ramp, attitude confirmation at 400 ms after the MC hot-switch ends capture at 36% authority. Authority still reaches 100% at 2000 ms after that same hot-switch. `VTOL_TRANSITION` debug reports an idle transition phase with flag bit 31 set while this independent recovery remains active; `debug[6]` continues to report authority. This remains a time-based ramp, not an adaptive airspeed, vertical-speed or throttle-based gain schedule. Releasing the existing pitch offset is not additionally slewed by this change; bench validation and a controlled flight test remain necessary.
+
+Enable the dynamic option in both source profiles to use this behavior in both directions. This does not provide low-throttle recovery, an automatic throttle boost, or an emergency forced FW switch. Those would require a separate, explicitly enabled and validated policy.
 
 This first version intentionally does not support tailsitter auto-transition from missions, RTH, landing, failsafe, low-FW-airspeed protection, or VTOL MC protection. Those paths are rejected for the canonical tailsitter profile pair rather than running the unvalidated generic auto-transition sequence. Test without propellers first, verify the orientation change in the Configurator, and inspect a `DEBUG_VTOL_TRANSITION` log before attempting a flight.
 
@@ -402,10 +439,17 @@ With this global option enabled, an armed manual switch from one VTOL mixer prof
 - Switch to MC: INAV starts FW -> MC and ends in MC after the configured speed or timer condition.
 - No middle transition position is required.
 - If you move the switch back to the current profile before the profile switch happens, INAV aborts the transition and remains in the current profile.
+- After a manual transition completes, selecting the opposite endpoint can request the reverse transition immediately; no extra switch-processing tick is needed to acknowledge the old endpoint. This applies in both directions. It preserves the existing rules for interrupting capture and completing output fade, and does not bypass failsafe or the NAV handback protection below. A held middle `MIXER TRANSITION` position is not treated as a new endpoint request.
 - When disarmed, direct profile switching still works for bench and preflight checks.
 - Turn this option OFF if you want direct VTOL MC/FW profile switching while armed.
 
 Leave `vtol_autotransition_always = OFF` if you want the pilot to keep the explicit choice between a direct profile switch and a separate `MIXER TRANSITION` request.
+
+In ALTHOLD, a controller-managed manual transition or a low-speed FW -> MC protection request can complete without leaving ALTHOLD. The new profile initializes its own altitude controller. A fixed altitude target carries over when the altitude reference stays the same. When the reference changes (for example, leaving MC terrain following for FW), the new controller captures the current altitude in its own reference. Direct profile switches remain blocked in ALTHOLD.
+
+After leaving a mission, RTH, or automatic landing while armed, the physical switch may disagree with the actual mixer profile. INAV keeps the actual profile until you move the switch to its matching endpoint with `MIXER TRANSITION` OFF. Passing through the middle position does not start a transition or confirm the switch, even if the profile bit happens to match there. This also applies if you interrupt an automatic transition: match the profile that is actually active, not the one the transition intended to reach. Output completion still in progress does not bypass this protection.
+
+Once the endpoint matches, subsequent switch movements work normally, including `vtol_autotransition_always = ON`. Starting another mission/RTH gives control back to navigation; disarming releases the switch-matching requirement for preflight checks. Active Modes reports the actual mixer profile and actual transition/mixing activity, not simply the physical switch position.
 
 Optional two-position layout with instant FW -> MC:
 
@@ -499,7 +543,8 @@ Important pitot behavior:
 - The same `300ms` airspeed window validates the final speed condition before the profile switch, including when dynamic scaling is OFF. There is no second independent airspeed confirmation timer.
 - The airspeed confirmation does not delay the time-based forward-motor or tilt-servo movement. Those outputs still use `mixer_vtol_transition_scale_ramp_time_ms`, which avoids a tiltrotor waiting for airspeed before it starts tilting.
 - If `pitot_hardware = VIRTUAL` is selected but virtual airspeed is not valid, for example no usable GPS/estimate, INAV falls back to `mixer_switch_trans_timer`.
-- Raw ground speed is not used as an automatic pitot replacement for transition completion. If you want an estimated airspeed source, select `pitot_hardware = VIRTUAL`; then the Virtual Pitot logic owns the estimate.
+- Transition and low-speed protection keep the stricter trusted-source policy: virtual pitot requires a GPS fix, valid horizontal/vertical GPS velocity and a valid wind estimate. A hardware pitot rejected by its plausibility checks is not automatically replaced by GPS-based speed for these decisions. The normal source-loss handling and timer fallback still apply where supported.
+- Upstream also exposes a degraded airspeed estimate for consumers such as APA. Its availability alone does not authorize a VTOL profile switch. Even a validated virtual estimate has uncertainty in wind; the `300ms` confirmation rejects short spikes, not a sustained estimation bias.
 - `mixer_vtol_transition_airspeed_timeout_ms` does not complete a transition. It only stops an airspeed-controlled attempt that is taking too long.
 
 Optional low-speed protection:
@@ -518,6 +563,87 @@ It can be used in two contexts:
 - During mission, RTH, and failsafe RTH, it is a navigation-owned safety transition. It requires `mixer_automated_switch = ON` and a valid MC target profile. After it switches to MC, INAV keeps the current navigation task in MC and does not automatically start another MC -> FW transition for that navigation session, even if a later mission waypoint requests FW.
 
 This setting decides when the emergency FW -> MC fallback starts. `vtol_transition_to_mc_max_airspeed_cm_s` still decides when the FW -> MC profile switch is safe to complete during an airspeed-controlled FW -> MC transition.
+
+### Early FW -> MC start during RTH
+
+When RTH is allowed to land and the armed aircraft is approaching the active Home or SafeHome in FW mode, INAV can start FW -> MC before the aircraft reaches the landing point. No additional radius setting is required.
+
+INAV estimates the distance needed from information that is already available:
+
+1. It projects the current trusted GPS ground velocity toward Home. This produces the **closing speed**: only the part of the ground movement that is actually reducing the remaining distance. A crosswind therefore does not incorrectly count all sideways speed as approach speed.
+2. It builds a time budget from the FW/source profile. `mixer_switch_trans_timer` contributes its value in `100ms` units. If `mixer_vtol_transition_dynamic_mixer = ON`, `mixer_vtol_transition_scale_ramp_time_ms` is added because the target MC outputs can still be moving after the profile switch.
+3. It multiplies closing speed by that time budget. For example, `mixer_switch_trans_timer = 50`, `mixer_vtol_transition_scale_ramp_time_ms = 1200`, and dynamic scaling ON produce a `6.2s` planning budget. At a closing speed of `20m/s`, the predicted start distance is about `124m`.
+4. The result is never smaller than `nav_fw_loiter_radius`. If ground velocity is not trusted, the aircraft is moving sideways, or it is moving away from Home, `nav_fw_loiter_radius` becomes the conservative staging distance.
+5. The aircraft must remain inside the calculated start distance for `300ms` before INAV starts the transition. This prevents one noisy GPS velocity sample from starting FW -> MC far from Home.
+
+For the example above, with the global `nav_fw_loiter_radius = 7500` (`75m`):
+
+| Ground movement toward Home | Time budget | Start boundary |
+| --- | --- | --- |
+| `20m/s` | `6.2s` | `124m` |
+| `10m/s`, for example with more headwind | `6.2s` | `75m`, because the calculated `62m` is inside the staging boundary |
+| `25m/s`, for example with more tailwind | `6.2s` | `155m` |
+| No trusted velocity, purely sideways movement, or movement away from Home | Staging fallback | `75m` |
+
+The boundary is recalculated during the approach; the extra `300ms` confirmation means the actual start can be slightly inside it. Ground velocity already reflects the aircraft's movement in the prevailing wind, so this calculation does not require a separate wind estimate. It cannot predict a later gust.
+
+The mixer timers above belong to the **FW/source mixer profile**. A longer timer or a longer enabled output ramp moves the calculated boundary farther out; a shorter value moves it closer, down to the loiter-radius boundary. With dynamic scaling OFF, the output ramp is excluded from the calculation. With both times at zero, only `nav_fw_loiter_radius` is used. Setting that radius to zero also removes the minimum staging distance; the original arrival/landing path remains available if the early trigger has not fired.
+
+For an airspeed-controlled transition, this time budget is only a planning estimate. The configured backup timer does not measure how long this airframe actually needs to slow down. In particular, a zero backup timer with a valid pitot does not imply an immediate transition: the airspeed condition can still take several seconds to satisfy. The estimate does not include the later time needed to stop and turn in MC, and cannot guarantee that the aircraft will stop before Home.
+
+Ground speed only decides **when the procedure starts**. It does not bypass the configured transition safety condition. If `vtol_transition_to_mc_max_airspeed_cm_s` is non-zero and a usable real or virtual pitot source is available, airspeed still decides when the FW -> MC profile switch is safe. If no usable airspeed source is available, the normal `mixer_switch_trans_timer` fallback completes the transition. `mixer_vtol_transition_airspeed_timeout_ms` remains a failure timeout and is not treated as expected transition time.
+
+This early start is used only for an RTH that is allowed to land. It does not change mission waypoint transitions, manual transitions, RTH configured to loiter without landing, or the separate low-speed FW -> MC safety protection. The source FW profile must have `mixer_automated_switch = ON`, and the paired target profile must be a supported MC profile.
+
+It runs on the direct Home/SafeHome approach after the RTH climb/trackback stages. While following geozone avoidance waypoints, the early trigger is suspended. Loss of usable position, a route interruption, or a NAV state change clears its confirmation timer. Returning to the approach requires a fresh confirmation.
+
+Failsafe RTH uses the same approach when landing is allowed. `nav_rth_fs_landing_delay` still delays landing at Home; the earlier profile change can already have happened before this delay starts. Existing transition failure actions still apply if FW -> MC fails. Tailsitter autonomous-transition restrictions also remain in force.
+
+An RTH-owned transition, including its retry wait/scan, is still part of the same RTH procedure even when the OSD shows altitude hold during the transition. An already selected SafeHome is not replaced with the arming point just because the transition starts. The established RTH altitude plan is retained too: EXTRA altitude is not added again, and the linear-descent plan is not recalculated as though RTH had been switched off. Normal SafeHome permissions and trackback restrictions still apply.
+
+A brief loss of the position estimate does not by itself deselect an RTH-owned transition. If the existing navigation position-failure timeout expires, or the heading estimate becomes unavailable, INAV aborts the transition and enters its existing emergency-landing procedure. A disabled position-failure timeout keeps its existing meaning; this change adds no new timeout. Pilot cancellation and higher-priority emergency requests still take precedence.
+
+RC `HOME RESET` is blocked during navigation-owned RTH, mission and LAND transitions, including retry, just as it is blocked during normal RTH/mission flight. This does not block Home reset solely because a manual transition is active, and does not change the separate rules for changing Home through other interfaces.
+
+### RTH behavior after FW -> MC
+
+An airplane can pass Home or SafeHome while FW -> MC is still completing. INAV does not immediately command the new MC profile to fly backwards or sideways toward the landing point.
+
+After a navigation-owned FW -> MC switch during the RTH approach, INAV now performs these steps:
+
+1. It commands zero climb/descent and keeps the post-switch heading while the MC controller removes the remaining fixed-wing ground speed. The altitude target follows the current altitude during this step to avoid chasing a pre-transition height. The XY target follows the current position, so the aircraft is not pulled back toward the point where the profile switch happened.
+2. Before the transition, INAV takes one horizontal wind snapshot using the wind estimator's validity, with a real GPS fix and valid GPS velocity (not the estimated-fix exception). Wind below `1m/s` is not used to select a direction. There is no additional 10-second or 60-second expiry. After horizontal/vertical speed, roll/pitch and yaw rate settle, INAV holds position and turns into the captured wind direction. Without a usable snapshot, it retains the post-switch heading unless experimental active weathervaning supplies a qualified MC direction.
+3. The heading and settle conditions must then remain acceptable continuously before normal RTH approach resumes.
+4. The aircraft approaches Home with the selected heading, even when it differs from the direction of travel. It retains that heading through the existing landing settle gate and descent, instead of turning to the stored Home heading. The stored Home heading itself is not modified.
+5. Outside `nav_wp_radius`, an attitude bailout or a sustained yaw error can select a fallback: stop, settle, slowly face the actual route target, settle again, then resume travel. This fallback requires VTOL NAV protection; normal travel speed alone never triggers it. Once selected, route-facing remains selected for that procedure rather than alternating with wind-facing. A subsequent large route-heading change also waits for braking/alignment. Instability during alignment returns to braking, not to an unconditional turn.
+
+The FW snapshot is a one-time decision, not a live wind tracker. A valid estimate can still be old or inappropriate for a local gust. With active weathervaning OFF, automatic alignment uses the lower of `heading_hold_rate_limit` and `15deg/s`. With it ON, wind alignment uses `vtol_weathervane_rate` instead of 15deg/s. Route recovery keeps its old limit. The commanded heading cannot lead actual yaw by more than the existing 15deg approach tolerance. A substantial increase in horizontal speed or excessive roll/pitch returns alignment to braking. The existing position-sensor timeout and `nav_rth_abort_threshold` checks remain active. There is no timer that forces an approach while settle/heading conditions fail.
+
+No fallback turn starts inside `nav_wp_radius`. Once final landing/landing loiter begins, drifting outside that radius does not re-enable route-facing turns. This heading rule does not alter waypoint acceptance or the stricter `min(nav_wp_radius, 100cm)` landing-settle radius. Avoidance routes use the active avoidance waypoint, not a bearing directly through an obstacle to Home.
+
+The same captured heading persists through subsequent MC mission waypoints, holds and mission landing, not just the first point after FW -> MC. Accepted transition waypoints advance only after capture completes; capture does not pull the aircraft back to an already accepted waypoint. Explicit `SET_HEAD`/`SET_POI` takes precedence. MC-only missions and manual profile transitions do not acquire this heading policy. Pilot yaw cancels the pending wind turn and retains the pilot's new heading; accepted mode changes, disarm, emergency and a new transition release the old heading policy. A held mode switch whose request is ignored by NAV does not release it.
+
+Starting RTH while a VTOL is already in MC captures its **current** heading for that new RTH procedure, including after a pilot interruption or a manual profile switch. It does not restore the previous RTH heading, wind snapshot, capture stage or recovery state, and does not initiate a new wind-alignment turn. This heading overrides both the stored Home landing heading and SafeHome's default north heading throughout approach, landing loiter and descent. Internal reinitialization within the same RTH preserves the selected heading. Pilot yaw and the existing instability recovery rules still apply. The normal RTH altitude, trackback and automatic profile-switch rules are unchanged; a new transition releases this heading policy.
+
+This MC-entry rule requires an armed multirotor-type VTOL with a separate airplane mixer profile, using the existing VTOL detection. It does not require `vtol_mc_protection_mode` to be enabled. Ordinary multicopters without a paired airplane profile, fixed-wing RTH and MC-only waypoint missions retain their existing heading behavior. The stored Home/SafeHome data and their global handling are not changed.
+
+On builds with precision landing, an accepted marker heading takes priority over the retained VTOL heading once PL is eligible to control yaw. RTH's pre-landing heading check uses the same PL heading as the heading controller, including the temporary heading held during VTOL stabilization recovery. Before PL acquisition, the VTOL heading remains in effect; post-transition braking/alignment blocks marker XY/yaw takeover and requires a new pose after capture finishes. This also applies to a mission LAND immediately after FW -> MC.
+
+After PL takes yaw control, the retained VTOL fallback follows the accepted PL heading rather than remembering the old wind direction. Marker loss therefore follows the existing PL heading latch policy, without a turn back to wind/Home/SafeHome heading. An accepted marker heading does not trigger the route-facing recovery fallback. Pilot yaw, mode changes, disarm and failsafe retain their existing PL takeover/reset rules; a later RTH in MC captures the current heading anew. No marker yaw-rate limit, position PID, descent speed or retry setting is changed by this heading arbitration.
+
+Braking and ordinary VTOL position capture also block marker yaw, not just marker XY, and require a new pose after release. Recovery before the first marker acquisition and loss of usable position similarly invalidate the old heading sample. Pilot yaw during stabilization recovery clears the old recovery heading: if recovery is still active after the stick is released, it holds the pilot's current heading; otherwise PL waits for a new pose. Roll/pitch or throttle input alone does not revoke marker yaw. Leaving POSH also clears the old PL context immediately, even if another navigation mode is entered before the next PL update.
+
+During capture/recovery, accepted pilot position/altitude input also cancels the automatic turn. Cancelling a turn with the sticks does not bypass braking/settling or automatically restart the turn when the sticks are released; changing navigation mode still exits the procedure immediately. Failsafe or geozone-locked sticks do not cancel it. While attitude bailout is active during capture/recovery, the heading command follows actual yaw instead of accumulating an opposing yaw error; the intended automatic heading is retained for a gradual turn after settling. An explicit mission heading suppresses wind alignment, but braking keeps the captured heading until normal mission heading control resumes.
+
+The braking/alignment stages pause ordinary RTH altitude targeting, including EXTRA climb or linear descent. After they finish, normal RTH altitude management resumes on the approach to Home. If the RTH safe altitude has not yet been reached, it may command a climb again. Changing to another navigation mode clears the old braking/alignment target.
+
+Keeping the RTH switch selected does not cancel this capture while post-switch motor smoothing is still active. The same applies to a held WP switch during mission capture. Requests ignored by the navigation state machine do not abort the transition or clear capture. Accepted mode changes, commanded LAND, and the existing manual exit/emergency paths still interrupt the procedure; they do not force a switch back to the previous mixer profile after hot-switch.
+
+After RTH selects MC for the landing approach, it stays in MC for that RTH procedure rather than requesting FW again just because Home is still far away. Leaving RTH clears this normal landing choice: for example, RTH -> POSH -> mission can request FW again at a waypoint. This is separate from a genuine low-speed safety switch, whose existing protection continues to prevent automatic FW requests until navigation returns to idle. Changing to POSH alone does not clear that safety protection.
+
+This sequence uses the existing VTOL settle limits and does not add another CLI setting. It is applied after the successful navigation-owned profile switch even when `vtol_mc_protection_mode = OFF`. When VTOL MC protection is `NAV` or `NAV_AND_STABILIZED`, its throttle reserve, altitude anti-windup bounds, and bailout protection remain active throughout the MC braking, alignment, approach, and landing states.
+
+The early prediction is intended to reduce overshoot. This post-switch sequence handles an inaccurate prediction by stopping and facing Home before the return approach. Validate the chosen timer values and the resulting stopping distance on the actual airframe; these calculations are not a model of its braking performance.
 
 ## 2. Manual switch auto transition with dynamic scaling
 
@@ -606,7 +732,9 @@ This separation is intentional. Tilt servos should not wait for airspeed to buil
 
 ### How the transition timers work together
 
-Several transition-related movements can happen during one transition. They are not all controlled by the same setting.
+Several transition-related movements can happen during one transition. They are not all controlled by the same setting. Time-based motor ramp and post-switch fade outputs are refreshed in the control loop, independently of the 10 Hz manual switch/Programming Framework task. Transition progress is also sampled at 100 Hz, whether the request is manual or navigation-owned. The switch decision, timeout/abort handling, and navigation ownership remain in their existing tasks; smoother outputs do not shorten the configured transition time.
+
+A true direct VTOL profile switch (when allowed by `vtol_autotransition_always` and navigation ownership) does not inherit transition ramp, motor fade, or servo handoff. The target profile's own servo rule speed and output limits still apply. With `vtol_autotransition_always = ON` while armed, changing the profile switch is an automatic transition request, **not** an emergency direct switch.
 
 `mixer_switch_trans_timer`
 
@@ -634,7 +762,7 @@ Several transition-related movements can happen during one transition. They are 
 - In FW -> MC it moves the forward motor down, and brings target MC lift power and MC motor stabilisation back over this time.
 - In FW -> MC, if a lift motor exists only in the target MC profile, its real output starts from the current motor output and moves toward the target MC lift output over this time.
 - `INPUT_MIXER_TRANSITION` uses this time when `mixer_vtol_transition_dynamic_mixer = ON`.
-- After a profile switch or direct switch changes a transition-linked servo output, the servo continues from its current output toward the new output over a fresh window of this length.
+- After an automatic tilt/pusher profile switch changes a transition-linked servo output, the servo continues from its current output toward the new output over a fresh window of this length. An authorized direct VTOL switch clears this handoff instead.
 - After a profile switch changes which motors exist in the active mixer, old propulsion outputs that must go to idle are moved toward idle over this time.
 
 Servo mixer `Speed`
@@ -880,7 +1008,7 @@ The resulting sequence is:
 1. The mission starts while the aircraft is in MC.
 2. INAV flies and climbs to WP1 in MC without requesting a transition.
 3. After WP1 is accepted, the mission proceeds to WP2.
-4. When WP2 is accepted, INAV starts MC -> FW and aligns the transition heading toward WP3.
+4. When WP2 is accepted, INAV starts MC -> FW on the actual heading, not the bearing to WP3.
 5. After the target FW profile is reached, the mission continues toward WP3 in FW.
 
 This layout is recommended because the climb and transition are two explicit mission steps. It is easier to verify that the aircraft reached a safe altitude in MC before acceleration begins, and WP3 provides a clear fixed-wing departure direction. WP1 and WP2 may share the same coordinates when no horizontal MC segment is required, but both must use a safe transition altitude.
@@ -912,7 +1040,38 @@ save
 
 In this example, WP1 must be within about `1m` of its requested altitude and the aircraft must be at least `12m` above the navigation altitude reference before MC -> FW can start.
 
-During mission MC -> FW, INAV pauses normal waypoint advancement and does not command the MC position controller to chase an XY point while the forward motor or tilt mechanism builds speed. Altitude control and ANGLE stabilisation remain active, and heading is aligned toward the following waypoint. The transition does not require the aircraft to have zero horizontal speed or to be perfectly level, so WP1 and WP2 should define a clear departure direction and should not require a sharp turn at the start of transition.
+During mission or RTH MC -> FW, INAV holds the actual heading at the start of
+acceleration, with or without weathervaning. ANGLE and altitude control remain
+active. Neither the wind controller nor the next waypoint steers the aircraft
+during this run. XY position control is off. Plan clearance **ahead of the
+aircraft**: if WP3 is 180 degrees behind, the turn starts in FW, not in MC.
+The first mission attempt does not require a stop. Manual transitions, including
+those requested through `vtol_autotransition_always`, retain pilot yaw and the
+separately selected HEADING HOLD behaviour. They do not enter NAV retry.
+
+During automatic MC -> FW acceleration for a mission or RTH, the controller
+checks the motor range needed for roll, pitch and the current FW mixer preview.
+If returning to the departure heading would saturate the mix, it reduces the
+automatic yaw rate request for that control cycle. The heading target stays
+fixed. With enough motor range, heading hold runs normally.
+
+The rate controller keeps its gyro feedback and integrator history, including
+across an interrupted departure. Motor saturation can still occur when braking
+a rotation or when roll and pitch alone need the available range. The limiter
+does not apply during braking, wind alignment, XY release, FW -> MC, manual
+transitions or yaw overrides. Tailsitters and reversible motor configurations
+retain their existing behaviour. There is no new setting.
+
+A waypoint whose configured USER bit requests a different MC/FW platform does not
+anticipate a turn onto the following leg. This prevents the FW FLY_BY/FLY_INTO
+planner from declaring that transition point reached ahead of the normal waypoint
+arrival check. Ordinary same-platform waypoints retain the configured FW turn mode;
+the transition altitude checks and post-transition waypoint advancement still apply.
+If an explicit waypoint jump selects such a point during an existing FLY_INTO
+approach S-turn, the old preliminary arc is released into the normal bank-slewed
+capture of the current leg. Its stale pickup cannot mark the new point reached.
+The normal radius and passed-waypoint checks still apply; this is not a guarantee
+of crossing the exact waypoint coordinates or stopping there during transition.
 
 ### Holding in MC before MC -> FW
 
@@ -935,10 +1094,13 @@ WP1 explicitly requires MC while the hold action is running. WP2 explicitly requ
 
 For MC -> FW mission transition, INAV uses a straight acceleration segment. It does not try to loiter to build airspeed. Normal waypoint advancement is paused until the transition is finished.
 
+To interrupt and reselect WP during a transition, the controller must process at least one RC update with WP off. The first such update counts even while the transition still controls navigation. Reselecting WP follows `nav_wp_mission_restart`. Holding WP throughout an explicit RTH request cannot restart the mission by itself. The usual fallback to RTH still applies when the mission is invalid.
+
 For either direction, a successful transition requested by an ordinary `WAYPOINT` finishes that waypoint and proceeds directly to the next one. This avoids an unwanted return to a point that the aircraft already reached before transition. For example, if MC -> FW starts at a `120m` waypoint and the aircraft temporarily climbs to `127m` or descends to `116m` while accelerating, INAV continues toward the next waypoint instead of commanding a high-speed turn back to the transition point.
 
 - Waypoint acceptance is recorded when the transition starts. At that moment the normal horizontal waypoint test, `nav_wp_enforce_altitude`, and the mission transition minimum altitude must already allow the transition.
 - Once recorded, temporary altitude movement during the transition does not cancel that acceptance. The next waypoint takes responsibility for the following altitude target.
+- The last accepted waypoint finishes the selected mission, even when the transition still displays ALTHOLD. A retry must pass the minimum altitude check again.
 - The waypoint advances after the requested target profile is reached. Motor and servo outputs may still be completing their configured smooth movement.
 - It applies to ordinary `WAYPOINT` actions in both MC -> FW and FW -> MC directions.
 - `HOLD_TIME` and `LAND` actions always keep their requested behavior.
@@ -1003,7 +1165,59 @@ FW -> MC fail action:
 
 Use `FORCE_SWITCH` only when you have tested the airframe carefully. It is intended as a last-resort choice for setups where staying in FW is more dangerous than switching.
 
-`nav_vtol_transition_retry_on_airspeed_timeout = ON` allows one retry after an airspeed timeout. If the retry also fails, the configured fail action is used.
+### MC departure, retry and failsafe
+
+These procedures apply to supported autonomous VTOL pairs, not the manual-only
+tailsitter transition. Switched and failsafe RTH can both fly **MC -> FW -> MC**
+when the profiles permit automated switching and landing is allowed. At HEAD_HOME,
+the outbound switch requires more than three FW loiter radii to the selected Home
+or SafeHome. For example, with a 75 m radius a return from 800 m can use FW;
+one from 200 m stays in MC. A fresh, confirmed MC direction from the RTH climb
+can be aligned before departure. No direction means no wait for wind. Near Home
+the normal FW approach predictor and MC landing capture take over. Neither a
+landing capture nor low-speed protection should send the aircraft back into FW.
+
+`nav_vtol_transition_retry_on_airspeed_timeout = ON` allows **one** further
+attempt after a mission or RTH airspeed timeout while still in MC. A zero
+`mixer_vtol_transition_airspeed_timeout_ms` disables the timeout. A timer-based
+switch is not a timeout. Usable airspeed is required at retry entry and again
+before restarting. The existing switch criteria apply to the second run.
+
+- **Weathervaning OFF:** scan 360 degrees in 20-degree steps, align to the best
+  measured airspeed heading, then retry. The scan and alignment share 45 s.
+- **ON:** brake and settle in MC. Observe compensation without commanding a turn.
+  If there is no direction and sustained saturation meets the release conditions
+  below, briefly release XY once. **Recapture XY and settle before turning**.
+  A confirmed direction permits rate-limited alignment. In calm air a stable
+  aircraft can retry on its actual heading without a scan. Instability interrupts
+  alignment and requires settling again. Final alignment requires actual yaw
+  within 5 degrees and a settled aircraft. The recovery budget is 45 s plus
+  nominal turn time at the allowed rate, capped at 90 s total, not per interruption.
+
+An accepted mode change cancels the previous procedure without its failure
+action. Ignored switch requests do not cancel it. A missed retry or exhausted
+budget uses `nav_vtol_transition_fail_action_mc_to_fw`. RTH fallback in MC
+inhibits further automatic departures for this return, not for the next one.
+Forced RTH does not hand a failed MC departure to an absent pilot via IDLE or
+POSH. It continues in MC unless emergency landing was selected. Failsafe RTH
+can observe wind and align, but **never** initiates experimental XY release.
+
+Before a new acceleration run, both wind recovery and the heading scan check
+the current departure conditions again.
+
+- A mission below `nav_vtol_mission_transition_min_altitude_cm` uses the configured
+  MC → FW failure action. Zero disables this minimum. The controller does not
+  chase the original waypoint to regain altitude.
+- RTH within three FW loiter radii of Home or SafeHome continues in MC. This
+  check also applies after alignment before the first acceleration.
+- During MC departure, loss of heading or altitude, or expiry of the configured
+  position timeout, triggers emergency landing. A brief position dropout
+  delays a retry while navigation waits for a usable estimate.
+
+After an unsuccessful MC → FW procedure, holding the same WP or RTH switch
+does not restart the procedure or cancel the selected IDLE, POSH or emergency
+landing action. A forced RTH also respects the selected emergency landing.
+Releasing the switch and selecting RTH again starts a new request.
 
 ## 4. Adding VTOL stabilisation
 
@@ -1076,6 +1290,10 @@ This is intended to reduce wing-driven surprises during fast MC-mode flight, not
 - Applies when VTOL MC protection is active.
 - The reserve is applied before altitude controller anti-windup bounds, not only as a final output clamp.
 - Hover throttle is kept inside the safe range. If the configured reserve would exclude hover throttle, INAV shrinks the reserve and sets a debug flag.
+
+The safe range describes collective throttle **after** compensation for aircraft tilt, before individual motor attitude corrections. The altitude PID uses the corresponding limits before compensation, so its anti-windup does not request unavailable headroom. A final upper limit also covers attitude changes between navigation updates. Recovery aims toward the protected hover throttle without multiplying that hover target by the tilt compensation again. This does not guarantee recovery from an inverted attitude or a failed motor.
+
+The final guard does not raise low throttle: the landing confirmation probe can still reduce lift below the normal reserve floor. These changes apply only while enabled VTOL MC protection and automatic altitude control own throttle, not to manual throttle, fixed-wing flight or protection OFF. `VTOL_MC_PROTECT` debug channel 3 reports the protected collective command after tilt compensation; later power limiting and per-motor mixing can still change the motor outputs.
 
 Example:
 
@@ -1241,22 +1459,393 @@ Useful debug modes:
 
 - `set debug_mode = VTOL_TRANSITION`: transition phase, transition direction, progress, motor scaling, servo transition progress, and profile-switch smoothing state.
 - `set debug_mode = VTOL_MC_PROTECT`: VTOL MC protection flags, safe throttle min/max, protected throttle, speed, attitude, and command-shaping/settle progress.
+- `set debug_mode = VTOL_WEATHERVANE`: passive candidates with `vtol_weathervane = OFF`, or active controller status with it ON. Selecting a debug mode never enables control.
 - `set debug_mode = LANDING`: normal landing detector path and landing candidate state.
+
+### Weathervaning diagnostics (no automatic yaw control)
+
+Keep `vtol_weathervane = OFF`, select `debug_mode = VTOL_WEATHERVANE` and record Blackbox. No other setting is
+needed. After upgrading from a build predating the `next-10.1` merge, select this
+mode again by name and save: upstream `I2C` occupies its former numeric slot
+in the standalone VTOL branch. In the PL branch, `MARKER_GUIDANCE` moves instead;
+re-select that mode by name when recording PL diagnostics.
+`VTOL_TRANSITION` and `VTOL_MC_PROTECT` keep their existing IDs.
+This observer requires a build with `USE_AUTO_TRANSITION`; it is not
+available on small-flash builds without that feature. Before flight, check task
+load and unchanged outputs on the bench with diagnostics off/on. Hardware timing
+has not been validated by the host tests. This mode does not modify heading targets, motor/servo commands, PID
+integrators, throttle, the wind estimator or virtual airspeed. It does not enable
+weathervaning on ordinary copters. The existing transition, capture and retained
+heading behaviour remains unchanged when `vtol_weathervane = OFF`.
+
+### Experimental active VTOL weathervaning
+
+This is opt-in flight control, **not flight-validated by the unit tests**. Start
+with propellers removed and verify heading ownership, signs and cancellation.
+Only then consider controlled flight testing with a familiar manual bailout.
+Do not enable it for a first tailsitter transition test. The first implementation
+targets a conventional 4+1 (vertical MC thrust) and a tailsitter using INAV's
+standard `tailsitter_orientation_offset`. Unusual wing geometry, hover trim or
+asymmetric propwash can cause persistent tilt unrelated to ambient wind.
+
+```text
+set vtol_weathervane = ON
+set vtol_weathervane_rate = 5
+set vtol_weathervane_deadband = 1
+set debug_mode = VTOL_WEATHERVANE
+save
+```
+
+These are experimental starting defaults, not proven safe values for all
+airframes. `vtol_weathervane` defaults to OFF. The independent parameter group
+does not reset existing mixer, system, PID or navigation settings on upgrade.
+The earlier experimental `vtol_weathervane_gain` setting has been removed. This
+parameter group's version is bumped: upgrading from that experimental layout
+resets only the weathervane settings to their defaults, including OFF.
+
+There are just two tuning settings:
+
+- `vtol_weathervane_rate`: maximum heading-target movement (1-90 deg/s, default 5) for both initial wind alignment and continued assistance, also
+  bounded by `heading_hold_rate_limit`. It does not increase yaw torque or PID gains.
+- `vtol_weathervane_deadband`: minimum **navigation-requested tilt in degrees**,
+  not measured yaw error, actual bank angle or equivalent acceleration. One filtered
+  degree beyond this threshold requests one degree/s of heading-target movement.
+  For example, 3 degrees of filtered roll with a 1-degree deadband requests 2 deg/s
+  on a 4+1, capped by the rate setting. The same tilt threshold avoids ambiguous
+  tailsitter side changes caused by small lateral corrections.
+
+Use `vtol_weathervane = OFF` to disable the active policy and restore passive
+diagnostics. No `vtol_weathervane_min_accel_cm_s2` setting is used.
+
+The controller works in POSH, RTH (Home or SafeHome), and waypoint missions,
+including MC-only missions without a previous FW flight or a wind estimate.
+It requires the same MC/FW profile pairing used to recognize VTOL MC protection;
+it is independent of whether that protection is enabled. Ordinary single-profile
+copters, FW flight, ANGLE alone, ACRO and cruise/course hold are excluded.
+
+**ANGLE with ALTHOLD:** there is no automatic XY hold. At low speed with
+centred sticks only a corroborated change of velocity can steer yaw, never
+the pilot's roll/pitch command. Constant drift alone is insufficient. Roll or
+pitch input suspends assistance until fresh confirmation. Yaw input cancels
+it for this mode session. Explicit HEADING HOLD takes priority. Moving the
+altitude stick does not itself cancel the observer. No assistance is applied
+in the altitude-only mode displayed during an actual mixer transition.
+
+The tilt follower on a 4+1 or tiltrotor uses navigation roll compensation to reduce
+sideways lean. A purely longitudinal load is invisible to this follower alone.
+For a tailsitter, physical nose is MC Z and wing
+plane is MC Y-Z. Pitch compensation drives yaw to reduce wing-normal lean; the
+sign of significant roll selects the nearer side. Around zero roll the previous
+side is retained; with no prior side, right-side flow is the deterministic tie
+choice. This aims to let airflow pass approximately **in the wing plane**. It is
+not a compass bearing measurement, and does not rotate the aligned MC frame again.
+
+When available, the existing FW wind snapshot seeds the post-transition direction.
+STOP keeps its original heading and ALIGN remains owned by the existing capture
+controller. With active weathervaning enabled, that wind alignment also uses the
+configured slew cap and the tailsitter wing-plane geometry. On handoff its last
+heading command is preserved, but braking/capture tilt is cleared. Transition and
+output recovery also clear the tilt filter. Weathervaning neither switches profiles
+nor completes/skips a WP.
+
+Without capture, the controller starts at actual heading. Limited navigation
+roll/pitch demands pass through a causal 500 ms PT1 filter. Entering the deadband
+stops that axis immediately; reversal clears its old filter sign and builds the
+new response smoothly. This follower can respond to navigation maneuvers, not only wind.
+
+**Local direction.** At low speed, subtract measured horizontal acceleration
+from the acceleration implied by actual tilt and vertical acceleration. Compare
+the result in North/East axes against the change in INS velocity over the same
+500 ms window. These estimates share sensors; agreement does not prove wind.
+Require two consistent windows, horizontal speed at most 1.5 m/s, demand at
+most 1 m/s, low acceleration and agreement within 20 degrees. Reject weak
+compensation (below the tilt deadband equivalent or 35 cm/s^2). Hover trim,
+propwash and asymmetric drag can still bias this direction.
+
+STOP only observes. At the existing STOP to ALIGN boundary the MC direction
+can fill in a missing FW snapshot or refine one within 20 degrees. A conflicting
+FW snapshot wins at this boundary. Do not start a new vector turn in LAND or
+emergency landing. In ordinary low-speed MC navigation a confirmed large change can
+replace the follower rate, never add to it. The selected bearing is held across
+north and 180-degree ties while supported. This includes MC-only POSH, RTH
+and missions. It does not force a stop or estimate wind from fast cruise.
+
+**Experimental XY release.** Enabling this feature permits one brief release
+per post-transition RTH or mission STOP without a wind target, during a wind
+retry STOP after the mixer has returned to MC, or per stationary
+mission hold, including MC-only missions. Require motor mix saturation AND yaw
+error over 15 degrees for a continuous second at horizontal speed at most 1 m/s,
+VTOL NAV protection, trusted navigation and GPS. Time alone never triggers release.
+
+For a mission hold, the wind controller must own yaw. Remain inside `nav_wp_radius`
+with speed demand at most 1 m/s and satisfy any enforced WP altitude. Only timed
+holds with more than 1 s remaining and final holds at a WP or HOLD_TIME qualify.
+Do not pause the mission clock or rearm relief when the last timed hold becomes
+the final hold. Flying a leg, crossing a WP or waiting only for altitude does not qualify.
+
+Use reliable AGL above both 5 m and `nav_land_slowdown_minalt` when available.
+A low range return vetoes release even before AGL converges. A failed configured
+rangefinder also blocks release. Without a rangefinder, or without reliable AGL
+(e.g. beyond sensor range), require valid height above Home exceeding both 20 m
+and `nav_land_slowdown_maxalt`, with no GPS/estimator altitude mismatch flag.
+A source change restarts confirmation or ends an active release.
+**Height above Home is not terrain clearance.** Do not enable this on routes
+where rising ground, obstacles or insufficient lateral space make drift unsafe.
+
+The XY controller resets on entry and stops integrating. Its tilt demand ramps
+to level in 250 ms. Altitude control and the held heading remain active. Do not use
+drift course as a compass or turn while freely drifting. Return to ordinary
+braking after at most 1 s, 1 m measured displacement, 1.5 m/s horizontal speed,
+1 m/s vertical speed, recovered heading or loss of eligibility, whichever comes
+first. These are **exit thresholds, not bounds on total travel**. Allow clearance
+for sensing delay and braking. Re-settle before ALIGN; never move Home or a WP.
+During a capture or retry release, two consistent 250 ms windows after the
+level ramp compare the change in velocity against the tilt-compensated IMU
+residual. A candidate can bridge up to 2 s of recapture. A new stationary
+observation takes priority. This measures a disturbance, not absolute wind.
+No release in normal POSH, LAND, failsafe, geozone-enabled
+flight, terrain follow, during pilot takeover, transition, Z protection or
+route recovery. Attitude bailout including its entry condition takes priority.
+
+Further target advance cannot increase heading lead beyond 15 degrees. If an
+external yaw deflection creates a larger existing error, movement that reduces
+it remains allowed; the target is not snapped back. **Total rotation is not limited
+to 15 degrees**.
+An update gap over 250 ms clears the filter, preventing integration of stale tilt.
+
+Ownership and interruptions:
+
+- WP arrival, HOLD_TIME, NEXT, JUMP and final mission hold retain the same owner.
+  Position targets, acceptance radius, altitude and waypoint progression are unchanged.
+- Accepted yaw input cancels weathervaning for the whole current navigation
+  procedure. Releasing the stick does not revive it. Only an actual exit/change
+  of procedure resets cancellation; an ignored mode-switch request does not.
+- Accepted XY input suspends control and reacquires from actual yaw with a cleared
+  tilt filter on release, once navigation estimates are valid again. Neither
+  partial sensor recovery nor attitude recovery restores the pre-intervention
+  heading after ownership was released. Altitude-only input does not cancel XY/yaw ownership.
+- Mission SET_HEAD/SET_POI and route-facing safety recovery take priority and cancel
+  weathervaning for the remaining procedure, even if SET_HEAD is later cleared.
+- Attitude recovery does not accumulate a wind turn. If weathervaning already
+  owned heading, it follows actual yaw (zero lead); an existing capture controller
+  retains priority. Temporary navigation-estimate loss holds the last heading rather
+  than exposing a different mission bearing. Invalid heading defers to normal NAV.
+- Transition/output recovery suspends the controller and clears filtered tilt.
+  Accepted yaw cancellation survives internal abort/retry or profile changes while
+  the navigation procedure remains the same. Actual manual abort/exiting NAV clears
+  the whole session. Re-entering RTH in MC starts from current yaw, not an old target.
+- Emergency/forced landing, disarm and detected touchdown clear ownership. Failsafe
+  RTH uses the ordinary RTH policy; stale RX values are not accepted pilot input.
+
+In this PL branch, marker heading is applied before active weathervaning checks
+ownership. While the marker owns XY but yaw is still pending, suspend wind turns,
+discard wind samples and keep any previously held heading. Neither marker XY nor
+marker yaw ownership permits XY relief. An actually applied PL heading cancels weathervaning for the remainder
+of the current navigation procedure. Tag loss, fallback, reacquisition and a
+temporary release of PL do not revive the old wind turn. PL retains its existing
+heading-hold and fresh-packet rules, including after pilot yaw or recovery.
+Manual mixer transitions and post-switch output recovery block PL XY/heading even
+without a NAV transition state; a new pose is required after the last block ends.
+Unconfirmed poses and CONTAINMENT mode do not claim heading and do not by
+themselves cancel weathervaning. VTOL guidance recovery blocks wind turns even
+before the first accepted marker. Actual mode exit resets both sessions; re-entry
+starts from current heading, and PL must meet its normal acquisition rules again.
+The MARKER_GUIDANCE debug layout is unchanged; VTOL_WEATHERVANE remains a separate
+debug selection. No new PL setting is required for this arbitration.
+
+With `vtol_weathervane = ON`, `VTOL_WEATHERVANE` debug fields are:
+
+| Field | Meaning |
+| --- | --- |
+| `debug[0]` | Status in bits 0..3: 0 inactive, 1 observing, 2 hold, 3 turning, 4 cancelled, 5 recovery, 6 local vector. Bit 4 tailsitter, bit 5 heading owned, bit 6 transition/output recovery, bit 7 capture, bit 8 mixer saturation, bit 9 vector ready, bit 10 XY released, bit 11 release pending. |
+| `debug[1..2]` | Navigation roll/pitch demands, decidegrees. |
+| `debug[3]` | Slewed heading command, decidegrees. |
+| `debug[4]` | Applied heading-target rate, degrees/s times 100. Zero when capture, pilot, recovery or the lead limit prevents movement. |
+| `debug[5..6]` | Filtered navigation roll/pitch demands, decidegrees. |
+| `debug[7]` | When bit 9 is set: signed local compensation bearing in decidegrees. Otherwise tailsitter side: 0 unselected, +1 right, -1 left. |
+
+During pending or active release, bit 12 of `debug[0]` selects the height
+source (1 = Home-relative, 0 = AGL). Mixer saturation in bit 8 alone does not trigger a release. These
+active fields differ from the earlier experimental residual-controller layout.
+With the feature OFF, the original passive debug layout below is unchanged.
+
+### Passive observer details
+
+The calculation observes the MC navigation roll/pitch demands, rather than
+assuming every measured lean is wind. Like the feedback principle described in
+[ArduPilot's weathervaning documentation](https://ardupilot.org/plane/docs/quadplane-weathervaning.html),
+it proposes turning into the compensating navigation lean; it does not first
+identify an absolute wind bearing. This is not a port of ArduPilot's controller:
+INAV ownership, horizontal-motion screening, rate cap and time-based filtering
+remain specific to this diagnostic.
+
+It requires trusted position, horizontal velocity, altitude and heading, an armed
+VTOL MC profile, and POSH/RTH/WP XY and altitude control. Both measured and demanded
+horizontal speeds must be at or below `nav_mc_braking_disengage_speed` (75 cm/s
+when zero or without braking support). This coarse translation/braking screen
+does not distinguish slow position corrections from wind. There is no gyro-rate,
+tilt-tracking, vertical-speed or small-tilt calmness requirement: those would
+suppress the candidate while the aircraft is compensating for wind. Explicit
+attitude recovery remains a blocker.
+
+Transition mixing and pending output handoff/recovery (also after abort),
+stop/capture/alignment, attitude recovery, explicit mission
+SET_HEAD/SET_POI and retained-heading recovery's follow-target policy block the
+candidate. Detected touchdown and forced landing block it too, but ordinary
+RTH pre-landing loiter and descent do not. Landing-settle waiting and soft altitude
+hold alone are not treated as XY capture; the underlying protections are unchanged.
+Accepted XY stick adjustments restart
+activation. Altitude-only stick adjustments do not block the candidate while XY
+navigation retains control. Accepted yaw input
+cancels it until the actual navigation owner changes or navigation/MC mode exits;
+releasing yaw does not restart it. Ignored mode-switch requests do not reset it.
+Failsafe ignores stale stick values, as navigation normally does. Disarm and
+changing debug mode clear the diagnostic state.
+
+The diagnostic uses a 1-degree tilt deadband and unity gain (1 deg/s per degree
+outside it), capped by `heading_hold_rate_limit`. It computes both hypothetical
+nose and side yaw rates without selecting either for flight. Only the nose rate
+is currently recorded in debug fields; the side fields were replaced by the
+independent force observation described below. Side selection is
+ambiguous near zero roll demand and its raw candidate is zero there. Neither
+candidate is an absolute wind bearing. Positive rates mean increasing compass
+heading (clockwise viewed from above), not a direct RC/PID yaw command. Trim, asymmetric thrust, navigation error
+and acceleration can resemble wind; tailsitter axis/sign interpretation still
+needs validation in logs. Do not tune a flight controller from these rates alone.
+
+A time-based PT1 filter has a 1-second time constant. Filtered candidates are
+published after a 2-second activation delay with the context/motion gates met,
+not after two seconds of calm attitude. Each blocker or an update gap over 250 ms
+clears the filter and activation timer. The first valid sample after a reset
+does not credit the preceding interval. A zero raw candidate or a direction
+reversal clears that axis's previous filter value, avoiding a stale opposite-sign
+diagnostic after the desired lean changes. No additional gyro filter is applied.
+The previous settle timer, gyro interruption budget and calmness gates have been
+removed, not layered underneath this observer. These fixed diagnostic assumptions
+introduce no new persistent parameters and must be reviewed before active use.
+
+An additional observer records aligned IMU body-Y specific force in cm/s^2,
+before earth-frame rotation or gravity subtraction. It uses the existing
+accelerometer filtering plus a diagnostic-only 500 ms PT1 time constant. It is
+not a wind bearing, wind speed or yaw-rate command. Positive body Y corresponds
+to the positive-roll compensation direction in the checked 4+1 logs; this is not
+a validated yaw policy for tailsitters or tilted/canted thrust axes. Board
+alignment must be correct, and asymmetric thrust, own-motion drag, rotation and
+vibration can also produce this signal. The observer does not compensate these
+effects or subtract a learned offset.
+
+Force agreement is NOT an eligibility gate and force is never added to the tilt
+candidate. Missing/not-ready/calibrating or clipped acceleration, nonfinite
+components, or body-Y magnitude above 32767 cm/s^2 invalidate only this observation.
+The magnitude bound protects the diagnostic representation, not wind quality.
+Invalid force clears its own filter; reacquisition starts from the new sample.
+All existing context/motion blockers and update gaps clear both observers.
+During the 2-second activation delay, force is recorded but the filtered yaw
+candidate remains suppressed. Force filtering retains normal lag across zero;
+unlike the hypothetical yaw command, its history is not erased on a sign reversal.
+It uses the IMU's available readiness checks, not a new sensor freshness monitor;
+finite values or an unflagged stuck sensor are not proof of a trustworthy wind
+measurement. With marker guidance compiled in, the live PL heading target also
+blocks the candidate, including retained heading during tag loss and recovery.
+The diagnostic queries ownership without applying an override or modifying PL state.
+
+| Channel | Meaning |
+| --- | --- |
+| `debug[0]` | Blocker/status bitmask below; bits 12..22 are observation status, NOT extra eligibility gates |
+| `debug[1]` | Navigation roll demand, 0.1 degree (may be stale outside XY control) |
+| `debug[2]` | Navigation pitch demand, 0.1 degree (may be stale outside XY control) |
+| `debug[3]` | Raw hypothetical nose yaw rate, 0.01 deg/s |
+| `debug[4]` | Filtered/activated nose yaw rate, 0.01 deg/s |
+| `debug[5]` | Body-Y specific force before the extra diagnostic PT1, cm/s^2; zero if unavailable |
+| `debug[6]` | Body-Y specific force after the 500 ms PT1, cm/s^2; zero if unavailable |
+| `debug[7]` | Continuous eligible-context time, ms, capped at 2000; NOT a calmness score |
+
+Blocker bits: `0` ineligible context/disarmed/not VTOL MC; `1` transition;
+`2` capture; `3` recovery; `4` explicit heading owner; `5` touchdown/forced landing;
+`6` pilot adjustment or latched yaw cancellation; `7` untrusted/nonfinite input
+or invalid diagnostic limits; `8` measured/demanded horizontal motion; `9` reserved
+(old tilt/tracking/rate gate removed); `10` activation delay; `11` update gap.
+Observation status bits (zero-based):
+
+| Bit | Meaning |
+| --- | --- |
+| `12` | Force observation unavailable, including suppression by context/motion blockers |
+| `13` | Current FW wind-estimator snapshot is qualified and horizontal components are finite |
+| `14` | IMU not ready or accelerometer calibration incomplete |
+| `15` | Accelerometer clipping flagged by the existing sensor path |
+| `16` | At least one aligned accelerometer component is nonfinite |
+| `17` | Finite body-Y force exceeds the diagnostic representation bound |
+| `18` | RTH transition capture is non-idle |
+| `19` | Mission transition capture is active |
+| `20` | VTOL protection position capture is active |
+| `21` | Wind estimator is compiled into this build |
+| `22` | PL applied the current cycle's heading target (also sets the existing heading-owner blocker, bit 4) |
+
+These statuses are recomputed each update, not latched. Multiple capture sources
+or sensor faults may coexist; all are recorded. They are composed separately from
+the observer's blockers and never add gates to the tilt candidate or flight control.
+Use `(debug[0] & 0x0FFF) == 0` for tilt-candidate eligibility, not `debug[0] == 0`.
+For example, bit 12 plus capture bits without sensor fault bits means that a
+context blocker suppressed the observation, not that the accelerometer failed.
+A valid zero force has bit 12 clear.
+
+Wind validity uses `getEstimatedWindSnapshot()`: the existing estimator validity,
+a real GPS fix and valid horizontal/vertical GPS velocity, excluding estimated
+GPS fixes. There is no new age limit. Bit 13 refers to the current estimator
+snapshot, not to the heading frozen before a previous transition. It does not
+prove accuracy or a strong enough vector to select a heading; a valid zero vector
+can have it set. Bit 21 clear means no estimator; bit 21 set with bit 13 clear
+means no qualified finite snapshot. Blackbox `wind[]` is recorded separately in
+slow frames, so its sampling time need not exactly match this status.
+The meaning of channels 5/6 differs from earlier experimental WEATHERVANE builds;
+do not decode them as side yaw rates. No Blackbox field count or MSP format changes.
+Raw rates are zero under blockers other than activation delay.
+Standard Blackbox attitude, gyro and navigation velocity
+fields provide the complementary inputs.
+
+A favourable candidate sign in an old log does not prove that applying it would
+stabilize the aircraft: yaw changes the subsequent roll/pitch demands, motor
+authority and trajectory. Historical logs without capture/recovery/ownership
+flags can only support an observable-state replay, not an exact reproduction of
+eligibility. Persistent trim, navigation corrections and low-speed acceleration
+can still produce a misleading candidate. Do not interpret an eligible status as
+verified wind direction or a flight-ready recovery command.
+
+PL integration reads `markerGuidanceOwnsHeading()` after the marker update and
+navigation controllers. The applied-heading flag is cleared/recomputed in that
+same cycle, not retained as a stale indication. The diagnostic does not call
+`markerGuidanceGetHeadingTarget()`: that query can expire target confirmation
+during prelanding. Tag loss does not release the
+diagnostic heading-owner block while PL retains its heading. Recovery/capture
+and pilot cancellation retain their existing priority. The PL guidance-recovery
+signal, including landing recovery before first acquisition, also blocks the
+observer without treating ordinary landing-settle waiting as recovery.
+A real mode exit, disarm,
+failsafe or PL disable is evaluated by the existing PL ownership rules; no old
+marker target is restored by this observer. Marker packets alone, containment
+mode and a released heading do not falsely claim heading ownership. PL control
+and its target-loss/reacquisition behaviour are unchanged.
+
+`MARKER_GUIDANCE` retains its existing numeric debug ID in the PL branch;
+`VTOL_WEATHERVANE` is appended after it. When moving firmware between the VTOL-only
+and PL branches, select `debug_mode` by name again rather than relying on its
+stored numeric ID. These remain separate debug modes; the diagnostic does not
+replace or overwrite `MARKER_GUIDANCE` fields while that mode is selected.
 
 `VTOL_TRANSITION` debug channels:
 
-- `debug[0]`: transition phase (`0=IDLE`, `1=TRANSITION_INITIALIZE`, `2=TRANSITIONING`, `3=after-switch smoothing`).
+- `debug[0]`: transition phase (`0=IDLE`, `1=TRANSITION_INITIALIZE`, `2=TRANSITIONING`, `3=after-switch smoothing`, `4=tailsitter MC capture`).
 - `debug[1]`: active transition request, with direction packed in bits `8..15` and wait reason packed in bits `16..23`.
   - wait reason `0`: none.
   - wait reason `1`: FW -> MC is close to the MC speed threshold, but is still waiting.
   - wait reason `2`: no usable transition airspeed source is available, so timer-based completion is being used.
   - wait reason `3`: FW -> MC is waiting because the usable airspeed source is still clearly above `vtol_transition_to_mc_max_airspeed_cm_s`.
-- `debug[2]`: packed flags. Important bits include direction, controller active, transition input active, airspeed path active, profile switch done, abort state, current/next profile index, mission active, failsafe active, direct profile switch active, target preview mode, after-switch smoothing active, and legacy manual session active.
+- `debug[2]`: packed flags. Important bits include direction, controller active, transition input active, airspeed path active, profile switch done, abort state, current/next profile index, mission active, failsafe active, direct profile switch active, target preview mode, after-switch smoothing active, and legacy manual session active. Bit `31` indicates tailsitter authority recovery after abort or reversal into a source profile with dynamic scaling OFF.
 - `debug[3]`: main transition progress x1000 (`0..1000`).
 - `debug[4]`: pusher/forward motor scale x1000 (`0..1000`).
 - `debug[5]`: lift motor scale x1000 (`0..1000`).
-- `debug[6]`: while transition is active, packed MC/FW stabilisation scales. Low 16 bits are MC stabilisation scale x1000, high 16 bits are FW control scale x1000. When the transition controller is idle, this becomes servo diagnostic slot 0.
-- `debug[7]`: while transition is active, packed progress values. Bits `0..9` are airspeed-linked scaling progress, bits `10..19` are motor ramp progress, and bits `20..29` are after-switch smoothing progress. When the transition controller is idle, this becomes servo diagnostic slot 1.
+- `debug[6]`: while transition or tailsitter authority recovery is active, packed MC/FW stabilisation scales. Low 16 bits are MC stabilisation scale x1000, high 16 bits are FW control scale x1000. When the transition controller is idle and `debug[2]` bit `31` is clear, this becomes servo diagnostic slot 0.
+- `debug[7]`: while transition or tailsitter authority recovery is active, packed progress values. Bits `0..9` are airspeed-linked scaling progress, bits `10..19` are motor ramp progress, and bits `20..29` are after-switch smoothing progress. When the transition controller is idle and `debug[2]` bit `31` is clear, this becomes servo diagnostic slot 1.
 
 When dynamic scaling and airspeed are used, `debug[3]` is the immediate raw progress and the low 10 bits of `debug[7]` are the confirmed progress actually used for airspeed-linked scaling. A short pitot step can therefore appear in `debug[3]` without moving lift or authority in `debug[5]`/`debug[6]`. A real sustained airspeed decrease can move the confirmed progress back after the confirmation window.
 
@@ -1274,7 +1863,7 @@ Decode `debug[6]` or `debug[7]` in idle state as:
 
 `VTOL_MC_PROTECT` debug channels:
 
-- `debug[0]`: flags bitmask. Bits show protection configured, VTOL MC detected, NAV protection active, ANGLE/HORIZON protection active, NAV capture active, landing settle active, bailout active, throttle reserve shrunk, soft altitude capture active, roll/pitch/yaw command shaped, and velocity fallback used.
+- `debug[0]`: flags bitmask. Bits show protection configured, VTOL MC detected, NAV protection active, ANGLE/HORIZON protection active, NAV capture active, landing settle active, bailout active, throttle reserve shrunk, soft altitude capture active, roll/pitch/yaw command shaped, velocity fallback used, marker guidance paused for attitude recovery, and RTH yaw blocked (bit 12).
 - `debug[1]`: safe throttle minimum.
 - `debug[2]`: safe throttle maximum.
 - `debug[3]`: protected throttle.
@@ -1282,6 +1871,8 @@ Decode `debug[6]` or `debug[7]` in idle state as:
 - `debug[5]`: vertical speed [cm/s].
 - `debug[6]`: max absolute roll/pitch attitude [deci-degrees].
 - `debug[7]`: capture/landing/bailout settle elapsed time [ms], or command scale x1000 when command shaping is active, otherwise `1000`.
+
+During VTOL MC RTH before landing, INAV reports `RTH YAW BLOCKED` if the aircraft makes less than 5 degrees of progress toward a stable requested landing heading over 2 seconds while the heading error remains at least 15 degrees. A changed heading target restarts the observation. This does not force a landing or a mode change: the existing heading and landing-settle checks continue to prevent descent. Only when the aircraft is already settled over the landing point and yaw remains blocked does the horizontal velocity controller stop growing its stored correction; it can still reduce that correction naturally, and normal wind compensation resumes when yaw starts responding or the aircraft drifts outside the landing capture area. This warning is available on INAV OSD and in `VTOL_MC_PROTECT` bit 12; it is not yet a separate polled MSP status for a Remote application.
 
 OSD system messages:
 
@@ -1300,7 +1891,7 @@ Typical messages include:
 
 For display only, `MC SPEED HIGH` means the usable airspeed value is more than about `1 m/s` above the MC switch threshold. Inside that final `1 m/s` band, INAV shows `WAIT MC SPEED` until the actual threshold is reached. The real profile-switch condition remains `airspeed <= vtol_transition_to_mc_max_airspeed_cm_s`.
 - `VTOL RETRY SCAN`: mission/RTH MC -> FW timed out on airspeed and INAV is scanning headings for a better airspeed direction.
-- `VTOL RETRY ALIGN`: INAV is turning to the best heading found by the retry scan before trying again.
+- `VTOL RETRY ALIGN`: best-heading alignment after a scan, or wind retry recovery including braking and settling.
 - `VTOL FINISHING SWITCH`: the target profile is already active and old propulsion output is being moved to its safe final value.
 - `VTOL AIRSPEED TIMEOUT`: the requested pitot airspeed was not reached before `mixer_vtol_transition_airspeed_timeout_ms`.
 - `VTOL TRANSITION ABORTED`: the transition was cancelled before the profile switch.
@@ -1409,7 +2000,7 @@ Forward motor power increase, transition servo movement, and airspeed-linked con
 For MC->FW, forward motor power uses `mixer_vtol_transition_scale_ramp_time_ms`; if this is `0`, the motor goes to full power immediately.
 For FW->MC, the same timer ramps the forward motor down to idle while lift power and MC stabilisation rise back from their configured minimums; if this is `0`, those changes happen immediately.
 For `INPUT_MIXER_TRANSITION`, the same timer is used only when `mixer_vtol_transition_dynamic_mixer = ON`. With dynamic mixer OFF, source 38 keeps the older fixed transition endpoint behavior.
-If a profile switch or direct switch affects servos that use transition-linked inputs, INAV captures the current servo output and moves from that captured output toward the new profile output using a fresh `mixer_vtol_transition_scale_ramp_time_ms` window.
+If an automatic tilt/pusher profile switch affects servos that use transition-linked inputs, INAV captures the current servo output and moves from that captured output toward the new profile output using a fresh `mixer_vtol_transition_scale_ramp_time_ms` window. A true direct VTOL switch clears this handoff; tailsitter auto-transition does not blend servo outputs across the two reference frames.
 This timer does not decide when the transition completes.
 In MC->FW, lift power reduction, MC stabilisation reduction, and FW control increase still prefer airspeed-based transition progress whenever a usable airspeed source is available.
 In FW->MC, FW control reduction still prefers airspeed-based transition progress, while forward motor removal, lift power return, and MC motor stabilisation return use the time-based motor ramp.

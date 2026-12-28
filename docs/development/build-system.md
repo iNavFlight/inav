@@ -3,6 +3,22 @@
 Reference for INAV's CMake build types, compiler flags, output artifacts,
 and why full multi-target builds use a lot of disk space.
 
+## VTOL navigation integration tests
+
+On Linux, build the additional SITL test executable with linker wrapping and
+array bounds checks. Each CTest case starts a separate process, supplies
+clock and sensor inputs and runs the navigation, mixer and controller code.
+
+```sh
+cmake -S . -B build/vtol-tests -DSITL=ON -DVTOL_INTEGRATION_TESTS=ON -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/vtol-tests --target vtol_navigation_test.elf -j4
+ctest --test-dir build/vtol-tests --output-on-failure
+```
+
+The scenarios check control decisions, heading targets, XY commands, release
+and recapture, mission completion and failure handling. They do not model
+airframe dynamics or motor response.
+
 ## CMAKE_BUILD_TYPE Options
 
 INAV supports three build types, defined in `cmake/arm-none-eabi.cmake`:

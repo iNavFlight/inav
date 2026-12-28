@@ -148,6 +148,9 @@ uint16_t setDesiredThrottle(uint16_t throttle, bool allowMotorStop);
 uint8_t getMotorCount(void);
 float getMotorMixRange(void);
 bool mixerIsOutputSaturated(void);
+#ifdef USE_AUTO_TRANSITION
+int16_t mixerGetVtolYawLimit(int16_t yawDemand);
+#endif
 motorStatus_e getMotorStatus(void);
 
 void writeAllMotors(int16_t mc);
