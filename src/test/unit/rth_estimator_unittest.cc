@@ -302,3 +302,14 @@ TEST_F(RthEstimatorTest, CruiseThrottleBelowIdleCostedAtCruisePower) {
     EXPECT_TRUE(std::isfinite(t1));
     EXPECT_NEAR(t1, expectedTime(100, climbVs(), 100.0), 2.0);
 }
+
+// ---- 6. Climb ground distance exceeding the distance home --------------------
+// Climb first OFF, 100 m from home, 12 m/s wind: tailwind on the climb, headwind
+// home. Only the climb is costed; the remaining distance must not go negative.
+TEST_F(RthEstimatorTest, ClimbPastHomeAddsNoNegativeCruiseEnergy) {
+    GPS_distanceToHome = 100;
+    GPS_directionToHome = 180;
+    s_windHoriz_cms = 1200;
+    double eClimb = powerAtThrottle(1600) * (100.0 / climbVs()) / 3600.0;
+    EXPECT_NEAR(time(100), (100.0 - eClimb) * 36.0, 2.0);
+}

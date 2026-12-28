@@ -151,7 +151,7 @@ static float estimateRTHDistanceAndHeadingAfterAltitudeChange(float altitudeChan
         return calc_length_pythagorean_2D(triangleAltitude, triangleAltitudeToReturnStart);
     } else {
         *heading = GPS_directionToHome;
-        return GPS_distanceToHome - estimatedAltitudeChangeGroundDistance;
+        return MAX(0, GPS_distanceToHome - estimatedAltitudeChangeGroundDistance);
     }
 }
 
