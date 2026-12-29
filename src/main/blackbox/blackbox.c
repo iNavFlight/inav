@@ -228,7 +228,9 @@ static struct blackboxSDCardAccessStatus_s {
  */
 bool requestToSdCardAccess(void)
 {
-    if(blackboxConfig()->device != BLACKBOX_DEVICE_SDCARD || !canUseBlackboxWithCurrentConfiguration()){
+    //a full device stops the log for good and processBlackbox() no longer calls
+    //blackboxUpdate(), the only place that grants the card, so the card is free
+    if(blackboxConfig()->device != BLACKBOX_DEVICE_SDCARD || !canUseBlackboxWithCurrentConfiguration() || isBlackboxDeviceFull()){
         return true;
     }
 
@@ -815,7 +817,7 @@ static bool testBlackboxConditionUncached(FlightLogFieldCondition condition)
         return feature(FEATURE_VBAT);
 
     case FLIGHT_LOG_FIELD_CONDITION_AMPERAGE:
-        return feature(FEATURE_CURRENT_METER) && batteryMetersConfig()->current.type == CURRENT_SENSOR_ADC;
+        return isAmperageConfigured();
 
     case FLIGHT_LOG_FIELD_CONDITION_SURFACE:
 #ifdef USE_RANGEFINDER
@@ -940,8 +942,11 @@ static void blackboxSetState(BlackboxState newState)
     blackboxState = newState;
 
 #ifdef USE_DUAL_GYRO
-    // The second gyro is read only for the log, so only while there is one
-    gyroSetSecondaryLogging(newState > BLACKBOX_STATE_STOPPED);
+    // The second gyro is read only for the log, so only while frames are being written.
+    // Every other state above STOPPED, the headers, a log paused from the switch, and
+    // the shutdown, writes no main frame, so a reading taken there goes nowhere and the
+    // transaction on the bus is spent for nothing
+    gyroSetSecondaryLogging(newState == BLACKBOX_STATE_RUNNING);
 #endif
 }
 
@@ -1201,7 +1206,8 @@ static void writeInterframe(void)
      */
     blackboxWriteSignedVB((int32_t) (blackboxHistory[0]->time - 2 * blackboxHistory[1]->time + blackboxHistory[2]->time));
 
-    int32_t deltas[8];
+    // Up to 9 optional fields below: vbat, amperage, mag x3, baro, pitot, surface, rssi
+    int32_t deltas[9];
     arraySubInt32(deltas, blackboxCurrent->axisPID_Setpoint, blackboxLast->axisPID_Setpoint, XYZ_AXIS_COUNT);
     blackboxWriteSignedVBArray(deltas, XYZ_AXIS_COUNT);
 
@@ -2094,7 +2100,7 @@ static bool blackboxWriteSysinfo(void)
         BLACKBOX_PRINT_HEADER_LINE("thr_mid", "%d",                         currentControlProfile->throttle.rcMid8);
         BLACKBOX_PRINT_HEADER_LINE("thr_expo", "%d",                        currentControlProfile->throttle.rcExpo8);
         BLACKBOX_PRINT_HEADER_LINE("tpa_rate", "%d",                        currentControlProfile->throttle.dynPID);
-        BLACKBOX_PRINT_HEADER_LINE("tpa_breakpoint", "%d",                  currentControlProfile->throttle.pa_breakpoint);
+        BLACKBOX_PRINT_HEADER_LINE("tpa_breakpoint", "%d",                  currentControlProfile->throttle.tpa_breakpoint);
         BLACKBOX_PRINT_HEADER_LINE("rates", "%d,%d,%d",                     currentControlProfile->stabilized.rates[ROLL],
                                                                             currentControlProfile->stabilized.rates[PITCH],
                                                                             currentControlProfile->stabilized.rates[YAW]);

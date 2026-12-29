@@ -220,6 +220,30 @@ int getServoCount(void)
     }
 }
 
+bool servoMixerInputSupported(int inputSource)
+{
+#ifndef USE_34CHANNELS
+    // servoMixer() fills these inputs only on 34-channel targets
+    if (inputSource >= INPUT_RC_CH19 && inputSource <= INPUT_RC_CH34) {
+        return false;
+    }
+#endif
+    return inputSource >= 0 && inputSource < INPUT_SOURCE_COUNT;
+}
+
+bool servoMixerRulesValid(void)
+{
+    for (int profile = 0; profile < MAX_MIXER_PROFILE_COUNT; profile++) {
+        const servoMixer_t *rules = mixerServoMixersByIndex(profile);
+        for (int i = 0; i < MAX_SERVO_RULES && rules[i].rate != 0; i++) {
+            if (!servoMixerInputSupported(rules[i].inputSource)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 void loadCustomServoMixer(void)
 {
 
@@ -232,10 +256,10 @@ void loadCustomServoMixer(void)
     // target-profile response.
     if (carryOverServoSpeedLimitsOnNextLoad) {
         for (int i = 0; i < servoRuleCount; i++) {
-            if(currentServoMixer[i].inputSource == INPUT_MIXER_SWITCH_HELPER || movefilterCount >= MAX_SERVO_RULES_SWITCH_CARRY) {
-                //will not carry over INPUT_MIXER_SWITCH_HELPER rules
+            if (movefilterCount >= MAX_SERVO_RULES_SWITCH_CARRY) {
                 break;
             }
+            // carry helper rules too, they still hold the decaying output of an earlier switch
             if(currentServoMixer[i].speed != 0 && fabsf(servoSpeedLimitFilter[i].state) > 0.01f) {
                 servoMixerSwitchHelper[movefilterCount].targetChannel = currentServoMixer[i].targetChannel;
                 servoMixerSwitchHelper[movefilterCount].speed = currentServoMixer[i].speed;
@@ -255,6 +279,10 @@ void loadCustomServoMixer(void)
         // check if done
         if (customServoMixers(i)->rate == 0){
             break;
+        }
+        // Arming is blocked while such a rule exists; see servoMixerRulesValid()
+        if (!servoMixerInputSupported(customServoMixers(i)->inputSource)) {
+            continue;
         }
         currentServoMixer[servoRuleCount] = *customServoMixers(i);
         servoSpeedLimitFilter[servoRuleCount].state = 0;

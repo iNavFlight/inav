@@ -217,6 +217,7 @@ void geozoneReset(int8_t idx);
 void geozoneResetVertices(int8_t zoneId, int16_t idx);
 void geozoneUpdate(timeUs_t curentTimeUs);
 bool geozoneIsBlockingArming(void);
+bool geozoneIsConfigInvalid(void);
 void geozoneAdvanceRthAvoidWaypoint(void);
 int8_t geozoneCheckForNFZAtCourse(bool isRTH);
 bool geoZoneIsLastRthWaypoint(void);
@@ -855,6 +856,7 @@ bool navigationRTHAllowsLanding(void);
 bool isWaypointMissionRTHActive(void);
 #ifdef USE_AUTO_TRANSITION
 navVtolTransitionOsdState_e navigationVtolTransitionOsdState(void);
+bool hasUsableTransitionAirspeed(float *airspeedCmS);
 #endif
 
 bool rthClimbStageActiveAndComplete(void);

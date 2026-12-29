@@ -17,6 +17,11 @@
 
 #pragma once
 
+// The preprocessor reads an undefined MCU_FLASH_SIZE as 0, which would quietly build a target as a 512 KB board
+#ifndef MCU_FLASH_SIZE
+#error "MCU_FLASH_SIZE (KiB) must be defined by the MCU's cmake file"
+#endif
+
 #if defined(STM32F7) || defined(STM32H7)
 #define USE_ITCM_RAM
 #endif
@@ -312,7 +317,6 @@
 #ifndef USE_LOG
 #define USE_LOG
 #endif
-#define USE_BOOTLOG 2048
 #ifndef USE_STATS
 #define USE_STATS
 #endif
@@ -433,8 +437,8 @@
 #define USE_HEADTRACKER_MSP
 #endif
 
-#if defined(STM32F7) || defined(STM32H7)
-// needs bi-direction inverter, not available on F4 hardware.
+#if defined(STM32F7) || defined(STM32H7) || defined(RP2350)
+// needs bi-directional inverter; not available on F4 or AT32F43x hardware
 #define USE_TELEMETRY_SBUS2
 #endif
 

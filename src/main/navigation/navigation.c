@@ -396,17 +396,9 @@ void calculateFarAwayTarget(fpVector3_t * farAwayPos, int32_t bearing, int32_t d
 bool isWaypointReached(const fpVector3_t *waypointPos, const int32_t *waypointBearing);
 bool isWaypointAltitudeReached(void);
 static void mapWaypointToLocalPosition(fpVector3_t * localPos, const navWaypoint_t * waypoint, geoAltitudeConversionMode_e altConv);
-static navigationFSMEvent_t nextForNonGeoStates(void);
-static bool isWaypointMissionValid(void);
 #ifdef USE_AUTO_TRANSITION
 static void clearMissionVTOLTransitionState(void);
-static navMissionVtolTransitionDisposition_e prepareMissionVTOLTransition(const navWaypoint_t *waypoint);
-static void updateMissionTransitionGuidance(void);
 static bool isTransitionRetryToFixedWingRequest(const mixerProfileATRequest_e request);
-static bool hasAirspeedSensorForTransitionRetry(void);
-static bool canRetryTransitionAfterAirspeedTimeout(const mixerProfileATRequest_e request);
-static void beginMissionTransitionRetryScan(const mixerProfileATRequest_e request);
-static navMixerATRetryScanResult_e updateMissionTransitionRetryScan(void);
 #endif
 void missionPlannerSetWaypoint(void);
 
@@ -417,9 +409,11 @@ bool abortLaunchAllowed(void);
 
 #ifdef USE_FW_AUTOLAND
 static float getLandAltitude(void);
+static void setLandWaypoint(const fpVector3_t *pos, const fpVector3_t *nextWpPos);
+#ifdef USE_WIND_ESTIMATOR
 static int32_t calcWindDiff(int32_t heading, int32_t windHeading);
 static int32_t calcFinalApproachHeading(int32_t approachHeading, int32_t windAngle);
-static void setLandWaypoint(const fpVector3_t *pos, const fpVector3_t *nextWpPos);
+#endif
 #endif
 
 /*************************************************************************************************/
@@ -2365,35 +2359,25 @@ static bool missionVTOLTransitionPointReady(const bool transitionToFixedWing, co
     return true;
 }
 
+bool hasUsableTransitionAirspeed(float *airspeedCmS)
+{
 #ifdef USE_PITOT
-static bool hasUsableTransitionAirspeed(float *airspeedCmS)
-{
-    if (!sensors(SENSOR_PITOT) || !pitotGetValidForAirspeed() || pitotHasFailed()) {
-        return false;
+    if (pitotIsValidForAirspeed(true)) {
+        const float measuredAirspeedCmS = getAirspeedEstimate();
+
+        if (isnan(measuredAirspeedCmS) || isinf(measuredAirspeedCmS)) {  // why ??
+            return false;
+        }
+
+        *airspeedCmS = MAX(measuredAirspeedCmS, 0.0f);
+        return true;
     }
-
-    if (detectedSensors[SENSOR_INDEX_PITOT] == PITOT_NONE) {
-        return false;
-    }
-
-    const float measuredAirspeedCmS = detectedSensors[SENSOR_INDEX_PITOT] == PITOT_VIRTUAL ?
-        getAirspeedEstimate() :
-        pitot.airSpeed;
-
-    if (isnan(measuredAirspeedCmS) || isinf(measuredAirspeedCmS)) {
-        return false;
-    }
-
-    *airspeedCmS = MAX(measuredAirspeedCmS, 0.0f);
-    return true;
-}
+    return false;
 #else
-static bool hasUsableTransitionAirspeed(float *airspeedCmS)
-{
     UNUSED(airspeedCmS);
     return false;
-}
 #endif
+}
 
 static bool beginNavigationFwToMcProtectionTransition(void)
 {
@@ -3820,8 +3804,8 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_FW_LANDING_LOITER(navig
     }
 
     if (micros() - posControl.fwLandState.loiterStartTime > FW_LAND_LOITER_MIN_TIME) {
-       if (isEstimatedWindSpeedValid()) {
-
+#ifdef USE_WIND_ESTIMATOR
+        if (isEstimatedWindSpeedValid()) {
             uint16_t windAngle = 0;
             int32_t approachHeading = -1;
             float windSpeed = getEstimatedHorizontalWindSpeed(&windAngle);
@@ -3890,7 +3874,9 @@ static navigationFSMEvent_t navOnEnteringState_NAV_STATE_FW_LANDING_LOITER(navig
             } else {
                 posControl.fwLandState.loiterStartTime = micros();
             }
-        } else {
+        } else
+#endif  // USE_WIND_ESTIMATOR
+        {
             posControl.fwLandState.loiterStartTime = micros();
         }
     }
@@ -5524,6 +5510,11 @@ void setWaypoint(uint8_t wpNumber, const navWaypoint_t * wpData)
             if (wpNumber == (posControl.waypointCount + 1) || wpNumber == 1) {
                 if (wpNumber == 1) {
                     resetWaypointList();
+                    nonGeoWaypointCount = 0;
+                }
+                // Reject the new mission after clearing the previous one, before copying or converting the target.
+                if (wpData->action == NAV_WP_ACTION_JUMP && (wpData->p1 < 1 || wpData->p1 > NAV_MAX_WAYPOINTS)) {
+                    return;
                 }
                 posControl.waypointList[wpNumber - 1] = *wpData;
                 if(wpData->action == NAV_WP_ACTION_SET_POI || wpData->action == NAV_WP_ACTION_SET_HEAD || wpData->action == NAV_WP_ACTION_JUMP) {
@@ -5538,8 +5529,8 @@ void setWaypoint(uint8_t wpNumber, const navWaypoint_t * wpData)
                 posControl.geoWaypointCount = posControl.waypointCount - nonGeoWaypointCount;
                 if (posControl.waypointListValid) {
                     nonGeoWaypointCount = 0;
-                    // If active WP index is bigger than total mission WP number, reset active WP index (Mission Upload mid flight with interrupted mission) if RESUME is enabled
-                    if (posControl.activeWaypointIndex > posControl.waypointCount) {
+                    // If active WP index is beyond the new mission, reset active WP index (Mission Upload mid flight with interrupted mission) if RESUME is enabled
+                    if (posControl.activeWaypointIndex >= posControl.waypointCount) {
                         posControl.activeWaypointIndex = 0;
                     }
                 }
@@ -5555,6 +5546,9 @@ void resetWaypointList(void)
     posControl.geoWaypointCount = 0;
     posControl.startWpIndex = 0;
     posControl.wpReachedNotificationPending = false;
+    // Otherwise a re-enabled planner keeps writing at its old index inside the replacing mission
+    posControl.wpPlannerActiveWPIndex = 0;
+    posControl.wpMissionPlannerStatus = WP_PLAN_WAIT;
 #ifdef USE_MULTI_MISSION
     posControl.totalMultiMissionWpCount = 0;
     posControl.loadedMultiMissionIndex = 0;
@@ -6417,7 +6411,7 @@ navArmingBlocker_e navigationIsBlockingArming(bool *usedBypass)
     if (posControl.waypointCount) {
         for (uint8_t wp = posControl.startWpIndex; wp < posControl.waypointCount + posControl.startWpIndex; wp++){
             if (posControl.waypointList[wp].action == NAV_WP_ACTION_JUMP){
-                if (wp == posControl.startWpIndex || posControl.waypointList[wp].p1 >= posControl.waypointCount ||
+                if (wp == posControl.startWpIndex || posControl.waypointList[wp].p1 < 0 || posControl.waypointList[wp].p1 >= posControl.waypointCount ||
                 (posControl.waypointList[wp].p1 > (wp - posControl.startWpIndex - 2) && posControl.waypointList[wp].p1 < (wp - posControl.startWpIndex + 2)) || posControl.waypointList[wp].p2 < -1) {
                     return NAV_ARMING_BLOCKER_JUMP_WAYPOINT_ERROR;
                 }
@@ -7157,6 +7151,23 @@ static void resetFwAutoland(void)
     posControl.fwLandState.landWp = false;
 }
 
+static float getLandAltitude(void)
+{
+    float altitude = -1;
+#ifdef USE_RANGEFINDER
+    if (rangefinderIsHealthy() && rangefinderGetLatestAltitude() > RANGEFINDER_OUT_OF_RANGE) {
+        altitude = rangefinderGetLatestAltitude();
+    }
+    else
+#endif
+    if (posControl.flags.estAglStatus >= EST_USABLE) {
+        altitude = posControl.actualState.agl.pos.z;
+    } else {
+        altitude = posControl.actualState.abs.pos.z;
+    }
+    return altitude;
+}
+ #ifdef USE_WIND_ESTIMATOR
 static int32_t calcFinalApproachHeading(int32_t approachHeading, int32_t windAngle)
 {
     if (approachHeading == 0) {
@@ -7176,28 +7187,11 @@ static int32_t calcFinalApproachHeading(int32_t approachHeading, int32_t windAng
     return -1;
 }
 
-static float getLandAltitude(void)
-{
-    float altitude = -1;
-#ifdef USE_RANGEFINDER
-    if (rangefinderIsHealthy() && rangefinderGetLatestAltitude() > RANGEFINDER_OUT_OF_RANGE) {
-        altitude = rangefinderGetLatestAltitude();
-    }
-    else
-#endif
-    if (posControl.flags.estAglStatus >= EST_USABLE) {
-        altitude = posControl.actualState.agl.pos.z;
-    } else {
-        altitude = posControl.actualState.abs.pos.z;
-    }
-    return altitude;
-}
-
 static int32_t calcWindDiff(int32_t heading, int32_t windHeading)
 {
     return ABS(wrap_18000(windHeading - heading));
 }
-
+#endif
 static void setLandWaypoint(const fpVector3_t *pos, const fpVector3_t *nextWpPos)
 {
     calculateAndSetActiveWaypointToLocalPosition(pos);
@@ -7212,6 +7206,8 @@ static void setLandWaypoint(const fpVector3_t *pos, const fpVector3_t *nextWpPos
     }
 
     posControl.wpInitialDistance = calculateDistanceToDestination(&posControl.activeWaypoint.pos);
+    // Read by the FLY_BY corner cut before isWaypointReached() refreshes it: the old value skips this WP
+    posControl.wpDistance = posControl.wpInitialDistance;
     posControl.wpInitialAltitude = posControl.actualState.abs.pos.z;
     posControl.wpAltitudeReached = false;
     posControl.wpAltitudeEnforceActive = false;

@@ -175,15 +175,18 @@
 
 #if defined(USE_BARO_DPS310)
     #if defined(DPS310_SPI_BUS)
-    BUSDEV_REGISTER_SPI(busdev_dps310,      DEVHW_DPS310,       DPS310_SPI_BUS,     DPS310_CS_PIN,      NONE,           DEVFLAGS_NONE, 0);
+    BUSDEV_REGISTER_SPI(busdev_dps310_0,    DEVHW_DPS310_0,     DPS310_SPI_BUS,     DPS310_CS_PIN,      NONE,           DEVFLAGS_NONE, 0);
     #elif defined(DPS310_I2C_BUS) || defined(BARO_I2C_BUS)
     #if !defined(DPS310_I2C_BUS)
         #define DPS310_I2C_BUS BARO_I2C_BUS
     #endif
-    #if !defined(DPS310_I2C_ADDR)
-        #define DPS310_I2C_ADDR (0x76)
+    #if defined(DPS310_I2C_ADDR)
+    BUSDEV_REGISTER_I2C(busdev_dps310_0,    DEVHW_DPS310_0,     DPS310_I2C_BUS,     DPS310_I2C_ADDR,    NONE,           DEVFLAGS_NONE, 0);
+    #else
+    // SDO low selects 0x76, SDO high 0x77; boards ship with both, so the driver probes both
+    BUSDEV_REGISTER_I2C(busdev_dps310_0,    DEVHW_DPS310_0,     DPS310_I2C_BUS,     0x76,               NONE,           DEVFLAGS_NONE, 0);
+    BUSDEV_REGISTER_I2C(busdev_dps310_1,    DEVHW_DPS310_1,     DPS310_I2C_BUS,     0x77,               NONE,           DEVFLAGS_NONE, 0);
     #endif
-    BUSDEV_REGISTER_I2C(busdev_dps310,      DEVHW_DPS310,       DPS310_I2C_BUS,     DPS310_I2C_ADDR,    NONE,           DEVFLAGS_NONE, 0);
     #endif
 #endif
 
@@ -428,7 +431,11 @@
 /** OTHER HARDWARE **/
 
 #if defined(USE_MAX7456)
-    BUSDEV_REGISTER_SPI(busdev_max7456,     DEVHW_MAX7456,      MAX7456_SPI_BUS,    MAX7456_CS_PIN,     NONE,           DEVFLAGS_USE_RAW_REGISTERS | DEVFLAGS_SPI_MODE_0,  0);
+    // SPI mode 0 by default. A target can define DEVFLAGS_NONE to get mode 3.
+    #if !defined(MAX7456_SPI_FLAGS)
+    #define MAX7456_SPI_FLAGS DEVFLAGS_SPI_MODE_0
+    #endif
+    BUSDEV_REGISTER_SPI(busdev_max7456,     DEVHW_MAX7456,      MAX7456_SPI_BUS,    MAX7456_CS_PIN,     NONE,           DEVFLAGS_USE_RAW_REGISTERS | MAX7456_SPI_FLAGS,  0);
 #endif
 
 #if defined(USE_FLASH_M25P16) && defined(M25P16_SPI_BUS)

@@ -724,8 +724,7 @@ static void imuCalculateTurnRateacceleration(fpVector3_t *vEstcentrifugalAccelBF
     static float lastspeed = -1.0f;
     float currentspeed = 0;
 #ifdef USE_PITOT
-    if (pitotGetValidForAirspeed())
-    {
+    if (pitotIsValidForAirspeed(true)) {
         // first choice is airspeed
 		currentspeed = getAirspeedEstimate();
         *acc_ignore_slope_multipiler = 4.0f;
@@ -735,25 +734,26 @@ static void imuCalculateTurnRateacceleration(fpVector3_t *vEstcentrifugalAccelBF
     if (isGPSTrustworthy()) {
         // second choice is gps
         static bool lastGPSHeartbeat;
-        static float GPS3DspeedFiltered = 0.0f;
+        static float GPS3Dspeed = 0.0f;
         if (gpsSol.flags.gpsHeartbeat != lastGPSHeartbeat) {
             lastGPSHeartbeat = gpsSol.flags.gpsHeartbeat;
-            float GPS3Dspeed = calc_length_pythagorean_3D(gpsSol.velNED[X], gpsSol.velNED[Y], gpsSol.velNED[Z]);
-            GPS3DspeedFiltered = pt1FilterApply3(&GPS3DspeedFilter, GPS3Dspeed, dT);
+            GPS3Dspeed = calc_length_pythagorean_3D(gpsSol.velNED[X], gpsSol.velNED[Y], gpsSol.velNED[Z]);
         }
-        currentspeed = GPS3DspeedFiltered;
+        // Filter every loop: dT is the IMU loop time, not the GPS interval
+        currentspeed = pt1FilterApply3(&GPS3DspeedFilter, GPS3Dspeed, dT);
         *acc_ignore_slope_multipiler = 4.0f;
     }
     else
     {
-        //third choice is fixedWingReferenceAirspeed
+        // third choice is fixedWingReferenceAirspeed
         currentspeed = pidProfile()->fixedWingReferenceAirspeed;
         *acc_ignore_slope_multipiler = 1.0f;
     }
+
     float speed_change = lastspeed > 0 ? currentspeed - lastspeed : 0;
-    vEstcentrifugalAccelBF->x = -speed_change/dT;
-    vEstcentrifugalAccelBF->y = -currentspeed*imuMeasuredRotationBFFiltered.z;
-    vEstcentrifugalAccelBF->z = currentspeed*imuMeasuredRotationBFFiltered.y;
+    vEstcentrifugalAccelBF->x = -speed_change / dT;
+    vEstcentrifugalAccelBF->y = -currentspeed * imuMeasuredRotationBFFiltered.z;
+    vEstcentrifugalAccelBF->z = currentspeed * imuMeasuredRotationBFFiltered.y;
     lastspeed = currentspeed;
 }
 
