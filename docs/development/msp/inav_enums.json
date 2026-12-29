@@ -31,7 +31,8 @@
             "ACC_ICM45686": "11",
             "ACC_ICM40609D": "12",
             "ACC_FAKE": "13",
-            "ACC_MAX": "ACC_FAKE"
+            "ACC_ICM56686": "14",
+            "ACC_MAX": "ACC_ICM56686"
         },
         "accEvent_t": {
             "_source": "inav/src/main/telemetry/sim.c",
@@ -913,7 +914,8 @@
             "DEVHW_SDCARD": "59",
             "DEVHW_IRLOCK": "60",
             "DEVHW_PCF8574": "61",
-            "DEVHW_INA226": "62"
+            "DEVHW_INA226": "62",
+            "DEVHW_ICM56686": "63"
         },
         "deviceFlags_e": {
             "_source": "inav/src/main/drivers/bus.h",
@@ -1765,7 +1767,8 @@
             "GYRO_LSM6DXX": "10",
             "GYRO_ICM45686": "11",
             "GYRO_ICM40609D": "12",
-            "GYRO_FAKE": "13"
+            "GYRO_FAKE": "13",
+            "GYRO_ICM56686": "14"
         },
         "HardwareMotorTypes_e": {
             "_source": "inav/src/main/drivers/pwm_esc_detect.h",
