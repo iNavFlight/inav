@@ -31,8 +31,7 @@
             "ACC_ICM45686": "11",
             "ACC_ICM40609D": "12",
             "ACC_FAKE": "13",
-            "ACC_ICM56686": "14",
-            "ACC_MAX": "ACC_ICM56686"
+            "ACC_ICM56686": "14"
         },
         "accEvent_t": {
             "_source": "inav/src/main/telemetry/sim.c",
