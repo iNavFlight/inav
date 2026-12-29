@@ -1025,8 +1025,23 @@ bool checkMixerATRequired(mixerProfileATRequest_e required_action)
     }
 
     const flyingPlatformType_e target = mixerConfigByIndex(nextMixerProfileIndex)->platformType;
-    return (required_action == MIXERAT_REQUEST_RTH && STATE(MULTIROTOR) && target == PLATFORM_AIRPLANE) ||
-        (required_action == MIXERAT_REQUEST_LAND && STATE(AIRPLANE) && isMultirotorTypePlatform(target));
+    if (required_action == MIXERAT_REQUEST_RTH) {
+        return STATE(MULTIROTOR) && target == PLATFORM_AIRPLANE;
+    }
+    if (required_action != MIXERAT_REQUEST_LAND || !STATE(AIRPLANE) || !isMultirotorTypePlatform(target)) {
+        return false;
+    }
+
+    // An untouched profile defaults to MULTIROTOR. Count only throttle-controlled
+    // motors in this profile, within the outputs allocated across all profiles.
+    const motorMixer_t *targetMix = mixerMotorMixersByIndex(nextMixerProfileIndex);
+    const uint8_t motorCount = getMotorCount();
+    for (unsigned i = 0; i < motorCount; i++) {
+        if (targetMix[i].throttle > 0.0f) {
+            return true;
+        }
+    }
+    return false;
 #endif
 }
 
