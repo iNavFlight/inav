@@ -431,7 +431,11 @@
 /** OTHER HARDWARE **/
 
 #if defined(USE_MAX7456)
-    BUSDEV_REGISTER_SPI(busdev_max7456,     DEVHW_MAX7456,      MAX7456_SPI_BUS,    MAX7456_CS_PIN,     NONE,           DEVFLAGS_USE_RAW_REGISTERS | DEVFLAGS_SPI_MODE_0,  0);
+    // SPI mode 0 by default. A target can define DEVFLAGS_NONE to get mode 3.
+    #if !defined(MAX7456_SPI_FLAGS)
+    #define MAX7456_SPI_FLAGS DEVFLAGS_SPI_MODE_0
+    #endif
+    BUSDEV_REGISTER_SPI(busdev_max7456,     DEVHW_MAX7456,      MAX7456_SPI_BUS,    MAX7456_CS_PIN,     NONE,           DEVFLAGS_USE_RAW_REGISTERS | MAX7456_SPI_FLAGS,  0);
 #endif
 
 #if defined(USE_FLASH_M25P16) && defined(M25P16_SPI_BUS)
