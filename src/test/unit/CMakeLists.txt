@@ -4,6 +4,14 @@ set(MAIN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../src/main")
 
 # Keep these alphabetically sorted by test name
 
+set_property(SOURCE accgyro_bmi160_unittest.cc PROPERTY depends
+    "drivers/accgyro/accgyro_bmi160.c")
+set_property(SOURCE accgyro_bmi160_unittest.cc PROPERTY definitions USE_IMU_BMI160)
+
+set_property(SOURCE accgyro_icm56686_unittest.cc PROPERTY depends
+    "drivers/accgyro/accgyro_icm56686.c")
+set_property(SOURCE accgyro_icm56686_unittest.cc PROPERTY definitions USE_IMU_ICM56686)
+
 set_property(SOURCE accgyro_lsm6dxx_unittest.cc PROPERTY depends
     "drivers/accgyro/accgyro_lsm6dxx.c")
 set_property(SOURCE accgyro_lsm6dxx_unittest.cc PROPERTY definitions USE_IMU_LSM6DXX)
@@ -56,6 +64,9 @@ set_property(SOURCE telemetry_msp_shared_unittest.cc PROPERTY depends
     "telemetry/msp_shared.c" "common/streambuf.c")
 
 set_property(SOURCE time_unittest.cc PROPERTY depends "drivers/time.c")
+
+set_property(SOURCE rth_estimator_unittest.cc PROPERTY depends "flight/rth_estimator.c" "common/maths.c")
+set_property(SOURCE rth_estimator_unittest.cc PROPERTY definitions USE_ADC USE_GPS USE_WIND_ESTIMATOR)
 
 set_property(SOURCE uvarint_unittest.cc PROPERTY depends "common/uvarint.c")
 
@@ -203,6 +214,9 @@ set_property(SOURCE terrain_unittest.cc PROPERTY definitions TERRAIN_UNIT_TEST U
 
 set_property(SOURCE ina226_unittest.cc PROPERTY depends "drivers/ina226.c")
 set_property(SOURCE ina226_unittest.cc PROPERTY definitions USE_INA226 USE_I2C USE_I2C_DEVICE_1 USE_I2C_DEVICE_2 USE_HEADTRACKER)
+
+set_property(SOURCE max7456_unittest.cc PROPERTY depends "drivers/max7456.c" "common/bitarray.c")
+set_property(SOURCE max7456_unittest.cc PROPERTY definitions USE_MAX7456)
 
 set_property(SOURCE mavlink_unittest.cc PROPERTY depends
     "fc/fc_mavlink.c" "mavlink/mavlink_command.c" "mavlink/mavlink_guided.c" "mavlink/mavlink_mission.c" "mavlink/mavlink_modes.c" "mavlink/mavlink_ports.c"

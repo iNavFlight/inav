@@ -2,7 +2,7 @@
     "version": {
         "major": 2,
         "minor": 1,
-        "patch": 2
+        "patch": 3
     },
     "messages": {
         "MSP_API_VERSION": {
@@ -2011,7 +2011,7 @@
                 ]
             },
             "reply": null,
-            "notes": "Expects `MAX_MAPPABLE_RX_INPUTS` bytes (currently 4).",
+            "notes": "Expects `MAX_MAPPABLE_RX_INPUTS` bytes (currently 4). Each byte is a raw channel index below `MAX_MAPPABLE_RX_INPUTS` and no index may repeat; returns error otherwise.",
             "description": "Sets the RC channel mapping array."
         },
         "MSP_REBOOT": {
