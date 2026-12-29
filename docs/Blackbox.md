@@ -204,8 +204,11 @@ flag of their own:
 
 * `uplinkLQ` - Uplink link quality, in %
 * `downlinkLQ` - Downlink link quality, in %
-* `uplinkRSSI` - Uplink RSSI, in dBm (negative)
-* `uplinkSNR` - Uplink signal-to-noise ratio, in dB (can be negative)
+* `uplinkRSSI` - Uplink RSSI, in dBm (negative). mLRS over MAVLink can also report a raw RSSI that is not
+  in dBm; it is logged as a positive number
+* `uplinkSNR` - Uplink signal-to-noise ratio, in dB (can be negative). With a MAVLink receiver and
+  `mavlink_port{1-4}_radio_type` set to `SIK` or `GENERIC`, it is the background noise level from
+  `RADIO_STATUS` instead
 * `rfMode` - RF mode, as reported by the receiver
 * `uplinkTXPower` - Uplink transmitter power, in mW
 * `downlinkTXPower` - Downlink (telemetry) transmitter power, in mW
