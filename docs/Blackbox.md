@@ -197,6 +197,26 @@ Usage:
 * `blackbox -MOTORS` disable MOTORS logging
 * `blackbox MOTORS` enable MOTORS logging
 
+### Receiver link statistics
+
+The slow ("S") frames always include the link statistics reported by the receiver. They have no
+flag of their own:
+
+* `uplinkLQ` - Uplink link quality, in %
+* `downlinkLQ` - Downlink link quality, in %
+* `uplinkRSSI` - Uplink RSSI, in dBm (negative)
+* `uplinkSNR` - Uplink signal-to-noise ratio, in dB (can be negative)
+* `rfMode` - RF mode, as reported by the receiver
+* `uplinkTXPower` - Uplink transmitter power, in mW
+* `downlinkTXPower` - Downlink (telemetry) transmitter power, in mW
+* `activeAntenna` - Index of the active receiver antenna
+
+The values are logged as received, without the scaling selected by `osd_crsf_lq_format`. Fields that
+the receiver does not report stay at zero.
+
+If the receiver stops sending link statistics, the last values stay in the log. Check
+`rxSignalReceived` in the same frame to see if the link was lost.
+
 ### Debug Mode Logging
 
 In addition to the standard blackbox fields above, INAV supports logging debug values for troubleshooting and analysis via the `debug_mode` setting. When a debug mode is active, it populates 8 debug values (`debug[0]` through `debug[7]`) with mode-specific data that gets logged to the blackbox.
