@@ -491,7 +491,7 @@ static int emfat_find_log(emfat_entry_t *entry, int maxCount, int flashfsUsedSpa
 void emfat_init_files(void)
 {
 #if defined(AT32F43x)
-    // A zero name terminates the entry list, and the AT32 startup does not zero .fastram_bss
+    // A zero name terminates the entry list.
     memset(entries, 0, sizeof(entries));
 #endif
 #ifdef USE_FLASHFS
