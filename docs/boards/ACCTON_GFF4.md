@@ -29,7 +29,8 @@ the supply turns on when INAV initializes PB2. USB alone does not power the 9 V 
   - ST LSM6DSK320X appears as `LSM6DXX`. Its SPI clock is 5.25 MHz on this board.
 - When the detected IMU differs from the previously saved ICM42605 or LSM6DXX type,
   the board resets the previous IMU calibration. Recalibrate the accelerometer after replacement.
-  An explicit `acc_hardware = NONE` stays disabled.
+  An explicit `acc_hardware = NONE` stays disabled. If a boot finds no IMU while
+  `acc_hardware` is still `AUTO`, a later boot can detect the sensor again.
 - The DPS368 uses the DPS310 driver on I2C1. S1 open selects 0x77 and closed selects 0x76.
   Leave S1 open on 9.1 builds. INAV 10 probes both addresses.
 - The optional IST8310 on I2C1 uses 0x0C with S2 open and 0x0D with S2 closed.

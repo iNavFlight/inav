@@ -25,6 +25,8 @@
 #include "drivers/accgyro/accgyro_lsm6dxx.h"
 #include "drivers/bus.h"
 #include "drivers/time.h"
+#include "fc/config.h"
+#include "rx/rx.h"
 #include "sensors/acceleration.h"
 #include "sensors/gyro.h"
 
@@ -75,24 +77,50 @@ static accelerationSensor_e detectImu(void)
     return detected;
 }
 
+static void savePreBootImuConfig(void)
+{
+    suspendRxSignal();
+    writeEEPROM();
+    resumeRxSignal();
+}
+
 void initialisePreBootHardware(void)
 {
     accelerometerConfig_t *accConfig = accelerometerConfigMutable();
-    // Leave AUTO and an explicitly disabled accelerometer to INAV.
-    if (accConfig->acc_hardware != ACC_ICM42605 && accConfig->acc_hardware != ACC_LSM6DXX) {
+    // Leave an explicitly disabled accelerometer and unrelated drivers to INAV.
+    if (accConfig->acc_hardware != ACC_AUTODETECT && accConfig->acc_hardware != ACC_ICM42605 &&
+            accConfig->acc_hardware != ACC_LSM6DXX) {
+        return;
+    }
+
+    const accelerationSensor_e detected = detectImu();
+    if (detected == ACC_NONE) {
+        // sensorsAutodetect() saves NONE if AUTODETECT finds nothing, which the next boot
+        // cannot tell apart from a user choice. A concrete driver in RAM prevents that.
+        // If another sensor's autodetect saves this placeholder, the next successful
+        // probe corrects it.
+        if (accConfig->acc_hardware == ACC_AUTODETECT) {
+            accConfig->acc_hardware = ACC_LSM6DXX;
+        }
         return;
     }
 
     // INAV caches the accelerometer type and calibration across firmware updates.
-    const accelerationSensor_e detected = detectImu();
-    if (detected == ACC_NONE || detected == accConfig->acc_hardware) {
+    if (detected == accConfig->acc_hardware) {
+        return;
+    }
+
+    if (accConfig->acc_hardware == ACC_AUTODETECT) {
+        // Resolve AUTODETECT here so a later failed probe cannot save NONE over it.
+        accConfig->acc_hardware = detected;
+        savePreBootImuConfig();
         return;
     }
 
     gyroConfig_t *config = gyroConfigMutable();
     config->init_gyro_cal_enabled = true;
     config->gravity_cmss_cal = 0;
-    accConfig->acc_hardware = ACC_AUTODETECT;
+    accConfig->acc_hardware = detected;
     accConfig->acc_temp_correction = 0;
     for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
         config->gyro_zero_cal[axis] = 0;
@@ -100,4 +128,5 @@ void initialisePreBootHardware(void)
         accConfig->accGain.raw[axis] = 4096;
     }
     accSetCalibrationValues();
+    savePreBootImuConfig();
 }
