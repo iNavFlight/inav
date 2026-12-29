@@ -177,3 +177,19 @@ TEST(FailsafeMotorStopTest, NoMotorStopRunsConfiguredProcedure)
     EXPECT_EQ(1, forcedRthCalls);
     EXPECT_EQ(FAILSAFE_RETURN_TO_HOME, failsafePhase());
 }
+
+// Touchdown while still in SOARING: failsafe selects no procedure once landing
+// is detected, so the shortcut has to stay or the craft is left armed.
+TEST(FailsafeMotorStopTest, LandedWhileSoaringStillDisarms)
+{
+    resetAll();
+    ENABLE_FLIGHT_MODE(SOARING_MODE);
+    ENABLE_STATE(NAV_MOTOR_STOP_OR_IDLE);
+    ENABLE_STATE(LANDING_DETECTED);
+
+    loseRxLink();
+
+    EXPECT_EQ(1, disarmCalls);
+    EXPECT_EQ(0, forcedRthCalls);
+    EXPECT_FALSE(ARMING_FLAG(ARMED));
+}
