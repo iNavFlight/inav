@@ -25,6 +25,11 @@
 #include "drivers/io_impl.h"
 #include "drivers/rcc.h"
 
+#if defined(UM324xF)
+#include "build/atomic.h"
+#include "drivers/nvic.h"
+#endif
+
 // io ports defs are stored in array by index now
 struct ioPortDef_s {
     rccPeriphTag_t rcc;
@@ -83,6 +88,25 @@ const struct ioPortDef_s ioPortDefs[] = {
     { 0 },
     { RCC_AHB1(GPIOH) },
 };
+
+static volatile uint16_t openDrainPins[ARRAYLEN(ioPortDefs)];
+
+static bool ioIsOpenDrain(IO_t io)
+{
+    return (openDrainPins[IO_GPIOPortIdx(io)] & IO_Pin(io)) != 0;
+}
+
+static void ioWriteOpenDrain(IO_t io, bool release)
+{
+    GPIO_TypeDef *gpio = IO_GPIO(io);
+    const uint32_t pin = IO_Pin(io);
+
+    if (!release) {
+        // Set the output latch low before enabling the output driver.
+        LL_GPIO_ResetOutputPin(gpio, pin);
+    }
+    LL_GPIO_SetPinMode(gpio, pin, release ? LL_GPIO_MODE_INPUT : LL_GPIO_MODE_OUTPUT);
+}
 # endif
 
 ioRec_t* IO_Rec(IO_t io)
@@ -200,7 +224,11 @@ void IOWrite(IO_t io, bool hi)
         IO_GPIO(io)->BSRRH = IO_Pin(io);   
     }
 #elif defined(UM324xF)
-    if (hi) {
+    if (ioIsOpenDrain(io)) {
+        ATOMIC_BLOCK(NVIC_PRIO_MAX) {
+            ioWriteOpenDrain(io, hi);
+        }
+    } else if (hi) {
         LL_GPIO_SetOutputPin(IO_GPIO(io), IO_Pin(io));
     } else {
         LL_GPIO_ResetOutputPin(IO_GPIO(io), IO_Pin(io));
@@ -222,7 +250,13 @@ void IOHi(IO_t io)
 #elif defined(STM32F4)
     IO_GPIO(io)->BSRRL = IO_Pin(io);
 #elif defined(UM324xF)
-    LL_GPIO_SetOutputPin(IO_GPIO(io), IO_Pin(io));
+    if (ioIsOpenDrain(io)) {
+        ATOMIC_BLOCK(NVIC_PRIO_MAX) {
+            ioWriteOpenDrain(io, true);
+        }
+    } else {
+        LL_GPIO_SetOutputPin(IO_GPIO(io), IO_Pin(io));
+    }
 #elif defined(AT32F43x)
     IO_GPIO(io)->scr = IO_Pin(io);
 #else
@@ -240,7 +274,13 @@ void IOLo(IO_t io)
 #elif defined(STM32F4)  
     IO_GPIO(io)->BSRRH = IO_Pin(io);
 #elif defined(UM324xF)
-    LL_GPIO_ResetOutputPin(IO_GPIO(io), IO_Pin(io));
+    if (ioIsOpenDrain(io)) {
+        ATOMIC_BLOCK(NVIC_PRIO_MAX) {
+            ioWriteOpenDrain(io, false);
+        }
+    } else {
+        LL_GPIO_ResetOutputPin(IO_GPIO(io), IO_Pin(io));
+    }
 #elif defined(AT32F43x)
     IO_GPIO(io)->clr = IO_Pin(io);  
 #else
@@ -269,7 +309,14 @@ void IOToggle(IO_t io)
     }
 #elif defined(UM324xF)
     (void)mask;
-    LL_GPIO_TogglePin(IO_GPIO(io), IO_Pin(io));
+    if (ioIsOpenDrain(io)) {
+        ATOMIC_BLOCK(NVIC_PRIO_MAX) {
+            const bool drivingLow = (LL_GPIO_GetPinMode(IO_GPIO(io), IO_Pin(io)) == LL_GPIO_MODE_OUTPUT);
+            ioWriteOpenDrain(io, drivingLow);
+        }
+    } else {
+        LL_GPIO_TogglePin(IO_GPIO(io), IO_Pin(io));
+    }
 #elif defined(AT32F43x)
     if (IO_GPIO(io)->odt & mask) {
         IO_GPIO(io)->clr = mask;
@@ -437,18 +484,30 @@ void IOConfigGPIOAF(IO_t io, ioConfig_t cfg, uint8_t af)
 
 #elif defined(UM324xF)
 
-// UM324xF GPIO pads are push-pull in GPIO mode; in AF mode I2C pads are driven open-drain by the I2C peripheral.
+// UM324xF GPIO pads are push-pull only in GPIO mode (in AF mode I2C pads are
+// driven open-drain by the I2C peripheral). Emulate IOCFG_OUT_OD in software
+// by switching between pulled-up input (released) and low output, and guard
+// shared port configuration registers against concurrent ISR pin switching.
 static void IOConfigPin(IO_t io, ioConfig_t cfg)
 {
+    const int port = IO_GPIOPortIdx(io);
     GPIO_TypeDef *gpio = IO_GPIO(io);
     const uint32_t pin = IO_Pin(io);
+    const uint32_t mode = IO_CONFIG_GET_MODE(cfg);
+    const bool swOpenDrain = (mode == UM324xF_IO_MODE_OUTPUT) && (IO_CONFIG_GET_OTYPE(cfg) == UM324xF_IO_OD);
 
     // Configure pad electrical parameters before switching pin mode to avoid brief glitches
     LL_GPIO_SetPinPull(gpio, pin, IO_CONFIG_GET_PULL(cfg));
     LL_GPIO_SetPinDrive(gpio, pin, IO_CONFIG_GET_DRIVE(cfg));
     LL_GPIO_SetPinSpeed(gpio, pin, LL_GPIO_SPEED_HIGH);
     LL_GPIO_SetPinInputType(gpio, pin, LL_GPIO_INPUT_SCHMITT);
-    LL_GPIO_SetPinMode(gpio, pin, IO_CONFIG_GET_MODE(cfg));
+    if (swOpenDrain) {
+        openDrainPins[port] |= (uint16_t)pin;
+        LL_GPIO_SetPinMode(gpio, pin, LL_GPIO_MODE_INPUT);
+    } else {
+        openDrainPins[port] &= (uint16_t)~pin;
+        LL_GPIO_SetPinMode(gpio, pin, mode);
+    }
 }
 
 void IOConfigGPIO(IO_t io, ioConfig_t cfg)
@@ -456,10 +515,12 @@ void IOConfigGPIO(IO_t io, ioConfig_t cfg)
     if (!io) {
         return;
     }
-    const rccPeriphTag_t rcc = ioPortDefs[IO_GPIOPortIdx(io)].rcc;
-    RCC_ClockCmd(rcc, ENABLE);
+    const int port = IO_GPIOPortIdx(io);
 
-    IOConfigPin(io, cfg);
+    ATOMIC_BLOCK(NVIC_PRIO_MAX) {
+        RCC_ClockCmd(ioPortDefs[port].rcc, ENABLE);
+        IOConfigPin(io, cfg);
+    }
 }
 
 void IOConfigGPIOAF(IO_t io, ioConfig_t cfg, uint8_t af)
@@ -467,18 +528,19 @@ void IOConfigGPIOAF(IO_t io, ioConfig_t cfg, uint8_t af)
     if (!io) {
         return;
     }
-    const rccPeriphTag_t rcc = ioPortDefs[IO_GPIOPortIdx(io)].rcc;
-    RCC_ClockCmd(rcc, ENABLE);
-
+    const int port = IO_GPIOPortIdx(io);
     GPIO_TypeDef *gpio = IO_GPIO(io);
     const uint32_t pin = IO_Pin(io);
-    if (pin < LL_GPIO_PIN_8) {
-        LL_GPIO_SetAFPin_0_7(gpio, pin, af);
-    } else {
-        LL_GPIO_SetAFPin_8_15(gpio, pin, af);
-    }
 
-    IOConfigPin(io, cfg);
+    ATOMIC_BLOCK(NVIC_PRIO_MAX) {
+        RCC_ClockCmd(ioPortDefs[port].rcc, ENABLE);
+        if (pin < LL_GPIO_PIN_8) {
+            LL_GPIO_SetAFPin_0_7(gpio, pin, af);
+        } else {
+            LL_GPIO_SetAFPin_8_15(gpio, pin, af);
+        }
+        IOConfigPin(io, cfg);
+    }
 }
 
 #endif

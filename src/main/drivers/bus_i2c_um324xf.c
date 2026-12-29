@@ -305,27 +305,34 @@ uint16_t i2cGetErrorCounter(void)
     return i2cErrorCount;
 }
 
+static void i2cUnstickWaitStretch(IO_t scl)
+{
+    int timeout = UNSTICK_CLK_STRETCH;
+    while (!IORead(scl) && timeout) {
+        delayMicroseconds(UNSTICK_CLK_US);
+        timeout--;
+    }
+}
+
 static void i2cUnstick(IO_t scl, IO_t sda)
 {
-    IOHi(scl);
-    IOHi(sda);
-
+    // IOCFG_OUT_OD uses software open-drain on UM324xF (released = input with
+    // pull-up, low = output driving 0) so bus recovery never drives push-pull
+    // high against a slave holding SDA or SCL low.
     IOConfigGPIO(scl, IOCFG_OUT_OD);
     IOConfigGPIO(sda, IOCFG_OUT_OD);
 
     for (int i = 0; i < 9; i++) {
-        int timeout = UNSTICK_CLK_STRETCH;
-        while (!IORead(scl) && timeout) {
-            delayMicroseconds(UNSTICK_CLK_US);
-            timeout--;
-        }
+        i2cUnstickWaitStretch(scl);
 
         IOLo(scl);
         delayMicroseconds(UNSTICK_CLK_US / 2);
         IOHi(scl);
         delayMicroseconds(UNSTICK_CLK_US / 2);
     }
+    i2cUnstickWaitStretch(scl);
 
+    // Generate a STOP condition
     IOLo(scl);
     delayMicroseconds(UNSTICK_CLK_US / 2);
     IOLo(sda);
@@ -334,6 +341,7 @@ static void i2cUnstick(IO_t scl, IO_t sda)
     IOHi(scl);
     delayMicroseconds(UNSTICK_CLK_US / 2);
     IOHi(sda);
+    delayMicroseconds(UNSTICK_CLK_US / 2);
 }
 
 bool i2cBusy(I2CDevice device, bool *error)
