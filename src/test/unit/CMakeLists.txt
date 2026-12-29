@@ -8,6 +8,10 @@ set_property(SOURCE accgyro_bmi160_unittest.cc PROPERTY depends
     "drivers/accgyro/accgyro_bmi160.c")
 set_property(SOURCE accgyro_bmi160_unittest.cc PROPERTY definitions USE_IMU_BMI160)
 
+set_property(SOURCE accgyro_icm56686_unittest.cc PROPERTY depends
+    "drivers/accgyro/accgyro_icm56686.c")
+set_property(SOURCE accgyro_icm56686_unittest.cc PROPERTY definitions USE_IMU_ICM56686)
+
 set_property(SOURCE accgyro_lsm6dxx_unittest.cc PROPERTY depends
     "drivers/accgyro/accgyro_lsm6dxx.c")
 set_property(SOURCE accgyro_lsm6dxx_unittest.cc PROPERTY definitions USE_IMU_LSM6DXX)
