@@ -974,8 +974,8 @@ Defines the type of stage 1 D-term LPF filter. Possible values: `PT1`, `BIQUAD`,
 | Allowed Values |  |
 | --- | --- |
 | PT1 |  |
-| BIQUAD |  |
-| PT2 | Default |
+| BIQUAD | Default |
+| PT2 |  |
 | PT3 |  |
 | LULU |  |
 
