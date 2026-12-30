@@ -292,7 +292,7 @@ set(RP2350_INCLUDE_DIRS
 #   FLASH_SIZE_KB  size of the QSPI flash in KiB (default 4096). The last
 #                  RP2350_CONFIG_SIZE_KB of it hold the settings.
 #   COMPILE_DEFINITIONS  extra definitions that must be visible before
-#                  target/common.h is read, e.g. MCU_FLASH_SIZE=<KiB>
+#                  target/common.h is read.
 #                  USE_USB_MSC enables the CLI `msc` (SD card as a USB disk),
 #                  the target also sets CFG_TUD_MSC in its tusb_config.h
 set(RP2350_CONFIG_SIZE_KB 64)
@@ -455,6 +455,8 @@ function(target_rp2350 name)
     list(APPEND target_definitions
         "PICO_RP2350A=${pico_rp2350a}"
         "PICO_FLASH_SIZE_BYTES=${flash_size_bytes}"
+        # target/common.h picks the feature set by it, in KiB
+        "MCU_FLASH_SIZE=${args_FLASH_SIZE_KB}"
     )
     if(args_COMPILE_DEFINITIONS)
         list(APPEND target_definitions ${args_COMPILE_DEFINITIONS})
