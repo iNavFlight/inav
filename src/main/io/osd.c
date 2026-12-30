@@ -225,7 +225,7 @@ typedef struct osdMapData_s {
 
 static osdMapData_t osdMapData;
 
-static displayPort_t *osdDisplayPort;
+STATIC_UNIT_TESTED displayPort_t *osdDisplayPort;
 static bool osdDisplayIsReady = false;
 #if defined(USE_CANVAS)
 static displayCanvas_t osdCanvas;
@@ -292,12 +292,12 @@ void osdShowEEPROMSavedNotification(void) {
 
 bool osdDisplayIsPAL(void)
 {
-    return displayScreenSize(osdDisplayPort) == VIDEO_BUFFER_CHARS_PAL;
+    return osdDisplayPort && displayScreenSize(osdDisplayPort) == VIDEO_BUFFER_CHARS_PAL;
 }
 
 bool osdDisplayIsHD(void)
 {
-    return displayScreenSize(osdDisplayPort) >= VIDEO_BUFFER_CHARS_HDZERO;
+    return osdDisplayPort && displayScreenSize(osdDisplayPort) >= VIDEO_BUFFER_CHARS_HDZERO;
 }
 
 bool osdIsNotMetric(void) {
@@ -1133,6 +1133,11 @@ static void osdUpdateBatteryCapacityOrVoltageTextAttributes(textAttributes_t *at
 
 void osdCrosshairPosition(uint8_t *x, uint8_t *y)
 {
+    if (!osdDisplayPort) {
+        *x = 0;
+        *y = 0;
+        return;
+    }
     *x = osdDisplayPort->cols / 2;
     *y = osdDisplayPort->rows / 2;
     *y -= osdConfig()->horizon_offset; // positive horizon_offset moves the HUD up, negative moves down
@@ -6022,6 +6027,10 @@ void osdUpdate(timeUs_t currentTimeUs)
 {
     static uint32_t counter = 0;
 
+    if (!osdDisplayPort) {
+        return;
+    }
+
     // don't touch buffers if DMA transaction is in progress
     if (displayIsTransferInProgress(osdDisplayPort)) {
         return;
@@ -6546,11 +6555,21 @@ textAttributes_t osdGetSystemMessage(char *buff, size_t buff_size, bool isCenter
     return elemAttr;
 }
 
-void osdDrawCustomItem(uint8_t item){
+void osdDrawCustomItem(uint8_t item)
+{
+    if (!osdDisplayPort) {
+        return;
+    }
+
     osdDrawSingleElement(item);
 }
 
-void osdEraseCustomItem(uint8_t item){
+void osdEraseCustomItem(uint8_t item)
+{
+    if (!osdDisplayPort) {
+        return;
+    }
+
     uint8_t customElementIndex = 0;
 
     uint16_t pos = osdLayoutsConfig()->item_pos[currentLayout][item];
