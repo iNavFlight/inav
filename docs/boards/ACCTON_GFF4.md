@@ -23,11 +23,14 @@ the supply turns on when INAV initializes PB2. USB alone does not power the 9 V 
 ## Sensors and outputs
 
 - Fit one IMU at U3 on SPI1 (PA4 chip select, PC15 INT1). The firmware polls the sensor
-  and leaves PB14 (CLKIN or INT2) undriven. Both options default to CW0, assuming the
+  and leaves PB14 (CLKIN or INT2) undriven. All three options default to CW0, assuming the
   same mounting orientation. Verify board orientation before flight.
   - ICM-42688-P appears as `ICM42605` in CLI `status`.
+  - ICM-56686 appears as `ICM56686` for both GYRO and ACC. The driver reads 16-bit
+    samples over 10.5 MHz SPI. It sets the gyro to 6.4 kHz (±2000 °/s) and the
+    accelerometer to 1.6 kHz (±16 g).
   - ST LSM6DSK320X appears as `LSM6DXX`. Its SPI clock is 5.25 MHz on this board.
-- When the detected IMU differs from the previously saved ICM42605 or LSM6DXX type,
+- When the detected IMU differs from the previously saved type among these three options,
   the board resets the previous IMU calibration. Recalibrate the accelerometer after replacement.
   An explicit `acc_hardware = NONE` stays disabled. If a boot finds no IMU while
   `acc_hardware` is still `AUTO`, a later boot can detect the sensor again.

@@ -50,9 +50,10 @@
 #define USE_HARDWARE_PREBOOT_SETUP
 #define USE_TARGET_IMU_HARDWARE_DESCRIPTORS
 #define USE_IMU_ICM42605
+#define USE_IMU_ICM56686
 #define USE_IMU_LSM6DXX
 
-// U3 accepts ICM-42688-P or LSM6DSK320X. Leave PB14 (CLKIN / INT2) undriven.
+// U3 accepts ICM-42688-P, ICM-56686 or LSM6DSK320X. Leave PB14 (CLKIN / INT2) undriven.
 #define GYRO_1_SPI_BUS                  BUS_SPI1
 #define GYRO_1_CS_PIN                   PA4
 #define GYRO_1_EXTI_PIN                 PC15
