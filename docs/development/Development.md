@@ -122,6 +122,18 @@ The tests are currently always compiled with debugging information enabled, ther
 
 Tests are verified and working with (native) GCC 11.20.
 
+### Legacy VTOL integration tests
+
+The Linux SITL CI job runs the 512 KB navigation and mixer paths with one and two profiles.
+The tests cover normal and failsafe RTH, mission LAND waypoints and the fixed-wing choice
+between a straight approach and a circular loiter. To run them locally on Linux, use
+
+```sh
+cmake -S . -B build/legacy -DSITL=ON -DLEGACY_VTOL_TESTS=ON -DCMAKE_BUILD_TYPE=Debug
+cmake --build build/legacy --target legacy_vtol_1 legacy_vtol_2 -j4
+ctest --test-dir build/legacy --output-on-failure --no-tests=error
+```
+
 ## Using git and github
 
 Ensure you understand the github workflow: https://guides.github.com/introduction/flow/index.html
