@@ -5019,15 +5019,17 @@ bool navCalculatePathToDestination(navDestinationPath_t *result, const fpVector3
     return true;
 }
 
-// SET_POI and SET_HEAD change where the nose or camera points, not the track flown.
-// Returns the index of the first mission entry from 'index' on that is neither, or -1 if none is left.
+// SET_POI and SET_HEAD only steer the nose or camera, not the track flown.
 static int skipHeadingOnlyWaypoints(int index)
 {
     const int lastWpIndex = posControl.startWpIndex + posControl.waypointCount - 1;
     while (index >= 0 && index <= lastWpIndex) {
-        const navWaypointActions_e action = posControl.waypointList[index].action;
-        if (action != NAV_WP_ACTION_SET_POI && action != NAV_WP_ACTION_SET_HEAD) {
+        const navWaypoint_t *wp = &posControl.waypointList[index];
+        if (wp->action != NAV_WP_ACTION_SET_POI && wp->action != NAV_WP_ACTION_SET_HEAD) {
             return index;
+        }
+        if (wp->flag == NAV_WP_FLAG_LAST) {
+            break;
         }
         index++;
     }
@@ -5036,11 +5038,11 @@ static int skipHeadingOnlyWaypoints(int index)
 
 static bool getLocalPosNextWaypoint(fpVector3_t * nextWpPos)
 {
-    // Only for WP Mode not Trackback. SET_POI and SET_HEAD are stepped over, a JUMP is followed.
+    // Only for WP Mode not Trackback.
     if (navGetStateFlags(posControl.navState) & NAV_AUTO_WP && !isLastMissionWaypoint()) {
         int nextWpIndex = skipHeadingOnlyWaypoints(posControl.activeWaypointIndex + 1);
         if (nextWpIndex < 0) {
-            return false;   // only SET_POI or SET_HEAD left
+            return false;
         }
 
         const navWaypoint_t *nextWp = &posControl.waypointList[nextWpIndex];
@@ -5048,10 +5050,10 @@ static bool getLocalPosNextWaypoint(fpVector3_t * nextWpPos)
             if (nextWp->p3 != 0 || nextWp->p2 == -1) {
                 nextWpIndex = skipHeadingOnlyWaypoints(nextWp->p1 + posControl.startWpIndex);
             } else {
-                nextWpIndex = skipHeadingOnlyWaypoints(nextWpIndex + 1);
+                nextWpIndex = nextWp->flag == NAV_WP_FLAG_LAST ? -1 : skipHeadingOnlyWaypoints(nextWpIndex + 1);
             }
             if (nextWpIndex < 0 || posControl.waypointList[nextWpIndex].action == NAV_WP_ACTION_JUMP) {
-                return false;   // give up - too complicated
+                return false;   // JUMP chains are not followed
             }
         }
         mapWaypointToLocalPosition(nextWpPos, &posControl.waypointList[nextWpIndex], 0);
