@@ -200,6 +200,9 @@ set_property(SOURCE mixer_battery_profile_throttle_rate_limit_unittest.cc PROPER
     "flight/mixer.c" "sensors/battery.c" "common/maths.c" "common/filter.c" "common/lulu.c")
 set_property(SOURCE mixer_battery_profile_throttle_rate_limit_unittest.cc PROPERTY definitions USE_ADC)
 
+set_property(SOURCE flight_failsafe_motor_stop_unittest.cc PROPERTY depends
+    "flight/failsafe.c")
+
 set_property(SOURCE pid_apa_iterm_update_unittest.cc PROPERTY depends
     "common/maths.c" "common/filter.c" "common/lulu.c")
 # pid.c is #included by the access shim so the test can see its file-static state
@@ -253,6 +256,9 @@ set_property(SOURCE pitotmeter_virtual_validity_unittest.cc PROPERTY definitions
 
 set_property(SOURCE pitotmeter_failed_hw_validity_unittest.cc PROPERTY depends "sensors/pitotmeter.c" "common/maths.c" "common/filter.c" "common/calibration.c" "common/lulu.c")
 set_property(SOURCE pitotmeter_failed_hw_validity_unittest.cc PROPERTY definitions USE_PITOT USE_PITOT_VIRTUAL USE_WIND_ESTIMATOR USE_GPS)
+
+set_property(SOURCE pitotmeter_msp_timeout_unittest.cc PROPERTY depends "sensors/pitotmeter.c" "drivers/pitotmeter/pitotmeter_msp.c" "common/maths.c" "common/filter.c" "common/calibration.c" "common/lulu.c")
+set_property(SOURCE pitotmeter_msp_timeout_unittest.cc PROPERTY definitions USE_PITOT USE_PITOT_MSP USE_PITOT_VIRTUAL USE_WIND_ESTIMATOR)
 
 set_property(SOURCE servos_swap_roll_yaw_unittest.cc PROPERTY depends
     "flight/servos.c" "common/maths.c" "common/filter.c" "common/lulu.c" "programming/logic_condition.c")
