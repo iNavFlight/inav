@@ -445,7 +445,7 @@
 | `ACC_ICM45686` | 11 |  |
 | `ACC_ICM40609D` | 12 |  |
 | `ACC_FAKE` | 13 |  |
-| `ACC_MAX` | ACC_FAKE |  |
+| `ACC_ICM56686` | 14 |  |
 
 ---
 ## <a id="enum-accevent_t"></a>`accEvent_t`
@@ -1578,6 +1578,7 @@
 | `DEVHW_IRLOCK` | 60 |  |
 | `DEVHW_PCF8574` | 61 |  |
 | `DEVHW_INA226` | 62 |  |
+| `DEVHW_ICM56686` | 63 |  |
 
 ---
 ## <a id="enum-deviceflags_e"></a>`deviceFlags_e`
@@ -2844,6 +2845,7 @@
 | `GYRO_ICM45686` | 11 |  |
 | `GYRO_ICM40609D` | 12 |  |
 | `GYRO_FAKE` | 13 |  |
+| `GYRO_ICM56686` | 14 |  |
 
 ---
 ## <a id="enum-hardwaremotortypes_e"></a>`HardwareMotorTypes_e`

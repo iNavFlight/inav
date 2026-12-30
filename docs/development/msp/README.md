@@ -1227,7 +1227,7 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 
 **Reply Payload:** **None**  
 
-**Notes:** Expects `MAX_MAPPABLE_RX_INPUTS` bytes (currently 4).
+**Notes:** Expects `MAX_MAPPABLE_RX_INPUTS` bytes (currently 4). Each byte is a raw channel index below `MAX_MAPPABLE_RX_INPUTS` and no index may repeat; returns error otherwise.
 
 ## <a id="msp_reboot"></a>`MSP_REBOOT (68 / 0x44)`
 **Description:** Commands the flight controller to reboot.  

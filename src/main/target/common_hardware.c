@@ -86,6 +86,10 @@
         BUSDEV_REGISTER_SPI(busdev_icm45686,    DEVHW_ICM45686,     ICM45686_SPI_BUS,   ICM45686_CS_PIN,    NONE,  DEVFLAGS_NONE,  IMU_ICM45686_ALIGN);
     #endif
 
+    #if defined(USE_IMU_ICM56686)
+        BUSDEV_REGISTER_SPI(busdev_icm56686,    DEVHW_ICM56686,     ICM56686_SPI_BUS,   ICM56686_CS_PIN,    NONE,  DEVFLAGS_NONE,  IMU_ICM56686_ALIGN);
+    #endif
+
 #endif
 
 
@@ -431,7 +435,11 @@
 /** OTHER HARDWARE **/
 
 #if defined(USE_MAX7456)
-    BUSDEV_REGISTER_SPI(busdev_max7456,     DEVHW_MAX7456,      MAX7456_SPI_BUS,    MAX7456_CS_PIN,     NONE,           DEVFLAGS_USE_RAW_REGISTERS | DEVFLAGS_SPI_MODE_0,  0);
+    // SPI mode 0 by default. A target can define DEVFLAGS_NONE to get mode 3.
+    #if !defined(MAX7456_SPI_FLAGS)
+    #define MAX7456_SPI_FLAGS DEVFLAGS_SPI_MODE_0
+    #endif
+    BUSDEV_REGISTER_SPI(busdev_max7456,     DEVHW_MAX7456,      MAX7456_SPI_BUS,    MAX7456_CS_PIN,     NONE,           DEVFLAGS_USE_RAW_REGISTERS | MAX7456_SPI_FLAGS,  0);
 #endif
 
 #if defined(USE_FLASH_M25P16) && defined(M25P16_SPI_BUS)
