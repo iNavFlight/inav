@@ -31,7 +31,7 @@
 
 #if defined(USE_BARO_BMP280)
 
-// BMP280, address 0x76
+// BMP280
 
 typedef struct bmp280_calib_param_s {
     uint16_t dig_T1; /* calibration T1 data */
@@ -155,7 +155,7 @@ static bool deviceDetect(busDevice_t * busDev)
 
 bool bmp280Detect(baroDev_t *baro)
 {
-    baro->busDev = busDeviceInit(BUSTYPE_ANY, DEVHW_BMP280, 0, OWNER_BARO);
+    baro->busDev = baroBusDeviceInit(baro, DEVHW_BMP280);
     if (baro->busDev == NULL) {
         return false;
     }

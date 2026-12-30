@@ -52,6 +52,7 @@ extern baro_t baro;
 
 typedef struct barometerConfig_s {
     uint8_t baro_hardware;                  // Barometer hardware to use
+    uint8_t baro_i2c_address;               // 0 uses the target's registered addresses
     uint16_t baro_calibration_tolerance;    // Baro calibration tolerance (cm at sea level)
     float baro_temp_correction;             // Baro temperature correction value (cm/K)
 } barometerConfig_t;

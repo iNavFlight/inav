@@ -240,7 +240,7 @@ static bool spl06_configure_measurements(baroDev_t *baro)
 
 bool spl06Detect(baroDev_t *baro)
 {
-    baro->busDev = busDeviceInit(BUSTYPE_ANY, DEVHW_SPL06, 0, OWNER_BARO);
+    baro->busDev = baroBusDeviceInit(baro, DEVHW_SPL06);
     if (baro->busDev == NULL) {
         return false;
     }

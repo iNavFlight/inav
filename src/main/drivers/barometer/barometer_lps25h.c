@@ -312,7 +312,7 @@ STATIC_UNIT_TESTED bool lps25h_calculate(baroDev_t * baro, int32_t * pressure, i
 
 bool lps25hDetect(baroDev_t *baro)
 {
-    baro->busDev = busDeviceInit(BUSTYPE_ANY, DEVHW_LPS25H, 0, OWNER_BARO);
+    baro->busDev = baroBusDeviceInit(baro, DEVHW_LPS25H);
     if (baro->busDev == NULL) {
         return false;
     }

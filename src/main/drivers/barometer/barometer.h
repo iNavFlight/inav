@@ -34,6 +34,7 @@ typedef bool (*baroCalculateFuncPtr)(struct baroDev_s * baro, int32_t *pressure,
  */
 typedef struct baroDev_s {
     busDevice_t * busDev;
+    uint8_t i2cAddress;
     bool combined_read;         // get_up delivers temperature as well, the temperature phase is skipped
     uint16_t ut_delay;
     uint16_t up_delay;
@@ -45,3 +46,16 @@ typedef struct baroDev_s {
     baroOpFuncPtr get_up;
     baroCalculateFuncPtr calculate;
 } baroDev_t;
+
+static inline busDevice_t *baroBusDeviceInit(const baroDev_t *baro, devHardwareType_e hw)
+{
+    busDevice_t *dev = busDeviceInit(BUSTYPE_ANY, hw, 0, OWNER_BARO);
+#ifdef USE_I2C
+    if (dev && dev->busType == BUSTYPE_I2C && baro->i2cAddress) {
+        dev->busdev.i2c.address = baro->i2cAddress;
+    }
+#else
+    (void)baro;
+#endif
+    return dev;
+}

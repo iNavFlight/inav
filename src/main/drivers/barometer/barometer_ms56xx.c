@@ -232,7 +232,7 @@ static bool deviceInit(baroDev_t *baro)
 #ifdef USE_BARO_MS5607
 bool ms5607Detect(baroDev_t *baro)
 {
-    baro->busDev = busDeviceInit(BUSTYPE_ANY, DEVHW_MS5607, 0, OWNER_BARO);
+    baro->busDev = baroBusDeviceInit(baro, DEVHW_MS5607);
     if (baro->busDev == NULL) {
         return false;
     }
@@ -256,7 +256,7 @@ bool ms5607Detect(baroDev_t *baro)
 #ifdef USE_BARO_MS5611
 bool ms5611Detect(baroDev_t *baro)
 {
-    baro->busDev = busDeviceInit(BUSTYPE_ANY, DEVHW_MS5611, 0, OWNER_BARO);
+    baro->busDev = baroBusDeviceInit(baro, DEVHW_MS5611);
     if (baro->busDev == NULL) {
         return false;
     }
