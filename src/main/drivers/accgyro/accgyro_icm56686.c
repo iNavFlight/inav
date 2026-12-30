@@ -180,7 +180,8 @@ static bool icm56686ReadTemperature(gyroDev_t *gyro, int16_t *temperature)
 
 static void icm56686GyroInit(gyroDev_t *gyro)
 {
-    gyro->sampleRateIntervalUs = 1000000 / 6400;
+    // The sensor has no 4 kHz ODR. Poll its 6.4 kHz output at the requested gyro task rate.
+    gyro->sampleRateIntervalUs = gyro->requestedSampleIntervalUs;
 }
 
 static void icm56686AccInit(accDev_t *acc)
