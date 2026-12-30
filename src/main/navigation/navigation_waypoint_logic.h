@@ -55,7 +55,7 @@ static inline bool navMissionRelativeWaypointIndexToAbsolute(
  * the mission being received between calls, lastWaypointNumber the last waypoint
  * handled. Returns false when there is no record to clear: special waypoints
  * (0 = home, 255 = desired position), missions beyond the last record, and
- * waypoints sent again, which must not count a mission twice.
+ * waypoints out of order or sent again, which setWaypoint() refuses as well.
  */
 static inline bool navMissionUploadApproachIndex(
     const uint8_t waypointNumber,
@@ -73,7 +73,7 @@ static inline bool navMissionUploadApproachIndex(
 
     if (waypointNumber == 1) {
         *missionIndex = 0;
-    } else if (waypointNumber <= *lastWaypointNumber) {
+    } else if (waypointNumber != *lastWaypointNumber + 1) {
         return false;
     }
     *lastWaypointNumber = waypointNumber;

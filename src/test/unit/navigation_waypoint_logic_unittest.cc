@@ -117,3 +117,24 @@ TEST(NavigationWaypointLogicTest, WaypointSentAgainDoesNotCountTheMissionTwice)
     EXPECT_TRUE(uploadWaypoint(1, true, &missionIndex, &lastWaypoint, &approachIndex));
     EXPECT_EQ(8, approachIndex);
 }
+
+TEST(NavigationWaypointLogicTest, WaypointSentTooEarlyIsNotCounted)
+{
+    uint8_t missionIndex = 0;
+    uint8_t lastWaypoint = 0;
+    uint8_t approachIndex = 0;
+
+    // Two missions of two waypoints. Waypoint 3 comes before 2: setWaypoint() refuses it, so it must not count
+    EXPECT_TRUE(uploadWaypoint(1, false, &missionIndex, &lastWaypoint, &approachIndex));
+    approachIndex = 99;
+    EXPECT_FALSE(uploadWaypoint(3, false, &missionIndex, &lastWaypoint, &approachIndex));
+    EXPECT_EQ(99, approachIndex);
+
+    // Sent again in order, every waypoint gets its own mission's record
+    EXPECT_TRUE(uploadWaypoint(2, true, &missionIndex, &lastWaypoint, &approachIndex));
+    EXPECT_EQ(8, approachIndex);
+    EXPECT_TRUE(uploadWaypoint(3, false, &missionIndex, &lastWaypoint, &approachIndex));
+    EXPECT_EQ(9, approachIndex);
+    EXPECT_TRUE(uploadWaypoint(4, true, &missionIndex, &lastWaypoint, &approachIndex));
+    EXPECT_EQ(9, approachIndex);
+}
