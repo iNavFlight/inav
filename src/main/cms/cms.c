@@ -416,6 +416,7 @@ static int cmsDrawMenuEntry(displayPort_t *pDisplay, const OSD_Entry *p, uint8_t
     case OME_String:
         if (IS_PRINTVALUE(p, screenRow) && p->data) {
             strncpy(buff, p->data, CMS_DRAW_BUFFER_LEN);
+            buff[CMS_DRAW_BUFFER_LEN] = '\0';
             cnt = cmsDrawMenuItemValue(pDisplay, buff, sizeof(buff), row, CMS_DRAW_BUFFER_LEN);
             CLR_PRINTVALUE(p, screenRow);
         }
@@ -430,8 +431,9 @@ static int cmsDrawMenuEntry(displayPort_t *pDisplay, const OSD_Entry *p, uint8_t
                 // Special case of sub menu entry with optional value display.
                 char *str = p->menufunc();
                 strncpy(buff, str, CMS_DRAW_BUFFER_LEN);
+                buff[CMS_DRAW_BUFFER_LEN] = '\0';
             }
-            strncat(buff, ">", CMS_DRAW_BUFFER_LEN);
+            strncat(buff, ">", sizeof(buff) - strlen(buff) - 1);
 
             row = smallScreen ? row - 1 : row;
             cnt = cmsDrawMenuItemValue(pDisplay, buff, sizeof(buff), row, strlen(buff));
@@ -471,6 +473,7 @@ static int cmsDrawMenuEntry(displayPort_t *pDisplay, const OSD_Entry *p, uint8_t
             const OSD_TAB_t *ptr = p->data;
             char * str = (char *)ptr->names[*ptr->val];
             strncpy(buff, str, CMS_DRAW_BUFFER_LEN);
+            buff[CMS_DRAW_BUFFER_LEN] = '\0';
             cnt = cmsDrawMenuItemValue(pDisplay, buff, sizeof(buff), row, CMS_DRAW_BUFFER_LEN);
             CLR_PRINTVALUE(p, screenRow);
         }
@@ -576,7 +579,8 @@ static int cmsDrawMenuEntry(displayPort_t *pDisplay, const OSD_Entry *p, uint8_t
                     ftoa(*(float *)valuePointer, buff);
                     break;
                 case VAR_STRING:
-                    strncpy(buff, valuePointer, sizeof(buff));
+                    strncpy(buff, valuePointer, sizeof(buff) - 1);
+                    buff[sizeof(buff) - 1] = '\0';
                     break;
             }
             if (buff[0] == '\0') {
@@ -600,12 +604,13 @@ static int cmsDrawMenuEntry(displayPort_t *pDisplay, const OSD_Entry *p, uint8_t
                         {
                             const char *str = settingLookupValueName(var, value);
                             strncpy(buff, str ? str : SETTING_INVALID_VALUE_NAME, sizeof(buff) - 1);
+                            buff[sizeof(buff) - 1] = '\0';
                             maxSize = MAX(settingGetValueNameMaxSize(var), strlen(SETTING_INVALID_VALUE_NAME));
                         }
                         break;
                 }
                 if (suffix) {
-                    strcat(buff, suffix);
+                    strncat(buff, suffix, sizeof(buff) - strlen(buff) - 1);
                 }
             }
             cnt = cmsDrawMenuItemValue(pDisplay, buff, sizeof(buff), row, maxSize);
