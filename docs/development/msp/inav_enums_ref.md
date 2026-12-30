@@ -446,7 +446,6 @@
 | `ACC_ICM40609D` | 12 |  |
 | `ACC_FAKE` | 13 |  |
 | `ACC_ICM56686` | 14 |  |
-| `ACC_MAX` | ACC_ICM56686 |  |
 
 ---
 ## <a id="enum-accevent_t"></a>`accEvent_t`
