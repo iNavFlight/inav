@@ -158,6 +158,7 @@ TEST_F(Icm56686Test, RejectsUnchangedResolutionAfterWrite)
 TEST_F(Icm56686Test, ConfiguresFiltersAndScalesBeforePowerUp)
 {
     ASSERT_TRUE(icm56686GyroDetect(&gyro));
+    gyro.requestedSampleIntervalUs = 250;
     gyro.initFn(&gyro);
     ASSERT_TRUE(icm56686AccDetect(&acc));
     acc.initFn(&acc);
@@ -173,7 +174,7 @@ TEST_F(Icm56686Test, ConfiguresFiltersAndScalesBeforePowerUp)
     EXPECT_EQ(regs[0x1F], 0x15);
     EXPECT_EQ(regs[0x20], 0x13);
     EXPECT_EQ(regs[0x14], 0x0F);
-    EXPECT_EQ(gyro.sampleRateIntervalUs, 156u);
+    EXPECT_EQ(gyro.sampleRateIntervalUs, 250u);
     EXPECT_EQ(gyro.gyroAlign, CW90_DEG);
     EXPECT_EQ(acc.accAlign, CW90_DEG);
     EXPECT_EQ(acc.acc_1G, 2048);
