@@ -5338,6 +5338,9 @@ bool findNearestSafeHome(void)
              posControl.safehomeState.nearestSafeHome = currentSafeHome;
         }
     }
+#ifdef USE_GEOZONE
+    geozoneSafeHomeChanged();
+#endif
     if (posControl.safehomeState.index >= 0) {
 		posControl.safehomeState.distance = nearest_safehome_distance;
     } else {

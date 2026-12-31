@@ -177,7 +177,7 @@ void autotuneFixedWingUpdate(const flight_dynamics_index_t axis, float desiredRa
     const float absReachedRate = fabsf(reachedRate);
     const float absPidOutput = fabsf(pidOutput);
     const bool correctDirection = (desiredRate>0) == (reachedRate>0);
-    float rateFullStick;
+    float rateFullStick = 0.0f;
 
     bool gainsUpdated = false;
     bool ratesUpdated = false;

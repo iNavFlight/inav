@@ -241,6 +241,8 @@ void osdDrawPointGetGrid(uint8_t *gx, uint8_t *gy, const displayPort_t *display,
 {
     UNUSED(display);
 
+    *gx = 0;
+    *gy = 0;
     switch (p->type) {
         case OSD_DRAW_POINT_TYPE_GRID:
             *gx = p->grid.gx;
@@ -257,6 +259,8 @@ void osdDrawPointGetPixels(int *px, int *py, const displayPort_t *display, const
 {
     UNUSED(display);
 
+    *px = 0;
+    *py = 0;
     switch (p->type) {
         case OSD_DRAW_POINT_TYPE_GRID:
             *px = p->grid.gx * (canvas ? canvas->gridElementWidth : CANVAS_DEFAULT_GRID_ELEMENT_WIDTH);

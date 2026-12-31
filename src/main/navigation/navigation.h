@@ -225,6 +225,7 @@ fpVector3_t *geozoneGetCurrentRthAvoidWaypoint(void);
 void geozoneSetupRTH(void);
 void geozoneResetRTH(void);
 void geozoneUpdateMaxHomeAltitude(void);
+void geozoneSafeHomeChanged(void);
 uint32_t geozoneGetDetectionDistance(void);
 
 void activateSendTo(void);
