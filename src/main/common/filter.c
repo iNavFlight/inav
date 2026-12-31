@@ -301,37 +301,50 @@ FAST_CODE void biquadFilterUpdate(biquadFilter_t *filter, float filterFreq, uint
     filter->y2 = y2;
 }
 
-void initFilter(const uint8_t filterType, filter_t *filter, const float cutoffFrequency, const uint32_t refreshRate) {
+void initFilter(const filterType_e filterType, filter_t *filter, const float cutoffFrequency, const uint32_t refreshRate) {
     const float dT = US2S(refreshRate);
 
     if (cutoffFrequency) {
-        if (filterType == FILTER_PT1) {
-            pt1FilterInit(&filter->pt1, cutoffFrequency, dT);
-        } else if (filterType == FILTER_PT2) {
-            pt2FilterInit(&filter->pt2, pt2FilterGain(cutoffFrequency, dT));
-        } else if (filterType == FILTER_PT3) {
-            pt3FilterInit(&filter->pt3, pt3FilterGain(cutoffFrequency, dT));
-        } else if (filterType == FILTER_LULU) {
-            luluFilterInit(&filter->lulu, cutoffFrequency);
-        } else {
-            biquadFilterInitLPF(&filter->biquad, cutoffFrequency, refreshRate);
+        switch (filterType) {
+            case FILTER_PT1:
+                pt1FilterInit(&filter->pt1, cutoffFrequency, dT);
+                break;
+            case FILTER_PT3:
+                pt3FilterInit(&filter->pt3, pt3FilterGain(cutoffFrequency, dT));
+                break;
+            case FILTER_LULU:
+                luluFilterInit(&filter->lulu, cutoffFrequency);
+                break;
+            case FILTER_BIQUAD:
+                biquadFilterInitLPF(&filter->biquad, cutoffFrequency, refreshRate);
+                break;
+            case FILTER_PT2:
+            default:
+                pt2FilterInit(&filter->pt2, pt2FilterGain(cutoffFrequency, dT));
         }
     }
 }
 
-void assignFilterApplyFn(uint8_t filterType, float cutoffFrequency, filterApplyFnPtr *applyFn) {
+void assignFilterApplyFn(filterType_e filterType, float cutoffFrequency, filterApplyFnPtr *applyFn) {
     *applyFn = nullFilterApply;
+
     if (cutoffFrequency) {
-        if (filterType == FILTER_PT1) {
-            *applyFn = (filterApplyFnPtr) pt1FilterApply;
-        } else if (filterType == FILTER_PT2) {
-            *applyFn = (filterApplyFnPtr) pt2FilterApply;
-        } else if (filterType == FILTER_PT3) {
-            *applyFn = (filterApplyFnPtr) pt3FilterApply;
-        } else if (filterType == FILTER_LULU) {
-            *applyFn = (filterApplyFnPtr) luluFilterApply;
-        } else {
-            *applyFn = (filterApplyFnPtr) biquadFilterApply;
+        switch (filterType) {
+            case FILTER_PT1:
+                *applyFn = (filterApplyFnPtr) pt1FilterApply;
+                break;
+            case FILTER_PT3:
+                *applyFn = (filterApplyFnPtr) pt3FilterApply;
+                break;
+            case FILTER_LULU:
+                *applyFn = (filterApplyFnPtr) luluFilterApply;
+                break;
+            case FILTER_BIQUAD:
+                *applyFn = (filterApplyFnPtr) biquadFilterApply;
+                break;
+            case FILTER_PT2:
+            default:
+                *applyFn = (filterApplyFnPtr) pt2FilterApply;
         }
     }
 }
