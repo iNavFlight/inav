@@ -68,6 +68,17 @@ float getEstimatedWindSpeed(int axis)
     return estimatedWind[axis];
 }
 
+bool getEstimatedWindSnapshot(float *north, float *east)
+{
+    *north = estimatedWind[X];
+    *east = estimatedWind[Y];
+    return hasValidWindEstimate && STATE(GPS_FIX) && gpsSol.flags.validVelNE && gpsSol.flags.validVelD
+#ifdef USE_GPS_FIX_ESTIMATION
+        && !STATE(GPS_ESTIMATED_FIX)
+#endif
+        ;
+}
+
 float getEstimatedHorizontalWindSpeed(uint16_t *angle)
 {
     float xWindSpeed = getEstimatedWindSpeed(X);
