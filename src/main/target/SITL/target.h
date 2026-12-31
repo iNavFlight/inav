@@ -87,6 +87,8 @@
 
 #undef MAX_MIXER_PROFILE_COUNT
 #define MAX_MIXER_PROFILE_COUNT 2
+// common.h is read before MCU_FLASH_SIZE is defined below, so its "> 512 KB" features miss SITL
+#define USE_AUTO_TRANSITION
 
 #define USE_MSP_OSD
 #define USE_OSD
@@ -128,8 +130,6 @@
 #undef USE_SPI
 
 // Some dummys
-#define MCU_FLASH_SIZE 2048
-
 #define LED_STRIP_TIMER 1
 #define SOFTSERIAL_1_TIMER 2
 #define SOFTSERIAL_2_TIMER 3
