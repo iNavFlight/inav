@@ -60,12 +60,13 @@ For CRSF/ELRS use a full UART (TX + RX), e.g. TELEM2 or SERIAL5, instead of RC I
 
 ## Outputs
 
-| Outputs | Timer | DShot |
+| Outputs | Timer | Use |
 |---|---|---|
-| M1-M4 | TIM1 | yes |
-| M5-M8 | TIM4 | yes (M8 PWM only) |
-| M9-M12 | TIM5 | yes |
-| M13-M14 | TIM12 | no |
+| M1-M4 | TIM1 | motors (PWM/DShot) or servos |
+| M5-M7 | TIM4 | motors (PWM/DShot) or servos |
+| M8 | TIM4 | servo only (no DMA) |
+| M9-M12 | TIM5 | motors (PWM/DShot) or servos |
+| M13-M14 | TIM12 | servo only (no DMA) |
 
 All outputs of one timer group run with the same protocol and rate - put motors and servos on different groups.
 

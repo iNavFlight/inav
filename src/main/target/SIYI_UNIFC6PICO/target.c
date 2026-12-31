@@ -40,15 +40,15 @@ timerHardware_t timerHardware[] = {
     DEF_TIM(TIM4,  CH1, PD12, TIM_USE_OUTPUT_AUTO, 0, 4),   // M5
     DEF_TIM(TIM4,  CH2, PD13, TIM_USE_OUTPUT_AUTO, 0, 5),   // M6
     DEF_TIM(TIM4,  CH3, PD14, TIM_USE_OUTPUT_AUTO, 0, 6),   // M7
-    DEF_TIM(TIM4,  CH4, PD15, TIM_USE_OUTPUT_AUTO, 0, 0),   // M8  (no DMA)
+    DEF_TIM(TIM4,  CH4, PD15, TIM_USE_SERVO,       0, 0),   // M8  (TIM4_CH4 has no DMA request: servo only)
 
     DEF_TIM(TIM5,  CH1, PH10, TIM_USE_OUTPUT_AUTO, 0, 7),   // M9
     DEF_TIM(TIM5,  CH2, PH11, TIM_USE_OUTPUT_AUTO, 0, 9),   // M10
     DEF_TIM(TIM5,  CH3, PH12, TIM_USE_OUTPUT_AUTO, 0, 10),  // M11
     DEF_TIM(TIM5,  CH4, PI0,  TIM_USE_OUTPUT_AUTO, 0, 11),  // M12
 
-    DEF_TIM(TIM12, CH1, PH6,  TIM_USE_OUTPUT_AUTO, 0, 0),   // M13 (no DMA, PWM only)
-    DEF_TIM(TIM12, CH2, PH9,  TIM_USE_OUTPUT_AUTO, 0, 0),   // M14 (no DMA, PWM only)
+    DEF_TIM(TIM12, CH1, PH6,  TIM_USE_SERVO,       0, 0),   // M13 (TIM12 has no DMA request: servo only)
+    DEF_TIM(TIM12, CH2, PH9,  TIM_USE_SERVO,       0, 0),   // M14 (TIM12 has no DMA request: servo only)
 
     DEF_TIM(TIM16, CH1, PF6,  TIM_USE_BEEPER,      0, 0),   // Buzzer
 };

@@ -54,7 +54,7 @@
 #define SPI1_MOSI_PIN           PD7
 
 #define USE_IMU_BMI088
-// ArduPilot: ROTATION_YAW_90
+// Verified on hardware (ArduPilot rotation names are not directly comparable)
 #define IMU_BMI088_ALIGN        CW270_DEG_FLIP
 #define BMI088_SPI_BUS          BUS_SPI1
 #define BMI088_GYRO_CS_PIN      PA10
@@ -69,7 +69,7 @@
 #define SPI4_MOSI_PIN           PE6
 
 #define USE_IMU_ICM45686
-// ArduPilot: ROTATION_PITCH_180
+// Verified on hardware (ArduPilot rotation names are not directly comparable)
 #define IMU_ICM45686_ALIGN      CW180_DEG
 #define ICM45686_SPI_BUS        BUS_SPI4
 #define ICM45686_CS_PIN         PE3
