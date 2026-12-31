@@ -77,8 +77,11 @@ def parse_args():
     parser.add_argument("--dry-run", action="store_true",
                          help="Print what would be deleted without deleting anything")
     parser.add_argument("--older-than", type=int, metavar="DAYS",
-                         help="Also delete releases published DAYS+ ago, regardless of PR merge status")
-    return parser.parse_args()
+                         help="Also delete releases published DAYS+ ago, regardless of PR merge status (non-negative DAYS)")
+    args = parser.parse_args()
+    if args.older_than is not None and args.older_than < 0:
+        parser.error("--older-than must be a non-negative number of days")
+    return args
 
 
 def main():
