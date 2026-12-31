@@ -300,7 +300,7 @@ static void icm42605AccAndGyroInit(gyroDev_t *gyro)
     busWrite(dev, ICM42605_RA_INT_CONFIG0, ICM42605_UI_DRDY_INT_CLEAR_ON_SBR);
     delay(100);
 
-    uint8_t intConfig1Value;
+    uint8_t intConfig1Value = 0;    // keeps the result defined if the read fails
 
     busWrite(dev, ICM42605_RA_INT_SOURCE0, ICM42605_UI_DRDY_INT1_EN_ENABLED);
 

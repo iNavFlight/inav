@@ -25,6 +25,7 @@
 #include <stdint.h>
 
 #define RX_BUFFER_SIZE 32
+#define CAN_SLAVE_START_FILTER_BANK 14   // CAN_FMR.CAN2SB reset value: banks 0-13 for CAN1, 14-27 for CAN2
 
 struct Timings {
         uint16_t prescaler;
@@ -76,6 +77,7 @@ int16_t canardSTM32CAN1_Init(uint32_t bitrate)
     sFilterConfig.FilterMode = CAN_FILTERMODE_IDMASK;
     sFilterConfig.FilterScale = CAN_FILTERSCALE_32BIT;
     sFilterConfig.FilterActivation = ENABLE;
+    sFilterConfig.SlaveStartFilterBank = CAN_SLAVE_START_FILTER_BANK;
 
     hcan1.Instance = CAN1;
     hcan1.Init.Mode = CAN_MODE_NORMAL;
