@@ -92,6 +92,7 @@ Selection of acc hardware. See Wiki Sensor auto detect and hardware failure dete
 | ICM45686 |  |
 | ICM40609D |  |
 | FAKE |  |
+| ICM56686 |  |
 
 ---
 
@@ -973,8 +974,8 @@ Defines the type of stage 1 D-term LPF filter. Possible values: `PT1`, `BIQUAD`,
 | Allowed Values |  |
 | --- | --- |
 | PT1 |  |
-| BIQUAD |  |
-| PT2 | Default |
+| BIQUAD | Default |
+| PT2 |  |
 | PT3 |  |
 | LULU |  |
 
