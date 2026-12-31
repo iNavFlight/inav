@@ -173,7 +173,6 @@
 
 static timeMs_t linearDescentMessageMs  = 0;
 static timeMs_t notify_settings_saved   = 0;
-static bool     savingSettings          = false;
 
 static unsigned currentLayout = 0;
 static int layoutOverride = -1;
@@ -287,12 +286,7 @@ static void osdFormatTime_MMSS(char *buff, int m, int s)
     buff[5] = '\0';
 }
 
-void osdStartedSaveProcess(void) {
-    savingSettings = true;
-}
-
 void osdShowEEPROMSavedNotification(void) {
-    savingSettings = false;
     notify_settings_saved = millis() + 5000;
 }
 
@@ -800,7 +794,7 @@ static void osdFormatCoordinate(char *buff, char sym, int32_t val)
         buff[1 + integerDigits] += SYM_ZERO_HALF_LEADING_DOT - '0';
     } else {
         // DJICOMPAT mode enabled
-        decimalDigits = tfp_sprintf(buff + 1 + integerDigits, ".%06d", (int)decimalPart);
+        decimalDigits = tfp_sprintf(buff + 1 + integerDigits, ".%07d", (int)decimalPart);
     }
     // Fill up to coordinateLength with zeros
     int total = 1 + integerDigits + decimalDigits;
@@ -1261,8 +1255,9 @@ uint16_t osdGetRemainingGlideTime(void) {
     value = pt1FilterApply3(&glideTimeFilterState, isnormal(value) ? value : 0, MS2S(curTimeMs - glideTimeUpdatedMs));
     glideTimeUpdatedMs = curTimeMs;
 
-    if (value < 0) {
-        value = osdGetAltitude() / abs((int)value);
+    const int32_t altitude = osdGetAltitude();
+    if (value <= -1 && altitude > 0) {
+        value = altitude / abs((int)value);
     } else {
         value = 0;
     }
@@ -2855,6 +2850,12 @@ static bool osdDrawSingleElement(uint8_t item)
 
     case OSD_RX_POWER_DOWNLINK:
         {
+            // 0 means the link does not report receiver power (e.g. ExpressLRS over CRSF)
+            if (rxLinkStatistics.downlinkTXPower == 0) {
+                displayWrite(osdDisplayPort, elemPosX, elemPosY, "      ");
+                return true;
+            }
+
             if (!failsafeIsReceivingRxData())
                 tfp_sprintf(buff, "%s%c%c", "    ", SYM_MW, SYM_AH_DECORATION_DOWN);
             else
@@ -3506,8 +3507,7 @@ static bool osdDrawSingleElement(uint8_t item)
     case OSD_AIR_SPEED:
         {
         #ifdef USE_PITOT
-            if (pitotIsHealthy())
-            {
+            if (pitotIsHealthy()) {
                 const float airspeed_estimate = getAirspeedEstimate();
                 osdFormatVelocityStr(buff, airspeed_estimate, OSD_SPEED_TYPE_AIR, false);
                 if ((osdConfig()->airspeed_alarm_min != 0 && airspeed_estimate < osdConfig()->airspeed_alarm_min) ||
@@ -5070,7 +5070,8 @@ uint8_t drawStat_BatteryVoltage(uint8_t col, uint8_t row, uint8_t statValX)
     strcat(osdFormatTrimWhiteSpace(buff), "/");
     multiValueXOffset = strlen(buff);
     // AverageCell
-    osdFormatCentiNumber(buff + multiValueXOffset, stats.min_voltage / getBatteryCellCount(), 0, 2, 0, 3, false);
+    const uint8_t cellCount = getBatteryCellCount();
+    osdFormatCentiNumber(buff + multiValueXOffset, cellCount ? stats.min_voltage / cellCount : 0, 0, 2, 0, 3, false);
     osdWriteChar(buff + strlen(buff), SYM_VOLT);
 
     displayWrite(osdDisplayPort, statValX, row++, buff);
@@ -5504,16 +5505,19 @@ static void osdShowStats(bool isSinglePageStatsCompatible, uint8_t page)
     // The following has been commented out as it will be added in #9688
     // uint16_t rearmMs = (emergInflightRearmEnabled()) ? emergencyInFlightRearmTimeMS() : 0;
 
+
+    // if (savingSettings) {
+        // displayWrite(osdDisplayPort, (osdDisplayPort->cols - strlen(OSD_MESSAGE_STR(OSD_MSG_SAVING_SETTNGS))) / 2, row++, OSD_MESSAGE_STR(OSD_MSG_SAVING_SETTNGS));
+    // /*} else if (rearmMs > 0) { // Show rearming time if settings not actively being saved. Ignore the settings saved message if rearm available.
+        // char emReArmMsg[23];
+        // tfp_sprintf(emReArmMsg, "** REARM PERIOD: ");
+        // tfp_sprintf(emReArmMsg + strlen(emReArmMsg), "%02d", (uint8_t)MS2S(rearmMs));
+        // strcat(emReArmMsg, " **\0");
+        // displayWrite(osdDisplayPort, statNameX, top++, OSD_MESSAGE_STR(emReArmMsg));*/
+    // } else
+
     // Adds 1 row
-    if (savingSettings) {
-        displayWrite(osdDisplayPort, (osdDisplayPort->cols - strlen(OSD_MESSAGE_STR(OSD_MSG_SAVING_SETTNGS))) / 2, row++, OSD_MESSAGE_STR(OSD_MSG_SAVING_SETTNGS));
-    /*} else if (rearmMs > 0) { // Show rearming time if settings not actively being saved. Ignore the settings saved message if rearm available.
-        char emReArmMsg[23];
-        tfp_sprintf(emReArmMsg, "** REARM PERIOD: ");
-        tfp_sprintf(emReArmMsg + strlen(emReArmMsg), "%02d", (uint8_t)MS2S(rearmMs));
-        strcat(emReArmMsg, " **\0");
-        displayWrite(osdDisplayPort, statNameX, top++, OSD_MESSAGE_STR(emReArmMsg));*/
-    } else if (notify_settings_saved > 0) {
+    if (millis() < notify_settings_saved) {
         displayWrite(osdDisplayPort, (osdDisplayPort->cols - strlen(OSD_MESSAGE_STR(OSD_MSG_SETTINGS_SAVED))) / 2, row++, OSD_MESSAGE_STR(OSD_MSG_SETTINGS_SAVED));
     }
 
@@ -5962,12 +5966,11 @@ static void osdRefresh(timeUs_t currentTimeUs)
 
             // Process Save Settings messages
             static bool saveSettingsToggle = false;
-            if (notify_settings_saved) {
+            if (millis() < notify_settings_saved) {
                 if (!saveSettingsToggle) {
                     updateShowStats = true;
                     saveSettingsToggle = true;
                 }
-                if (millis() > notify_settings_saved) notify_settings_saved = 0;
             } else if (saveSettingsToggle) {
                 updateShowStats = true;
                 saveSettingsToggle = false;
@@ -6179,6 +6182,8 @@ textAttributes_t osdGetSystemMessage(char *buff, size_t buff_size, bool isCenter
     textAttributes_t elemAttr = TEXT_ATTRIBUTES_NONE;
 
     if (buff != NULL) {
+        timeMs_t currentTimeMs = millis();
+
         const char *message = NULL;
         /* WARNING: messageBuf is shared, use accordingly */
         char messageBuf[MAX(SETTING_MAX_NAME_LENGTH, OSD_MESSAGE_LENGTH + 1)];
@@ -6219,8 +6224,7 @@ textAttributes_t osdGetSystemMessage(char *buff, size_t buff_size, bool isCenter
                         ADD_MSG(OSD_MESSAGE_STR(OSD_MSG_ADJUSTING_WP_ALT));
                     } else {
                         // WP hold time countdown in seconds
-                        timeMs_t currentTime = millis();
-                        int holdTimeRemaining = posControl.waypointList[posControl.activeWaypointIndex].p1 - (int)(MS2S(currentTime - posControl.wpReachedTime));
+                        int holdTimeRemaining = posControl.waypointList[posControl.activeWaypointIndex].p1 - (int)(MS2S(currentTimeMs - posControl.wpReachedTime));
                         holdTimeRemaining = holdTimeRemaining >= 0 ? holdTimeRemaining : 0;
 
                         tfp_sprintf(messageBuf, "HOLDING WP FOR %2u S", holdTimeRemaining);
@@ -6248,7 +6252,7 @@ textAttributes_t osdGetSystemMessage(char *buff, size_t buff_size, bool isCenter
 #endif
                 if (FLIGHT_MODE(FAILSAFE_MODE)) {   // In FS mode while armed
                     if (NAV_Status.state == MW_NAV_STATE_LAND_SETTLE && posControl.landingDelay > 0) {
-                        uint16_t remainingHoldSec = MS2S(posControl.landingDelay - millis());
+                        uint16_t remainingHoldSec = MS2S(posControl.landingDelay - currentTimeMs);
                         tfp_sprintf(messageBuf, "LANDING DELAY: %3u SECONDS", remainingHoldSec);
 
                         ADD_MSG(messageBuf);
@@ -6460,29 +6464,29 @@ textAttributes_t osdGetSystemMessage(char *buff, size_t buff_size, bool isCenter
                 }
             }
 #endif
-        } else if (ARMING_FLAG(ARMING_DISABLED_ALL_FLAGS)) {    /* ADDS MAXIMUM OF 2 MESSAGES TO TOTAL */
-            unsigned invalidIndex;
+        } else {    // messages shown when not armed
+            if (ARMING_FLAG(ARMING_DISABLED_ALL_FLAGS)) {    /* ADDS MAXIMUM OF 2 MESSAGES TO TOTAL */
+                unsigned invalidIndex;
 
-            // Check if we're unable to arm for some reason
-            if (ARMING_FLAG(ARMING_DISABLED_INVALID_SETTING) && !settingsValidate(&invalidIndex)) {
-                const setting_t *setting = settingGet(invalidIndex);
-                settingGetName(setting, messageBuf);
-                for (int ii = 0; messageBuf[ii]; ii++) {
-                    messageBuf[ii] = sl_toupper(messageBuf[ii]);
+                // Check if we're unable to arm for some reason
+                if (ARMING_FLAG(ARMING_DISABLED_INVALID_SETTING) && !settingsValidate(&invalidIndex)) {
+                    const setting_t *setting = settingGet(invalidIndex);
+                    settingGetName(setting, messageBuf);
+                    for (int ii = 0; messageBuf[ii]; ii++) {
+                        messageBuf[ii] = sl_toupper(messageBuf[ii]);
+                    }
+                    invertedInfoMessage = messageBuf;
+                    ADD_MSG(invertedInfoMessage);
+
+                    invertedInfoMessage = OSD_MESSAGE_STR(OSD_MSG_INVALID_SETTING);
+                    ADD_MSG(invertedInfoMessage);
+                } else {
+                    invertedInfoMessage = OSD_MESSAGE_STR(OSD_MSG_UNABLE_ARM);
+                    ADD_MSG(invertedInfoMessage);
+                    // Show the reason for not arming
+                    ADD_MSG(osdArmingDisabledReasonMessage());
                 }
-                invertedInfoMessage = messageBuf;
-                ADD_MSG(invertedInfoMessage);
-
-                invertedInfoMessage = OSD_MESSAGE_STR(OSD_MSG_INVALID_SETTING);
-                ADD_MSG(invertedInfoMessage);
-            } else {
-                invertedInfoMessage = OSD_MESSAGE_STR(OSD_MSG_UNABLE_ARM);
-                ADD_MSG(invertedInfoMessage);
-                // Show the reason for not arming
-                ADD_MSG(osdArmingDisabledReasonMessage());
-            }
-        } else if (!ARMING_FLAG(ARMED)) {
-            if (isWaypointListValid()) {
+            } else if (isWaypointListValid()) {
                 ADD_MSG(OSD_MESSAGE_STR(OSD_MSG_WP_MISSION_LOADED));
             }
         }
@@ -6496,20 +6500,18 @@ textAttributes_t osdGetSystemMessage(char *buff, size_t buff_size, bool isCenter
         // The following has been commented out as it will be added in #9688
         // uint16_t rearmMs = (emergInflightRearmEnabled()) ? emergencyInFlightRearmTimeMS() : 0;
 
-        if (savingSettings == true) {
-           ADD_MSG(OSD_MESSAGE_STR(OSD_MSG_SAVING_SETTNGS));
-        /*} else if (rearmMs > 0) { // Show rearming time if settings not actively being saved. Ignore the settings saved message if rearm available.
-            char emReArmMsg[23];
-            tfp_sprintf(emReArmMsg, "** REARM PERIOD: ");
-            tfp_sprintf(emReArmMsg + strlen(emReArmMsg), "%02d", (uint8_t)MS2S(rearmMs));
-            strcat(emReArmMsg, " **\0");
-            ADD_MSG(OSD_MESSAGE_STR(emReArmMsg));*/
-        } else if (notify_settings_saved > 0) {
-            if (millis() > notify_settings_saved) {
-                notify_settings_saved = 0;
-            } else {
-                ADD_MSG(OSD_MESSAGE_STR(OSD_MSG_SETTINGS_SAVED));
-            }
+        // if (savingSettings == true) {
+           // ADD_MSG(OSD_MESSAGE_STR(OSD_MSG_SAVING_SETTNGS));
+        // /*} else if (rearmMs > 0) { // Show rearming time if settings not actively being saved. Ignore the settings saved message if rearm available.
+            // char emReArmMsg[23];
+            // tfp_sprintf(emReArmMsg, "** REARM PERIOD: ");
+            // tfp_sprintf(emReArmMsg + strlen(emReArmMsg), "%02d", (uint8_t)MS2S(rearmMs));
+            // strcat(emReArmMsg, " **\0");
+            // ADD_MSG(OSD_MESSAGE_STR(emReArmMsg));*/
+        // } else
+
+        if (currentTimeMs < notify_settings_saved) {
+            ADD_MSG(OSD_MESSAGE_STR(OSD_MSG_SETTINGS_SAVED));
         }
 
         if (messageCount > 0) {

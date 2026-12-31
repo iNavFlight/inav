@@ -602,33 +602,6 @@ static float updateHandoffScalingProgress(const timeMs_t currentTimeMs)
     return mixerProfileAT.handoffScalingProgress;
 }
 
-static bool hasUsableTransitionAirspeed(float *airspeedCmS)
-{
-#ifdef USE_PITOT
-    if (!sensors(SENSOR_PITOT) || !pitotGetValidForAirspeed() || pitotHasFailed()) {
-        return false;
-    }
-
-    if (detectedSensors[SENSOR_INDEX_PITOT] == PITOT_NONE) {
-        return false;
-    }
-
-    const float measuredAirspeedCmS = detectedSensors[SENSOR_INDEX_PITOT] == PITOT_VIRTUAL ?
-        getAirspeedEstimate() :
-        pitot.airSpeed;
-
-    if (isnan(measuredAirspeedCmS) || isinf(measuredAirspeedCmS)) {
-        return false;
-    }
-
-    *airspeedCmS = MAX(measuredAirspeedCmS, 0.0f);
-    return true;
-#else
-    UNUSED(airspeedCmS);
-    return false;
-#endif
-}
-
 static void preparePostSwitchFade(const int targetProfileIndex)
 {
     mixerProfileAT.postSwitchFadeMotorMask = 0;
@@ -862,8 +835,7 @@ static bool mixerATReadyForHotSwitch(const mixerProfileATRequest_e required_acti
     const uint32_t elapsedMs = currentTimeMs - mixerProfileAT.transitionStartTime;
     const uint32_t transitionTimerMs = MAX(0, currentMixerConfig.switchTransitionTimer) * 100;
     float airspeedCmS = 0.0f;
-    const bool usableAirspeedAvailable =
-        airspeedThresholdCmS > 0 && hasUsableTransitionAirspeed(&airspeedCmS);
+    const bool usableAirspeedAvailable = airspeedThresholdCmS > 0 && hasUsableTransitionAirspeed(&airspeedCmS);
 
     if (isTailSitterManualToMcCapture() && !usableAirspeedAvailable) {
         // Timer fallback is acceptable for the established tilt/pusher paths,
@@ -1046,14 +1018,26 @@ bool checkMixerATRequired(mixerProfileATRequest_e required_action)
 
     return requestAllowed && isTailSitterTransitionRequestSupported(required_action);
 #else
-    // Legacy 512 KB targets keep the original automated-switch behaviour.
-    if(currentMixerConfig.automated_switch){
-        if ((required_action == MIXERAT_REQUEST_RTH) && STATE(MULTIROTOR))
-        {
-            return true;
-        }
-        if ((required_action == MIXERAT_REQUEST_LAND) && STATE(AIRPLANE))
-        {
+    // Without a suitable target, RTH would restart the timer after every switch attempt.
+    if (!currentMixerConfig.automated_switch || !checkMixerProfileHotSwitchAvalibility() ||
+        nextMixerProfileIndex == currentMixerProfileIndex) {
+        return false;
+    }
+
+    const flyingPlatformType_e target = mixerConfigByIndex(nextMixerProfileIndex)->platformType;
+    if (required_action == MIXERAT_REQUEST_RTH) {
+        return STATE(MULTIROTOR) && target == PLATFORM_AIRPLANE;
+    }
+    if (required_action != MIXERAT_REQUEST_LAND || !STATE(AIRPLANE) || !isMultirotorTypePlatform(target)) {
+        return false;
+    }
+
+    // An untouched profile defaults to MULTIROTOR. Count only throttle-controlled
+    // motors in this profile, within the outputs allocated across all profiles.
+    const motorMixer_t *targetMix = mixerMotorMixersByIndex(nextMixerProfileIndex);
+    const uint8_t motorCount = getMotorCount();
+    for (unsigned i = 0; i < motorCount; i++) {
+        if (targetMix[i].throttle > 0.0f) {
             return true;
         }
     }
@@ -1062,7 +1046,7 @@ bool checkMixerATRequired(mixerProfileATRequest_e required_action)
 }
 
 bool mixerATUpdateState(mixerProfileATRequest_e required_action)
-{   
+{
 #ifdef USE_AUTO_TRANSITION
     //return true if mixerAT is done or not required
     bool reprocessState;
@@ -1223,7 +1207,7 @@ bool checkMixerProfileHotSwitchAvalibility(void)
 }
 
 void outputProfileUpdateTask(timeUs_t currentTimeUs)
-{   
+{
     UNUSED(currentTimeUs);
     if (cliMode) {
         return;

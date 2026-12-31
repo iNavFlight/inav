@@ -330,12 +330,18 @@ static void pwmAssignOutput(timMotorServoHardware_t *timOutputs, timerHardware_t
     }
 }
 
+static bool motorsUseHardwareTimers(void)
+{
+    return getMotorProtocolProperties(motorConfig()->motorPwmProtocol)->usesHwTimer;
+}
+
 void pwmBuildTimerOutputList(timMotorServoHardware_t *timOutputs)
 {
     timOutputs->maxTimMotorCount = 0;
     timOutputs->maxTimServoCount = 0;
 
-    const uint8_t motorCount = getMotorCount();
+    // A motor driven over a serial bus has no pad: reserving one would only take a servo's timer
+    const uint8_t motorCount = motorsUseHardwareTimers() ? getMotorCount() : 0;
 
     // Count servo outputs needed across all mixer profiles, matching
     // computeServoCount() / getServoCount() which also walk all profiles.
@@ -348,6 +354,7 @@ void pwmBuildTimerOutputList(timMotorServoHardware_t *timOutputs)
         for (int i = 0; i < MAX_SERVO_RULES; i++) {
             if (mixerServoMixersByIndex(j)[i].rate == 0) break;
             uint8_t ch = mixerServoMixersByIndex(j)[i].targetChannel;
+            if (ch >= MAX_SUPPORTED_SERVOS) continue;
             if (ch < minServo) minServo = ch;
             if (ch > maxServo) maxServo = ch;
             anyServo = true;
@@ -417,11 +424,6 @@ void pwmBuildTimerOutputList(timMotorServoHardware_t *timOutputs)
             }
         }
     }
-}
-
-static bool motorsUseHardwareTimers(void)
-{
-    return getMotorProtocolProperties(motorConfig()->motorPwmProtocol)->usesHwTimer;
 }
 
 static bool servosUseHardwareTimers(void)

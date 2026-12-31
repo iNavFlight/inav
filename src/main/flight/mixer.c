@@ -60,7 +60,6 @@
 #include "sensors/battery.h"
 
 #define MAX_THROTTLE 2000
-#define MAX_THROTTLE_ROVER 1850
 
 FASTRAM int16_t motor[MAX_SUPPORTED_MOTORS];
 FASTRAM int16_t motor_disarmed[MAX_SUPPORTED_MOTORS];
@@ -958,7 +957,8 @@ int16_t getThrottlePercent(bool useScaled)
     } else {
         thr = (rxGetChannelValue(THROTTLE) - PWM_RANGE_MIN) * 100 / (PWM_RANGE_MAX - PWM_RANGE_MIN);
     }
-    return thr;
+    // Below idle (disarmed, motor stop) it would go negative: MSP, iBus and MAVLink send it unsigned
+    return MAX(thr, 0);
 }
 
 uint16_t setDesiredThrottle(uint16_t throttle, bool allowMotorStop)
@@ -1034,16 +1034,5 @@ bool areMotorsStopped(void)
 }
 
 uint16_t getMaxThrottle(void) {
-
-    static uint16_t throttle = 0;
-
-    if (throttle == 0) {
-        if (STATE(ROVER) || STATE(BOAT)) {
-            throttle = MAX_THROTTLE_ROVER;
-        } else {
-            throttle = MAX_THROTTLE;
-        }
-    }
-
-    return throttle;
+    return MAX_THROTTLE;
 }

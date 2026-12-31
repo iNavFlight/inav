@@ -570,11 +570,10 @@ bool emergencyArmingUpdate(bool armingSwitchIsOn, bool forceArm)
     return counter >= EMERGENCY_ARMING_MIN_ARM_COUNT;
 }
 
-bool emergInflightRearmEnabled(void)
+static bool emergInflightRearmCheck(void)
 {
     /* Emergency rearm allowed within 5s timeout period after disarm if craft still flying */
     timeMs_t currentTimeMs = millis();
-    emergRearmStabiliseTimeout = 0;
 
     if ((lastDisarmReason != DISARM_SWITCH) ||
         (currentTimeMs > US2MS(lastDisarmTimeUs) + EMERGENCY_INFLIGHT_REARM_TIME_WINDOW_MS)) {
@@ -585,7 +584,18 @@ bool emergInflightRearmEnabled(void)
     bool mcDisarmVertVelCheck = STATE(MULTIROTOR) && (currentTimeMs > US2MS(lastDisarmTimeUs) + 1500) && fabsf(getEstimatedActualVelocity(Z)) > 100.0f;
 
     if (isProbablyStillFlying() || mcDisarmVertVelCheck) {
-        emergRearmStabiliseTimeout = currentTimeMs + 5000;  // activate Angle mode for 5s after rearm to help stabilise craft
+        return true;
+    }
+
+    return false;   // craft doesn't appear to be flying, don't allow emergency rearm
+}
+
+bool emergInflightRearmEnabled(void)
+{
+    emergRearmStabiliseTimeout = 0;
+
+    if (emergInflightRearmCheck()) {
+        emergRearmStabiliseTimeout = millis() + 5000;  // activate Angle mode for 5s after rearm to help stabilise craft
         ENABLE_STATE(IN_FLIGHT_EMERG_REARM);
         return true;
     }
@@ -685,7 +695,7 @@ bool fcSetArmState(bool arm)
         disarm(DISARM_SWITCH);
     }
 
-    return ARMING_FLAG(ARMED) == arm;
+    return (ARMING_FLAG(ARMED) != 0) == arm;
 }
 
 #define TELEMETRY_FUNCTION_MASK (FUNCTION_TELEMETRY_HOTT | FUNCTION_TELEMETRY_SMARTPORT | FUNCTION_TELEMETRY_LTM | FUNCTION_TELEMETRY_MAVLINK | FUNCTION_TELEMETRY_IBUS)
@@ -1008,7 +1018,7 @@ void taskMainPidLoop(timeUs_t currentTimeUs)
         armTime = 0;
 
         // Delay saving for 0.5s to allow other functions to process save actions on disarm
-        if (currentTimeUs - lastDisarmTimeUs > USECS_PER_SEC / 2) {
+        if (!emergInflightRearmCheck() && currentTimeUs - lastDisarmTimeUs > USECS_PER_SEC / 2) {
             processDelayedSave();
         }
     }
