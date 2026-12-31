@@ -37,12 +37,15 @@ extern "C" {
 
     #include "common/axis.h"
     #include "common/maths.h"
+    #include "common/quaternion.h"
     #include "common/time.h"
     #include "config/parameter_group.h"
     #include "config/parameter_group_ids.h"
     #include "drivers/pitotmeter/pitotmeter.h"
     #include "fc/runtime_config.h"
     #include "flight/pid.h"
+    #include "flight/imu.h"
+    #include "flight/mixer_transition_logic.h"
     #include "flight/wind_estimator.h"
     #include "io/gps.h"
     #include "sensors/barometer.h"
@@ -63,6 +66,8 @@ extern "C" {
 
     static bool windValid = true;
     static timeMs_t fakeMillis = 100000;
+    static fpVector3_t wind;
+    void imuUpdateTailSitter(void);
 
     // Stubs for the rest of pitotmeter.c's link surface (unreachable for the virtual pitot path)
     pidProfile_t pidProfile_Instance;
@@ -77,8 +82,7 @@ extern "C" {
     bool feature(uint32_t) { return false; }
     void sensorsSet(uint32_t) {}
     void sensorsClear(uint32_t) {}
-    float getEstimatedWindSpeed(int) { return 0.0f; }
-    void imuTransformVectorEarthToBody(fpVector3_t *) {}
+    float getEstimatedWindSpeed(int axis) { return wind.v[axis]; }
 
     timeMs_t millis(void) { return fakeMillis; }
     timeUs_t micros(void) { return (timeUs_t)fakeMillis * 1000; }
@@ -92,6 +96,10 @@ protected:
         memset(&posControl, 0, sizeof(posControl));
         detectedSensors[SENSOR_INDEX_PITOT] = PITOT_VIRTUAL;
         stateFlags = 0;
+        imuUpdateTailSitter();
+        quaternionInitUnit(&orientation);
+        memset(&wind, 0, sizeof(wind));
+        fakeMillis += 200;
         armingFlags = 0;
         ENABLE_STATE(GPS_FIX);
         windValid = true;
@@ -102,6 +110,21 @@ protected:
     bool airspeedValid() {
         pitotUpdate();   // virtual pitot: sets lastSeenHealthyMs, refreshes validity cache
         return pitotIsValidForAirspeed(true);
+    }
+
+    float sample() {
+        fakeMillis += 101;
+        pitotUpdate();
+        return getAirspeedEstimate();
+    }
+
+    void setPhysicalVelocity(float forward, float right, float up) {
+        ASSERT_FALSE(STATE(TAILSITTER));
+        fpVector3_t velocity = {{ forward, right, up }};
+        imuTransformVectorBodyToEarth(&velocity);
+        for (int axis = 0; axis < 3; axis++) {
+            posControl.actualState.abs.vel.v[axis] = velocity.v[axis] + wind.v[axis];
+        }
     }
 };
 
@@ -117,6 +140,20 @@ TEST_F(VirtualPitotValidity, NotValidWithoutGpsFix) {
 TEST_F(VirtualPitotValidity, NotValidWithoutWindEstimate) {
     windValid = false;
     EXPECT_FALSE(airspeedValid());
+}
+
+TEST_F(VirtualPitotValidity, DegradedAirspeedDoesNotSatisfyTransitionAccuracyRequirement) {
+    windValid = false;
+    pitotUpdate();
+    EXPECT_TRUE(pitotIsValidForAirspeed(false));
+    EXPECT_FALSE(pitotIsValidForAirspeed(true));
+
+    windValid = true;
+    EXPECT_TRUE(airspeedValid());
+    gpsSol.flags.validVelNE = false;
+    pitotUpdate();
+    EXPECT_FALSE(pitotIsValidForAirspeed(false));
+    EXPECT_FALSE(pitotIsValidForAirspeed(true));
 }
 
 TEST_F(VirtualPitotValidity, NotValidWhenHorizontalVelocityLost) {
@@ -136,4 +173,181 @@ TEST_F(VirtualPitotValidity, RecoversWhenVelocityReturns) {
     ASSERT_FALSE(airspeedValid());
     gpsSol.flags.validVelNE = true;
     EXPECT_TRUE(airspeedValid());
+}
+
+TEST_F(VirtualPitotValidity, NormalAirframesKeepLongitudinalProjection) {
+    // Tilt/pusher MC and FW profiles do not apply the tailsitter rotation.
+    for (const auto platform : { MULTIROTOR, AIRPLANE }) {
+        stateFlags = GPS_FIX | platform;
+        setPhysicalVelocity(1200, 900, 600);
+        EXPECT_FLOAT_EQ(sample(), 1200);
+        setPhysicalVelocity(-1200, 900, 600);
+        EXPECT_FLOAT_EQ(sample(), 1200);
+        setPhysicalVelocity(0, 2000, 2000);
+        EXPECT_FLOAT_EQ(sample(), 0);
+    }
+}
+
+TEST_F(VirtualPitotValidity, TailsitterUsesPhysicalNoseNotMcForwardAxis) {
+    setPhysicalVelocity(1600, 300, 190);
+    ENABLE_STATE(TAILSITTER);
+    imuUpdateTailSitter();
+    fpVector3_t body = posControl.actualState.abs.vel;
+    imuTransformVectorEarthToBody(&body);
+    EXPECT_NEAR(fabsf(body.x), 190, 0.1f);
+    EXPECT_NEAR(sample(), 1600, 0.1f);
+}
+
+TEST_F(VirtualPitotValidity, TailsitterRejectsLateralSpeedAsForwardSpeed) {
+    setPhysicalVelocity(0, 1800, 1200);
+    ENABLE_STATE(TAILSITTER);
+    imuUpdateTailSitter();
+    EXPECT_NEAR(sample(), 0, 0.1f);
+}
+
+TEST_F(VirtualPitotValidity, TailsitterProjectionSurvivesAttitudeAndWindChanges) {
+    for (int angle = -180; angle < 180; angle += 30) {
+        DISABLE_STATE(TAILSITTER);
+        imuUpdateTailSitter();
+        fpAxisAngle_t rotation = {{{ 0.6f, 0.0f, 0.8f }}, DEGREES_TO_RADIANS(angle)};
+        axisAngleToQuaternion(&orientation, &rotation);
+        wind = {{ -300, 420, -75 }};
+        for (float speed : { -1400.0f, 0.0f, 1400.0f }) {
+            setPhysicalVelocity(speed, 500, -250);
+            const float fwSpeed = sample();
+            EXPECT_NEAR(fwSpeed, fabsf(speed), 0.2f);
+            ENABLE_STATE(TAILSITTER);
+            imuUpdateTailSitter();
+            EXPECT_NEAR(sample(), fwSpeed, 0.2f);
+            DISABLE_STATE(TAILSITTER);
+            imuUpdateTailSitter();
+            EXPECT_NEAR(sample(), fwSpeed, 0.2f);
+        }
+    }
+}
+
+TEST_F(VirtualPitotValidity, UsesAppliedFrameBeforeAndAfterProfileFlagChanges) {
+    setPhysicalVelocity(1500, 200, 80);
+    EXPECT_NEAR(sample(), 1500, 0.1f);
+    for (int repeat = 0; repeat < 10; repeat++) {
+        ENABLE_STATE(TAILSITTER);
+        EXPECT_NEAR(sample(), 1500, 0.2f); // profile changed, IMU has not run yet
+        imuUpdateTailSitter();
+        EXPECT_NEAR(sample(), 1500, 0.2f);
+        imuUpdateTailSitter(); // repeated updates must not rotate twice
+        EXPECT_NEAR(sample(), 1500, 0.2f);
+        DISABLE_STATE(TAILSITTER);
+        EXPECT_NEAR(sample(), 1500, 0.2f);
+        imuUpdateTailSitter();
+        EXPECT_NEAR(sample(), 1500, 0.2f);
+    }
+}
+
+TEST_F(VirtualPitotValidity, CachedValueStaysInPhysicalFrameAcrossHotSwitch) {
+    setPhysicalVelocity(1500, 100, 30);
+    EXPECT_NEAR(sample(), 1500, 0.1f);
+    ENABLE_STATE(TAILSITTER);
+    imuUpdateTailSitter();
+    fakeMillis += 20;
+    pitotUpdate();
+    EXPECT_NEAR(getAirspeedEstimate(), 1500, 0.1f);
+    EXPECT_NEAR(sample(), 1500, 0.1f);
+    DISABLE_STATE(TAILSITTER);
+    imuUpdateTailSitter();
+    fakeMillis += 20;
+    pitotUpdate();
+    EXPECT_NEAR(getAirspeedEstimate(), 1500, 0.1f);
+    EXPECT_NEAR(sample(), 1500, 0.1f);
+}
+
+TEST_F(VirtualPitotValidity, BecomingTrustedDoesNotChangePhysicalAxis) {
+    setPhysicalVelocity(1500, 100, 50);
+    ENABLE_STATE(TAILSITTER);
+    imuUpdateTailSitter();
+    windValid = false;
+    EXPECT_NEAR(sample(), 1500, 0.1f);
+    EXPECT_FALSE(pitotIsValidForAirspeed(true));
+    windValid = true;
+    EXPECT_NEAR(sample(), 1500, 0.1f);
+    EXPECT_TRUE(pitotIsValidForAirspeed(true));
+    gpsSol.flags.validVelD = false;
+    EXPECT_FALSE(airspeedValid());
+    gpsSol.flags.validVelD = true;
+    gpsSol.flags.validVelNE = false;
+    EXPECT_FALSE(airspeedValid());
+    gpsSol.flags.validVelNE = true;
+    EXPECT_TRUE(airspeedValid());
+    DISABLE_STATE(GPS_FIX);
+    EXPECT_FALSE(airspeedValid());
+}
+
+TEST_F(VirtualPitotValidity, FirstTimerTransitionAndLaterTrustedTransitionUseSameNoseAxis) {
+    setPhysicalVelocity(1500, 100, 50);
+    ENABLE_STATE(TAILSITTER);
+    imuUpdateTailSitter();
+    windValid = false;
+    sample();
+    auto result = mixerTransitionEvaluateHotSwitch(MIXERAT_DIRECTION_TO_FW,
+        1111, pitotIsValidForAirspeed(true), getAirspeedEstimate(), false, 0, 2500, 2500);
+    EXPECT_FALSE(result.usedAirspeed);
+    EXPECT_TRUE(result.readyForHotSwitch);
+
+    windValid = true;
+    mixerTransitionAirspeedProgressFilter_t filter = {};
+    float acceptedProgress = 0;
+    for (unsigned elapsed = 0; elapsed <= 600; elapsed += 100) {
+        sample();
+        result = mixerTransitionEvaluateHotSwitch(MIXERAT_DIRECTION_TO_FW,
+            1111, pitotIsValidForAirspeed(true), getAirspeedEstimate(), false, 0, elapsed, 2500);
+        ASSERT_TRUE(result.usedAirspeed);
+        ASSERT_TRUE(result.readyForHotSwitch);
+        acceptedProgress = mixerTransitionResolveHandoffProgress(true, result.usedAirspeed,
+            acceptedProgress, result.progress, 1000 + elapsed, 300, 100, &filter);
+        EXPECT_EQ(mixerTransitionAirspeedProgressEndpointConfirmed(&filter), elapsed >= 300);
+    }
+    EXPECT_FLOAT_EQ(acceptedProgress, 1.0f);
+}
+
+TEST_F(VirtualPitotValidity, RealLowForwardSpeedStillBlocksAirspeedTransition) {
+    setPhysicalVelocity(800, 1700, 1500);
+    ENABLE_STATE(TAILSITTER);
+    imuUpdateTailSitter();
+    sample();
+    const auto result = mixerTransitionEvaluateHotSwitch(MIXERAT_DIRECTION_TO_FW,
+        1111, pitotIsValidForAirspeed(true), getAirspeedEstimate(), false, 0, 10000, 2500);
+    EXPECT_TRUE(result.usedAirspeed);
+    EXPECT_FALSE(result.readyForHotSwitch);
+    EXPECT_NEAR(result.progress, 800.0f / 1111, 0.001f);
+}
+
+TEST_F(VirtualPitotValidity, ExplicitTimerModeInBothDirectionsIgnoresAirspeed) {
+    for (const auto direction : { MIXERAT_DIRECTION_TO_MC, MIXERAT_DIRECTION_TO_FW }) {
+        if (direction == MIXERAT_DIRECTION_TO_FW) {
+            ENABLE_STATE(TAILSITTER);
+            imuUpdateTailSitter();
+        }
+        for (const unsigned elapsed : { 0U, 2499U, 2500U }) {
+            sample();
+            const auto result = mixerTransitionEvaluateHotSwitch(direction,
+                0, pitotIsValidForAirspeed(true), getAirspeedEstimate(), false, 0, elapsed, 2500);
+            EXPECT_FALSE(result.usedAirspeed);
+            EXPECT_EQ(result.readyForHotSwitch, elapsed >= 2500);
+        }
+    }
+}
+
+TEST_F(VirtualPitotValidity, VirtualAirspeedCacheRefreshesAcrossClockWrap) {
+    setPhysicalVelocity(1500, 200, 80);
+    fakeMillis = UINT32_MAX - 50;
+    pitotUpdate();
+    EXPECT_FLOAT_EQ(getAirspeedEstimate(), 1500);
+    setPhysicalVelocity(1200, 200, 80);
+    ENABLE_STATE(TAILSITTER);
+    imuUpdateTailSitter();
+    fakeMillis = 30;
+    pitotUpdate();
+    EXPECT_FLOAT_EQ(getAirspeedEstimate(), 1500);
+    fakeMillis = 60;
+    pitotUpdate();
+    EXPECT_NEAR(getAirspeedEstimate(), 1200, 0.1f);
 }
