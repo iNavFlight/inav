@@ -393,6 +393,16 @@ PG_RESET_TEMPLATE(pidProfile_t, pidProfile,
         .fwItermLockEngageThreshold = SETTING_FW_ITERM_LOCK_ENGAGE_THRESHOLD_DEFAULT,
 );
 
+// A zero cutoff means disabled. RC = 0 passes the input through, while a cutoff of 0 Hz would hold the output
+static void setOptionalLpfCutoff(pt1Filter_t *filter, float cutoffHz)
+{
+    if (cutoffHz > 0) {
+        pt1FilterSetCutoff(filter, cutoffHz);
+    } else {
+        pt1FilterSetTimeConstant(filter, 0.0f);
+    }
+}
+
 bool pidInitFilters(void)
 {
     const uint32_t refreshRate = getLooptime();
@@ -423,9 +433,13 @@ bool pidInitFilters(void)
     pt1FilterInit(&antigravityThrottleLpf, pidProfile()->antigravityCutoff, US2S(TASK_PERIOD_HZ(TASK_AUX_RATE_HZ)));
 #endif
 
-    pt1FilterSetCutoff(&pidState->ptermLpfState, yawLpfHz);
-    pt1FilterSetCutoff(&pidState->angleFilterState, pidBank()->pid[PID_LEVEL].I);
-    pt1FilterSetCutoff(&pidState->dBoostLpf, D_BOOST_LPF_HZ);
+    for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+        setOptionalLpfCutoff(&pidState[axis].ptermLpfState, yawLpfHz);
+        setOptionalLpfCutoff(&pidState[axis].angleFilterState, pidBank()->pid[PID_LEVEL].I);
+#ifdef USE_D_BOOST
+        pt1FilterSetCutoff(&pidState[axis].dBoostLpf, D_BOOST_LPF_HZ);
+#endif
+    }
     pt1FilterSetCutoff(&headingHoldRateFilter, HEADING_HOLD_ERROR_LPF_FREQ);
 
 #ifdef USE_D_BOOST
@@ -608,7 +622,7 @@ static void initAutoTransitionTargetPidState(const uint8_t profileIndex, const c
         pt1FilterSetCutoff(&autoTransitionTargetPidState[axis].dBoostLpf, D_BOOST_LPF_HZ);
 #endif
 
-        pt1FilterSetCutoff(&autoTransitionTargetPidState[axis].angleFilterState, targetPidBank->pid[PID_LEVEL].I);
+        setOptionalLpfCutoff(&autoTransitionTargetPidState[axis].angleFilterState, targetPidBank->pid[PID_LEVEL].I);
         pt3FilterInit(&autoTransitionTargetPidState[axis].rateTargetFilter, pt3FilterGain(targetPidProfile->controlDerivativeLpfHz, US2S(refreshRate)));
 
         if (axis == FD_YAW && autoTransitionTargetYawLpfHz) {
@@ -1568,6 +1582,10 @@ static void pidLevel(const float angleTarget, pidState_t *pidState, flight_dynam
     //     response to rapid attitude changes and smoothing out self-leveling reaction
     if (pidBank()->pid[PID_LEVEL].I) {
         // I8[PIDLEVEL] is filter cutoff frequency (Hz). Practical values of filtering frequency is 5-10 Hz
+        if (pidState->angleFilterState.RC == 0) {
+            // Enabled since the filters were initialised
+            pt1FilterSetCutoff(&pidState->angleFilterState, pidBank()->pid[PID_LEVEL].I);
+        }
         angleRateTarget = pt1FilterApply3(&pidState->angleFilterState, angleRateTarget, dT);
     }
 
