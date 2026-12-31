@@ -735,7 +735,9 @@ static bool areSticksDeflectdFromChannelValue(void)
 
 static bool isNonGeozoneModeFromBoxInput(void)
 {
-    return  !(IS_RC_MODE_ACTIVE(BOXNAVCRUISE) || IS_RC_MODE_ACTIVE(BOXNAVCOURSEHOLD) || IS_RC_MODE_ACTIVE(BOXHORIZON) || IS_RC_MODE_ACTIVE(BOXANGLE));
+    // On airplanes NAV ALTHOLD alone forces ANGLE (NAV_REQUIRE_ANGLE_FW), so it is a self-levelling mode too
+    return  !(IS_RC_MODE_ACTIVE(BOXNAVCRUISE) || IS_RC_MODE_ACTIVE(BOXNAVCOURSEHOLD) || IS_RC_MODE_ACTIVE(BOXHORIZON) || IS_RC_MODE_ACTIVE(BOXANGLE) ||
+              (STATE(AIRPLANE) && IS_RC_MODE_ACTIVE(BOXNAVALTHOLD)));
 }
 
 static bool isPointOnBorder(geoZoneRuntimeConfig_t *zone, const fpVector3_t *pos)
