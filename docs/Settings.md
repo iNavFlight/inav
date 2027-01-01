@@ -92,6 +92,7 @@ Selection of acc hardware. See Wiki Sensor auto detect and hardware failure dete
 | ICM45686 |  |
 | ICM40609D |  |
 | FAKE |  |
+| ICM56686 |  |
 
 ---
 
@@ -968,13 +969,13 @@ Dterm low pass filter cutoff frequency. Default setting is very conservative and
 
 ### dterm_lpf_type
 
-Defines the type of stage 1 D-term LPF filter. Possible values: `PT1`, `BIQUAD`, `PT2`, `PT3`.
+Defines the type of stage 1 D-term LPF filter. Possible values: `PT1`, `BIQUAD`, `PT2`, `PT3`, `LULU`.
 
 | Allowed Values |  |
 | --- | --- |
 | PT1 |  |
-| BIQUAD |  |
-| PT2 | Default |
+| BIQUAD | Default |
+| PT2 |  |
 | PT3 |  |
 | LULU |  |
 

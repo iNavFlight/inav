@@ -2653,7 +2653,7 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
         if ((dataSize >= 9) && (tmp_u8 < MAX_SERVO_RULES)) {
             const uint8_t targetChannel = sbufReadU8(src);
             const uint8_t inputSource = sbufReadU8(src);
-            if (!servoMixerInputSupported(inputSource)) {
+            if (targetChannel >= MAX_SUPPORTED_SERVOS || !servoMixerInputSupported(inputSource)) {
                 return MSP_RESULT_ERROR;
             }
             customServoMixersMutable(tmp_u8)->targetChannel = targetChannel;
@@ -2672,7 +2672,7 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
         if ((dataSize >= 7) && (tmp_u8 < MAX_SERVO_RULES)) {
             const uint8_t targetChannel = sbufReadU8(src);
             const uint8_t inputSource = sbufReadU8(src);
-            if (!servoMixerInputSupported(inputSource)) {
+            if (targetChannel >= MAX_SUPPORTED_SERVOS || !servoMixerInputSupported(inputSource)) {
                 return MSP_RESULT_ERROR;
             }
             customServoMixersMutable(tmp_u8)->targetChannel = targetChannel;
@@ -3623,9 +3623,18 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
 
     case MSP_SET_RX_MAP:
         if (dataSize >= MAX_MAPPABLE_RX_INPUTS) {
+            // Like the CLI "map" command, accept only a permutation of the mappable inputs.
+            // The map is used as an index into the receiver channel data.
+            uint8_t rcmap[MAX_MAPPABLE_RX_INPUTS];
+            uint8_t usedInputs = 0;
             for (int i = 0; i < MAX_MAPPABLE_RX_INPUTS; i++) {
-                rxConfigMutable()->rcmap[i] = sbufReadU8(src);
+                rcmap[i] = sbufReadU8(src);
+                if (rcmap[i] >= MAX_MAPPABLE_RX_INPUTS || (usedInputs & (1 << rcmap[i]))) {
+                    return MSP_RESULT_ERROR;
+                }
+                usedInputs |= (1 << rcmap[i]);
             }
+            memcpy(rxConfigMutable()->rcmap, rcmap, sizeof(rcmap));
         } else
             return MSP_RESULT_ERROR;
         break;
