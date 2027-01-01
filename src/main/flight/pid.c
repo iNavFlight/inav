@@ -403,6 +403,12 @@ static void setOptionalLpfCutoff(pt1Filter_t *filter, float cutoffHz)
     }
 }
 
+// A cutoff of 0 means unfiltered, a gain of 1 passes the input straight through
+static float controlDerivativeLpfGain(uint16_t cutoffHz, float dT)
+{
+    return cutoffHz ? pt3FilterGain(cutoffHz, dT) : 1.0f;
+}
+
 bool pidInitFilters(void)
 {
     const uint32_t refreshRate = getLooptime();
@@ -444,9 +450,7 @@ bool pidInitFilters(void)
         biquadFilterInitLPF(&pidState[axis].dBoostGyroLpf, pidProfile()->dBoostGyroDeltaLpfHz, getLooptime());
 #endif
 
-        if (pidProfile()->controlDerivativeLpfHz) {
-            pt3FilterInit(&pidState[axis].rateTargetFilter, pt3FilterGain(pidProfile()->controlDerivativeLpfHz, US2S(refreshRate)));
-        }
+        pt3FilterInit(&pidState[axis].rateTargetFilter, controlDerivativeLpfGain(pidProfile()->controlDerivativeLpfHz, US2S(refreshRate)));
 
 #ifdef USE_SMITH_PREDICTOR
         smithPredictorInit(
@@ -624,7 +628,7 @@ static void initAutoTransitionTargetPidState(const uint8_t profileIndex, const c
 #endif
 
         setOptionalLpfCutoff(&autoTransitionTargetPidState[axis].angleFilterState, targetPidBank->pid[PID_LEVEL].I);
-        pt3FilterInit(&autoTransitionTargetPidState[axis].rateTargetFilter, pt3FilterGain(targetPidProfile->controlDerivativeLpfHz, US2S(refreshRate)));
+        pt3FilterInit(&autoTransitionTargetPidState[axis].rateTargetFilter, controlDerivativeLpfGain(targetPidProfile->controlDerivativeLpfHz, US2S(refreshRate)));
 
         if (axis == FD_YAW && autoTransitionTargetYawLpfHz) {
             pt1FilterSetCutoff(&autoTransitionTargetPidState[axis].ptermLpfState, autoTransitionTargetYawLpfHz);
