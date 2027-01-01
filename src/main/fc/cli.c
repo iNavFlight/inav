@@ -3839,10 +3839,7 @@ static void cliDumpMixerProfile(uint8_t profileIndex, uint8_t dumpMask)
 #ifdef USE_CLI_BATCH
 static void cliPrintCommandBatchWarning(const char *warning)
 {
-    char errorBuf[59];
-    tfp_sprintf(errorBuf, "%d ERRORS WERE DETECTED - Please review and fix before continuing!", commandBatchErrorCount);
-
-    cliPrintErrorLinef(errorBuf);
+    cliPrintErrorLinef("%d ERRORS WERE DETECTED - Please review and fix before continuing!", commandBatchErrorCount);
     if (warning) {
         cliPrintErrorLinef(warning);
     }
