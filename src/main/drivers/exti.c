@@ -248,13 +248,7 @@ _EXTI_IRQ_HANDLER(EXINT15_10_IRQHandler);
 #else
 _EXTI_IRQ_HANDLER(EXTI0_IRQHandler);
 _EXTI_IRQ_HANDLER(EXTI1_IRQHandler);
-#if defined(STM32F7) || defined(STM32H7)
 _EXTI_IRQ_HANDLER(EXTI2_IRQHandler);
-#elif defined(STM32F4) || defined(AT32F43x)  
-_EXTI_IRQ_HANDLER(EXTI2_TS_IRQHandler);
-#else
-# warning "Unknown CPU"
-#endif
 _EXTI_IRQ_HANDLER(EXTI3_IRQHandler);
 _EXTI_IRQ_HANDLER(EXTI4_IRQHandler);
 _EXTI_IRQ_HANDLER(EXTI9_5_IRQHandler);
