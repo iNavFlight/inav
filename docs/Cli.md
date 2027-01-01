@@ -69,6 +69,10 @@ After restoring it's always a good idea to `dump` or `diff` the settings once ag
 
 While connected to the CLI, all Logical Switches are temporarily disabled (5.1.0 onwards).
 
+## Hexadecimal values
+
+`set` accepts a `0x` prefixed hexadecimal value for integer settings, for example `set <name> = 0x1F`. The value must be within the setting's range. `get`, `diff` and `dump` print decimal.
+
 ## CLI Command Reference
 
 | `Command` | Description |
