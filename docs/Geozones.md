@@ -127,10 +127,10 @@ The following information are for app-developers. _DO NOT EDIT GEOZONES MANUALLY
 - fence action: 0 = None, 1 = Avoid, 2 = Position hold, 3 = Return To Home
 - vertices count: 0-126 - Sanity check if number of vertices matches with configured zones
 
-`geozone vertex <zone id> <vertex idx> <latitude> <logitude>`
+`geozone vertex <zone id> <vertex idx> <latitude> <longitude>`
 
 - zone id: (0-63) The zone id to which this vertex belongs
 - vertex idx: Index of the vertex (0-126)
-- latitude/ logitude: Longitude and latitude of the vertex. Values in decimal degrees * 1e7. Example:the value 47.562004o becomes 475620040
+- latitude/ longitude: Longitude and latitude of the vertex. Values in decimal degrees * 1e7. Example:the value 47.562004o becomes 475620040
 
 

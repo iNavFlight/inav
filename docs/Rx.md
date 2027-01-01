@@ -32,7 +32,7 @@ http://www.frsky-rc.com/product/pro.php?pro_id=21
 
 ## Serial Receivers
 
-*Connect the receivers to UARTs and not to Software Serial ports. Using software serial for RX input can cause unexpected behaviours beacause the port cannot handle reliably the bit rate needed by the most common protocols*
+*Connect the receivers to UARTs and not to Software Serial ports. Using software serial for RX input can cause unexpected behaviours because the port cannot handle reliably the bit rate needed by the most common protocols*
 
 ### Spektrum
 
@@ -141,7 +141,7 @@ FlySky FS-I6X TX natively supports 10ch.
 
 If you are using a 6ch TX such as the FS-I6 or TGY-I6 then you must flash a 10ch
 firmware on the TX to make use of these extra channels.
-The flash is avaliable here: https://github.com/benb0jangles/FlySky-i6-Mod-
+The flash is available here: https://github.com/benb0jangles/FlySky-i6-Mod-
 ```
      _______
     /       \                               /------------\
@@ -258,7 +258,7 @@ By default, when the signal loss is detected the FC will set pitch/roll/yaw to t
 
 Signal loss can be detected when:
 
-1. no rx data is received (due to radio reception, recevier configuration or cabling issues).
+1. no rx data is received (due to radio reception, receiver configuration or cabling issues).
 2. using Serial RX and receiver indicates failsafe condition.
 3. using any of the first 4 stick channels do not have a value in the range specified by `rx_min_usec` and `rx_max_usec`.
 
@@ -275,7 +275,7 @@ The highest channel value considered valid.  e.g. PWM/PPM pulse length
 See the Serial chapter for some some RX configuration examples.
 
 To setup spectrum in the GUI:
-1. Start on the "Ports" tab make sure that teh required has serial RX.  If not set the checkbox, save and reboot.
+1. Start on the "Ports" tab make sure that the required has serial RX.  If not set the checkbox, save and reboot.
 2. Move to the "Configuration" page and in the upper lefthand corner choose Serial RX as the receiver type.
 3. Below that choose the type of serial receiver that you are using.  Save and reboot.
 
@@ -303,7 +303,7 @@ Set the RX for 'No Pulses'.  Turn OFF TX and RX, Turn ON RX.  Press and release 
 ### Graupner GR-24 PWM
 
 Set failsafe on the throttle channel in the receiver settings (via transmitter menu) to a value below `rx_min_usec` using channel mode FAILSAFE.
-This is the prefered way, since this is *much faster* detected by the FC then a channel that sends no pulses (OFF).
+This is the preferred way, since this is *much faster* detected by the FC then a channel that sends no pulses (OFF).
 
 __NOTE:__
 One or more control channels may be set to OFF to signal a failsafe condition to the FC, all other channels *must* be set to either HOLD or OFF.

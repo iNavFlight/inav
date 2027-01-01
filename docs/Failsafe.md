@@ -21,7 +21,7 @@ Note that:
 
 ## Notes about safety
 
-* If the craft is landed but armed, the failsafe may make the motors and props spin again and even make the craft take off (in case of **RTH** failsafe). Take expecially care of this when using `MOTOR_STOP` feature. **Props will spin up without warning**. Have a look at the `failsafe_throttle_low_delay` setting explained above to learn when this could happen.
+* If the craft is landed but armed, the failsafe may make the motors and props spin again and even make the craft take off (in case of **RTH** failsafe). Take especially care of this when using `MOTOR_STOP` feature. **Props will spin up without warning**. Have a look at the `failsafe_throttle_low_delay` setting explained above to learn when this could happen.
 
 * If any required navigation sensor becomes unavailable during a Return to Home (eg. loss of GPS fix), an emergency landing, as used by the **LAND** procedure, will be performed after a short timeout. An emergency landing would also be performed right when the failsafe is triggered if any required sensor is reported as unavailable.
 
@@ -57,7 +57,7 @@ Guard time for failsafe activation when rx channel data is lost or invalid.  Thi
 
 #### `failsafe_recovery_delay`
 
-Guard time for failsafe de-activation after signal is recovered.  This is the amount of time the flight controller waits to see if the signal is consistent before turning off failsafe procedure. Usefull to avoid swithing in and out of failsafe RTH. Does not apply when disactivating the FAILSAFE aux mode.
+Guard time for failsafe de-activation after signal is recovered.  This is the amount of time the flight controller waits to see if the signal is consistent before turning off failsafe procedure. Useful to avoid switching in and out of failsafe RTH. Does not apply when disactivating the FAILSAFE aux mode.
 
 #### `failsafe_stick_threshold`
 
@@ -131,7 +131,7 @@ Delay after failsafe activates before motors finally turn off.  This is the amou
 
 #### `nav_emerg_landing_speed`
 
-(**LAND** only) Actively controlled descent speed when altitude sensors are available. If altitude sensors aren't available landing descent falls back to using the fixed thottle setting `failsafe_throttle` so ensure this is also set correctly.
+(**LAND** only) Actively controlled descent speed when altitude sensors are available. If altitude sensors aren't available landing descent falls back to using the fixed throttle setting `failsafe_throttle` so ensure this is also set correctly.
 
 #### `failsafe_throttle`
 
