@@ -843,7 +843,7 @@ static void cliAux(char *cmdline)
 
 static void printSerial(uint8_t dumpMask, const serialConfig_t *serialConfig, const serialConfig_t *serialConfigDefault)
 {
-    const char *format = "serial %d %d %ld %ld %ld %ld";
+    const char *format = "serial %d %d %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32;
     for (uint32_t i = 0; i < SERIAL_PORT_COUNT; i++) {
         if (!serialIsPortAvailable(serialConfig->portConfigs[i].identifier)) {
             continue;
@@ -4097,6 +4097,16 @@ static void cliGet(char *cmdline)
     cliPrintErrorLine("Invalid name");
 }
 
+// Accepts 0x prefixed input for integer settings, within the setting's range
+static bool cliParseHexValue(const setting_t *var, const char *str, uint32_t *value)
+{
+    if (SETTING_TYPE(var) == VAR_FLOAT || str[0] != '0' || (str[1] != 'x' && str[1] != 'X')) {
+        return false;
+    }
+
+    return parseHex(str + 2, value) && (int64_t)*value >= settingGetMin(var) && *value <= settingGetMax(var);
+}
+
 static void cliSet(char *cmdline)
 {
     uint32_t len;
@@ -4153,7 +4163,9 @@ static void cliSet(char *cmdline)
                 int_float_value_t tmp = {0};
                 switch (mode) {
                 case MODE_DIRECT: {
-                        if (*eqptr != 0 && strspn(eqptr, "0123456789.+-") == strlen(eqptr)) {
+                        if (cliParseHexValue(val, eqptr, &tmp.uint_value)) {
+                            changeValue = true;
+                        } else if (*eqptr != 0 && strspn(eqptr, "0123456789.+-") == strlen(eqptr)) {
                             float valuef = fastA2F(eqptr);
                             // note: compare float values
                             if (valuef >= (float)settingGetMin(val) && valuef <= (float)settingGetMax(val)) {
@@ -4249,6 +4261,11 @@ static void cliStatus(char *cmdline)
     cliPrintLinef("Current Time: %s", buf);
     cliPrintLinef("Voltage: %d.%02dV (%dS battery - %s)", getBatteryVoltage() / 100, getBatteryVoltage() % 100, getBatteryCellCount(), getBatteryStateString());
     cliPrintf("CPU Clock=%dMHz", (SystemCoreClock / 1000000));
+#ifdef USE_CPU_OVERCLOCK
+    if (systemCpuOverclockFailure()) {
+        cliPrintf(" (cpu_overclock failed: %s)", systemCpuOverclockFailure());
+    }
+#endif
 
     const uint32_t detectedSensorsMask = sensorsMask();
 
@@ -4364,6 +4381,12 @@ static void cliStatus(char *cmdline)
         else {
             cliPrintLinef("ADC %d", adcGetFunctionChannelAllocation(i));
         }
+    }
+#endif
+
+#if defined(RP2350) && defined(USE_LED_STRIP)
+    if (ws2811LedStripFailure()) {
+        cliPrintLinef("LED strip not started: %s", ws2811LedStripFailure());
     }
 #endif
 
