@@ -228,7 +228,9 @@ static struct blackboxSDCardAccessStatus_s {
  */
 bool requestToSdCardAccess(void)
 {
-    if(blackboxConfig()->device != BLACKBOX_DEVICE_SDCARD || !canUseBlackboxWithCurrentConfiguration()){
+    //a full device stops the log for good and processBlackbox() no longer calls
+    //blackboxUpdate(), the only place that grants the card, so the card is free
+    if(blackboxConfig()->device != BLACKBOX_DEVICE_SDCARD || !canUseBlackboxWithCurrentConfiguration() || isBlackboxDeviceFull()){
         return true;
     }
 
@@ -1221,7 +1223,7 @@ static void writeInterframe(void)
      */
     blackboxWriteSignedVB((int32_t) (blackboxHistory[0]->time - 2 * blackboxHistory[1]->time + blackboxHistory[2]->time));
 
-    // Up to 9 optional fields below: vbat, amperage, mag x3, baro, pitot, surface, rssi
+    // All optional fields can coexist: VBAT, current, mag[3], baro, pitot, rangefinder and RSSI.
     int32_t deltas[9];
     arraySubInt32(deltas, blackboxCurrent->axisPID_Setpoint, blackboxLast->axisPID_Setpoint, XYZ_AXIS_COUNT);
     blackboxWriteSignedVBArray(deltas, XYZ_AXIS_COUNT);
@@ -1489,13 +1491,12 @@ static void writeSlowFrame(void)
     blackboxWriteUnsignedVB(slowHistory.escRPM);
     blackboxWriteSignedVB(slowHistory.escTemperature);
 #endif
+#ifdef USE_DRONECAN
+    blackboxWriteUnsignedVB(slowHistory.droneCANBusOffCount);
+#endif
 #ifdef USE_TERRAIN
     blackboxWriteSignedVB(slowHistory.terrainAGL);
     blackboxWriteSignedVB(slowHistory.terrainAMSL);
-#endif
-
-#ifdef USE_DRONECAN
-    blackboxWriteUnsignedVB(slowHistory.droneCANBusOffCount);
 #endif
 
     blackboxSlowFrameIterationTimer = 0;
