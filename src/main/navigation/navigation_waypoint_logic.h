@@ -88,21 +88,3 @@ static inline bool navMissionUploadApproachIndex(
     }
     return true;
 }
-
-// Largest angle between course over ground and leg at which a corner may still be cut
-#define NAV_FW_CORNER_CUT_MAX_OFF_LEG_CD 6000
-
-/* The FLY_BY lead distance is worked out for an aircraft that flies along the leg to the waypoint. While
- * it is still turning onto that leg, a small distance says nothing about the corner ahead: cutting it
- * would drop the waypoint, and the leg with it. Angles in centidegrees. */
-static inline bool navFwIsOnCourseForCornerCut(const int32_t courseOverGroundCd, const int32_t legBearingCd)
-{
-    int32_t offLegCd = (courseOverGroundCd - legBearingCd) % 36000;
-    if (offLegCd > 18000) {
-        offLegCd -= 36000;
-    } else if (offLegCd < -18000) {
-        offLegCd += 36000;
-    }
-
-    return offLegCd <= NAV_FW_CORNER_CUT_MAX_OFF_LEG_CD && offLegCd >= -NAV_FW_CORNER_CUT_MAX_OFF_LEG_CD;
-}

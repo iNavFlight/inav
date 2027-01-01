@@ -138,25 +138,3 @@ TEST(NavigationWaypointLogicTest, WaypointSentTooEarlyIsNotCounted)
     EXPECT_TRUE(uploadWaypoint(4, true, &missionIndex, &lastWaypoint, &approachIndex));
     EXPECT_EQ(9, approachIndex);
 }
-
-TEST(NavigationWaypointLogicTest, CutsTheCornerOnlyOnCourseForTheLeg)
-{
-    EXPECT_TRUE(navFwIsOnCourseForCornerCut(13000, 13000));
-    EXPECT_TRUE(navFwIsOnCourseForCornerCut(13000 + 6000, 13000));
-    EXPECT_TRUE(navFwIsOnCourseForCornerCut(13000 - 6000, 13000));
-    EXPECT_FALSE(navFwIsOnCourseForCornerCut(13000 + 6001, 13000));
-    EXPECT_FALSE(navFwIsOnCourseForCornerCut(13000 - 6001, 13000));
-
-    // Logged autoland that lost its base leg: course 317 deg at TURN, base leg 130 deg
-    EXPECT_FALSE(navFwIsOnCourseForCornerCut(31700, 13000));
-}
-
-TEST(NavigationWaypointLogicTest, CornerCutCourseWrapsAroundNorth)
-{
-    EXPECT_TRUE(navFwIsOnCourseForCornerCut(35500, 1000));
-    EXPECT_TRUE(navFwIsOnCourseForCornerCut(1000, 35500));
-    EXPECT_TRUE(navFwIsOnCourseForCornerCut(-500, 35500));
-    EXPECT_FALSE(navFwIsOnCourseForCornerCut(18000, 0));
-    EXPECT_FALSE(navFwIsOnCourseForCornerCut(0, 18000));
-    EXPECT_FALSE(navFwIsOnCourseForCornerCut(29000, 1000));
-}

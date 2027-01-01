@@ -120,3 +120,9 @@ float fwRollInLeadCm(float v, float tMs)
 {
     return 1.5f * v * (tMs / 1000.0f);
 }
+
+// The FLY_BY lead distance assumes an aircraft already flying along the leg. Angles in centidegrees.
+bool fwIsOnCourseForCornerCut(int32_t courseOverGroundCd, int32_t legBearingCd)
+{
+    return ABS(wrap_18000(courseOverGroundCd - legBearingCd)) <= NAV_FW_CORNER_CUT_MAX_OFF_LEG_CD;
+}

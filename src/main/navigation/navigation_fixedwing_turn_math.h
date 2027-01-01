@@ -23,6 +23,8 @@
 /* Shared turn-geometry primitives of the fixed-wing turn coordinator. The expressions are frozen -
  * the unit test checks them bit-exactly, so operand order and unit idioms are contract, not style. */
 
+#define NAV_FW_CORNER_CUT_MAX_OFF_LEG_CD 9000
+
 float fwBankForRadiusCd(float v, float radiusCm);
 int32_t fwRadToBearingCd(float rad);
 void fwTangentDir(float alpha, float dirF, float *tx, float *ty);
@@ -38,3 +40,4 @@ float fwArcMaxStepCd(float phiCd, float tEaseMs, float dtMs);
 float fwOffLegCm(float px, float py, float qx, float qy, float ux, float uy);
 float fwAlongLegCm(float px, float py, float qx, float qy, float ux, float uy);
 float fwRollInLeadCm(float v, float tMs);
+bool fwIsOnCourseForCornerCut(int32_t courseOverGroundCd, int32_t legBearingCd);

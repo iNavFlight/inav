@@ -51,7 +51,6 @@
 #include "navigation/navigation_fixedwing_autospeed_logic.h"
 #include "navigation/navigation_fixedwing_turn_math.h"
 #include "navigation/navigation_private.h"
-#include "navigation/navigation_waypoint_logic.h"
 
 #include "programming/logic_condition.h"
 
@@ -1408,10 +1407,9 @@ static void calculateVirtualPositionTarget_FW(float trackingPeriod, timeDelta_t 
         const bool turnCapped = turnStartDistance > maxLeadDistance;
         turnStartDistance = MIN(turnStartDistance, maxLeadDistance);
         DEBUG_SET(DEBUG_FW_TURN, 0, lrintf(turnRadius));        // FLY_BY planning radius while approaching
-        // The landing legs are short: right after TURN the aircraft can be inside the next lead distance while
-        // still flying away from the base leg, and FINAL_APPROACH would be dropped as soon as it is set
+        // Landing legs are short: right after TURN the aircraft can be inside FINAL_APPROACH's lead while flying away from it
         const bool cornerCutAllowed = posControl.navState != NAV_STATE_FW_LANDING_APPROACH
-                                      || navFwIsOnCourseForCornerCut(posControl.actualState.cog, posControl.activeWaypoint.bearing);
+            || fwIsOnCourseForCornerCut(posControl.actualState.cog, posControl.activeWaypoint.bearing);
         if (cornerCutAllowed && posControl.wpDistance < turnStartDistance) {
             posControl.flags.wpTurnSmoothingActive = true;
             fwTurn.arc.flyByCappedLatch = turnCapped; // capped corner cut -> the arc coordinator flies it direct instead
