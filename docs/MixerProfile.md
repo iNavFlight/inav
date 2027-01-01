@@ -153,6 +153,12 @@ If `mixer_automated_switch = ON` in a mixer profile, INAV is allowed to run an a
 
 If `mixer_automated_switch = OFF` in all mixer profiles, automated VTOL transition is disabled.
 
+On 512 KB targets, the timer starts only if there is a second profile of the appropriate type.
+For landing, the destination MC profile must have at least one positive throttle rule on an allocated
+motor output. An untouched profile or one containing only placeholders cannot trigger a switch.
+If the check fails, navigation stays in the current profile. This applies to normal RTH, failsafe RTH
+and mission LAND waypoints. The check cannot verify that the motor and servo layout is safe to fly.
+
 ### Unified VTOL transition controller
 
 Manual `MIXER TRANSITION` and mission-requested VTOL transition both use the same internal transition controller.

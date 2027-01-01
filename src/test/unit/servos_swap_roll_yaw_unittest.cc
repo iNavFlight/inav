@@ -700,4 +700,51 @@ TEST_F(SwapRollYawServoTest, LargeRuleSumSaturatesInsteadOfWrapping)
     }
 }
 
+// ---------------------------------------------------------------------
+// Coverage for https://github.com/iNavFlight/inav/issues/12228
+//
+// targetChannel indexes servo[], so a stored rule with a target outside
+// [0, MAX_SUPPORTED_SERVOS) must never reach the mixer.
+// ---------------------------------------------------------------------
+
+class ServoRuleTargetChannelTest : public SwapRollYawRcInputServoTest {
+};
+
+TEST_F(ServoRuleTargetChannelTest, RulesValidChecksTargetChannel)
+{
+    EXPECT_TRUE(servoMixerRulesValid());
+
+    customServoMixersMutable(0)->targetChannel = MAX_SUPPORTED_SERVOS - 1;
+    EXPECT_TRUE(servoMixerRulesValid());
+
+    customServoMixersMutable(0)->targetChannel = MAX_SUPPORTED_SERVOS;
+    EXPECT_FALSE(servoMixerRulesValid());
+
+    customServoMixersMutable(0)->targetChannel = SERVO_ROLL_OUT;
+    customServoMixersMutable(2)->targetChannel = UINT8_MAX;
+    EXPECT_TRUE(servoMixerRulesValid()) << "a rule with rate 0 is unused";
+
+    customServoMixersMutable(2)->rate = 100;
+    EXPECT_FALSE(servoMixerRulesValid());
+}
+
+// Built with -fsanitize=address, this reports the write past servo[] if the
+// rule is loaded.
+TEST_F(ServoRuleTargetChannelTest, InvalidTargetChannelIsSkippedAndLaterRulesStillLoad)
+{
+    g_rxChannelValues[ROLL] = PWM_RANGE_MIDDLE + 350;
+    g_rxChannelValues[YAW] = PWM_RANGE_MIDDLE - 220;
+
+    customServoMixersMutable(0)->targetChannel = MAX_SUPPORTED_SERVOS;
+
+    // Only the first servosInit() call in a process counts the servos
+    servosInit();
+    servoMixer(0.001f);
+
+    EXPECT_EQ(1, getServoCount());
+    EXPECT_EQ(SERVO_YAW_OUT, getMinServoIndex());
+    EXPECT_EQ(PWM_RANGE_MIDDLE, servo[SERVO_ROLL_OUT]);
+    EXPECT_EQ(PWM_RANGE_MIDDLE - 220, servo[SERVO_YAW_OUT]);
+}
+
 } // namespace

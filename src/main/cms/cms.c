@@ -383,10 +383,15 @@ static void cmsPadToSize(char *buf, int size)
     cmsPadLeftToSize(buf, size);
 }
 
-static int cmsDrawMenuItemValue(displayPort_t *pDisplay, char *buff, uint8_t row, uint8_t maxSize)
+static int cmsDrawMenuItemValue(displayPort_t *pDisplay, char *buff, size_t buffSize, uint8_t row, uint8_t maxSize)
 {
     int colpos;
     int cnt;
+
+    // Never pad or terminate beyond the caller's buffer.
+    if (maxSize > buffSize - 1) {
+        maxSize = buffSize - 1;
+    }
 
     cmsPadToSize(buff, maxSize);
     colpos = rightMenuColumn - maxSize;
@@ -411,7 +416,8 @@ static int cmsDrawMenuEntry(displayPort_t *pDisplay, const OSD_Entry *p, uint8_t
     case OME_String:
         if (IS_PRINTVALUE(p, screenRow) && p->data) {
             strncpy(buff, p->data, CMS_DRAW_BUFFER_LEN);
-            cnt = cmsDrawMenuItemValue(pDisplay, buff, row, CMS_DRAW_BUFFER_LEN);
+            buff[CMS_DRAW_BUFFER_LEN] = '\0';
+            cnt = cmsDrawMenuItemValue(pDisplay, buff, sizeof(buff), row, CMS_DRAW_BUFFER_LEN);
             CLR_PRINTVALUE(p, screenRow);
         }
         break;
@@ -425,11 +431,12 @@ static int cmsDrawMenuEntry(displayPort_t *pDisplay, const OSD_Entry *p, uint8_t
                 // Special case of sub menu entry with optional value display.
                 char *str = p->menufunc();
                 strncpy(buff, str, CMS_DRAW_BUFFER_LEN);
+                buff[CMS_DRAW_BUFFER_LEN] = '\0';
             }
-            strncat(buff, ">", CMS_DRAW_BUFFER_LEN);
+            strncat(buff, ">", sizeof(buff) - strlen(buff) - 1);
 
             row = smallScreen ? row - 1 : row;
-            cnt = cmsDrawMenuItemValue(pDisplay, buff, row, strlen(buff));
+            cnt = cmsDrawMenuItemValue(pDisplay, buff, sizeof(buff), row, strlen(buff));
             CLR_PRINTVALUE(p, screenRow);
         }
         break;
@@ -442,7 +449,7 @@ static int cmsDrawMenuEntry(displayPort_t *pDisplay, const OSD_Entry *p, uint8_t
                 strcpy(buff, "NO");
             }
 
-            cnt = cmsDrawMenuItemValue(pDisplay, buff, row, 3);
+            cnt = cmsDrawMenuItemValue(pDisplay, buff, sizeof(buff), row, 3);
             CLR_PRINTVALUE(p, screenRow);
         }
         break;
@@ -456,7 +463,7 @@ static int cmsDrawMenuEntry(displayPort_t *pDisplay, const OSD_Entry *p, uint8_t
                 strcpy(buff, "NO");
             }
 
-            cnt = cmsDrawMenuItemValue(pDisplay, buff, row, 3);
+            cnt = cmsDrawMenuItemValue(pDisplay, buff, sizeof(buff), row, 3);
             CLR_PRINTVALUE(p, screenRow);
         }
         break;
@@ -466,7 +473,8 @@ static int cmsDrawMenuEntry(displayPort_t *pDisplay, const OSD_Entry *p, uint8_t
             const OSD_TAB_t *ptr = p->data;
             char * str = (char *)ptr->names[*ptr->val];
             strncpy(buff, str, CMS_DRAW_BUFFER_LEN);
-            cnt = cmsDrawMenuItemValue(pDisplay, buff, row, CMS_DRAW_BUFFER_LEN);
+            buff[CMS_DRAW_BUFFER_LEN] = '\0';
+            cnt = cmsDrawMenuItemValue(pDisplay, buff, sizeof(buff), row, CMS_DRAW_BUFFER_LEN);
             CLR_PRINTVALUE(p, screenRow);
         }
         break;
@@ -481,7 +489,7 @@ static int cmsDrawMenuEntry(displayPort_t *pDisplay, const OSD_Entry *p, uint8_t
                 val = ptr->val;
             }
             itoa(*val, buff, 10);
-            cnt = cmsDrawMenuItemValue(pDisplay, buff, row, CMS_NUM_FIELD_LEN);
+            cnt = cmsDrawMenuItemValue(pDisplay, buff, sizeof(buff), row, CMS_NUM_FIELD_LEN);
             CLR_PRINTVALUE(p, screenRow);
         }
         break;
@@ -496,7 +504,7 @@ static int cmsDrawMenuEntry(displayPort_t *pDisplay, const OSD_Entry *p, uint8_t
                 val = ptr->val;
             }
             itoa(*val, buff, 10);
-            cnt = cmsDrawMenuItemValue(pDisplay, buff, row, CMS_NUM_FIELD_LEN);
+            cnt = cmsDrawMenuItemValue(pDisplay, buff, sizeof(buff), row, CMS_NUM_FIELD_LEN);
             CLR_PRINTVALUE(p, screenRow);
         }
         break;
@@ -511,7 +519,7 @@ static int cmsDrawMenuEntry(displayPort_t *pDisplay, const OSD_Entry *p, uint8_t
                 val = ptr->val;
             }
             itoa(*val, buff, 10);
-            cnt = cmsDrawMenuItemValue(pDisplay, buff, row, CMS_NUM_FIELD_LEN);
+            cnt = cmsDrawMenuItemValue(pDisplay, buff, sizeof(buff), row, CMS_NUM_FIELD_LEN);
             CLR_PRINTVALUE(p, screenRow);
         }
         break;
@@ -526,7 +534,7 @@ static int cmsDrawMenuEntry(displayPort_t *pDisplay, const OSD_Entry *p, uint8_t
                 val = ptr->val;
             }
             itoa(*val, buff, 10);
-            cnt = cmsDrawMenuItemValue(pDisplay, buff, row, CMS_NUM_FIELD_LEN);
+            cnt = cmsDrawMenuItemValue(pDisplay, buff, sizeof(buff), row, CMS_NUM_FIELD_LEN);
             CLR_PRINTVALUE(p, screenRow);
         }
         break;
@@ -535,7 +543,7 @@ static int cmsDrawMenuEntry(displayPort_t *pDisplay, const OSD_Entry *p, uint8_t
         if (IS_PRINTVALUE(p, screenRow) && p->data) {
             const OSD_FLOAT_t *ptr = p->data;
             cmsFormatFloat(*ptr->val * ptr->multipler, buff);
-            cnt = cmsDrawMenuItemValue(pDisplay, buff, row, CMS_NUM_FIELD_LEN);
+            cnt = cmsDrawMenuItemValue(pDisplay, buff, sizeof(buff), row, CMS_NUM_FIELD_LEN);
             CLR_PRINTVALUE(p, screenRow);
         }
         break;
@@ -571,7 +579,8 @@ static int cmsDrawMenuEntry(displayPort_t *pDisplay, const OSD_Entry *p, uint8_t
                     ftoa(*(float *)valuePointer, buff);
                     break;
                 case VAR_STRING:
-                    strncpy(buff, valuePointer, sizeof(buff));
+                    strncpy(buff, valuePointer, sizeof(buff) - 1);
+                    buff[sizeof(buff) - 1] = '\0';
                     break;
             }
             if (buff[0] == '\0') {
@@ -595,15 +604,16 @@ static int cmsDrawMenuEntry(displayPort_t *pDisplay, const OSD_Entry *p, uint8_t
                         {
                             const char *str = settingLookupValueName(var, value);
                             strncpy(buff, str ? str : SETTING_INVALID_VALUE_NAME, sizeof(buff) - 1);
+                            buff[sizeof(buff) - 1] = '\0';
                             maxSize = MAX(settingGetValueNameMaxSize(var), strlen(SETTING_INVALID_VALUE_NAME));
                         }
                         break;
                 }
                 if (suffix) {
-                    strcat(buff, suffix);
+                    strncat(buff, suffix, sizeof(buff) - strlen(buff) - 1);
                 }
             }
-            cnt = cmsDrawMenuItemValue(pDisplay, buff, row, maxSize);
+            cnt = cmsDrawMenuItemValue(pDisplay, buff, sizeof(buff), row, maxSize);
             CLR_PRINTVALUE(p, screenRow);
         }
         break;

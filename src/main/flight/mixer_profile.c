@@ -1112,14 +1112,26 @@ bool checkMixerATRequired(mixerProfileATRequest_e required_action)
 
     return requestAllowed && isTailSitterTransitionRequestSupported(required_action);
 #else
-    // Legacy 512 KB targets keep the original automated-switch behaviour.
-    if(currentMixerConfig.automated_switch){
-        if ((required_action == MIXERAT_REQUEST_RTH) && STATE(MULTIROTOR))
-        {
-            return true;
-        }
-        if ((required_action == MIXERAT_REQUEST_LAND) && STATE(AIRPLANE))
-        {
+    // Without a suitable target, RTH would restart the timer after every switch attempt.
+    if (!currentMixerConfig.automated_switch || !checkMixerProfileHotSwitchAvalibility() ||
+        nextMixerProfileIndex == currentMixerProfileIndex) {
+        return false;
+    }
+
+    const flyingPlatformType_e target = mixerConfigByIndex(nextMixerProfileIndex)->platformType;
+    if (required_action == MIXERAT_REQUEST_RTH) {
+        return STATE(MULTIROTOR) && target == PLATFORM_AIRPLANE;
+    }
+    if (required_action != MIXERAT_REQUEST_LAND || !STATE(AIRPLANE) || !isMultirotorTypePlatform(target)) {
+        return false;
+    }
+
+    // An untouched profile defaults to MULTIROTOR. Count only throttle-controlled
+    // motors in this profile, within the outputs allocated across all profiles.
+    const motorMixer_t *targetMix = mixerMotorMixersByIndex(nextMixerProfileIndex);
+    const uint8_t motorCount = getMotorCount();
+    for (unsigned i = 0; i < motorCount; i++) {
+        if (targetMix[i].throttle > 0.0f) {
             return true;
         }
     }
