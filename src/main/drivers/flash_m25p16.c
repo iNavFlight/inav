@@ -125,6 +125,9 @@ struct {
     // JEDEC_ID_XTX_XT25F128F
     // Datasheet: https://www.xtxtech.com/Products/info_productModel_XT25F128FSSIGT.html
     {0x0B4018, 256, 256 },
+    // JEDEC_ID_XTX_XT25F256B
+    // Datasheet: https://www.xtxtech.com/Products/info_ProductModel_XT25F256BWSIGT.html
+    {0x0B4019, 512, 256 },
     // JEDEC_ID_GT_GT25Q64EZ
     // Datasheet: NA
     {0x1C7117, 128, 256 },
