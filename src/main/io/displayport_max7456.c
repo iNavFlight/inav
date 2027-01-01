@@ -148,14 +148,12 @@ static bool getFontMetadata(displayFontMetadata_t *metadata, const displayPort_t
 
     osdCharacter_t chr;
 
-    max7456ReadNvm(FONT_METADATA_CHR_INDEX, &chr);
-
-    if (displayFontMetadataUpdateFromCharacter(metadata, &chr)) {
+    if (max7456ReadNvm(FONT_METADATA_CHR_INDEX, &chr) && displayFontMetadataUpdateFromCharacter(metadata, &chr)) {
         // Not all MAX7456 chips support 512 characters. To detect this,
         // we place metadata in both characters 255 and 256. This way we
         // can find out how many characters the font in NVM has.
-        max7456ReadNvm(FONT_METADATA_CHR_INDEX_2ND_PAGE, &chr);
-        metadata->charCount = FONT_CHR_IS_METADATA(&chr) ? 512 : 256;
+        const bool has2ndPage = max7456ReadNvm(FONT_METADATA_CHR_INDEX_2ND_PAGE, &chr) && FONT_CHR_IS_METADATA(&chr);
+        metadata->charCount = has2ndPage ? 512 : 256;
         return true;
     }
 
