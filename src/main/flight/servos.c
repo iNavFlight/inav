@@ -992,10 +992,8 @@ static void getServoRestPositions(int16_t restPosition[MAX_SUPPORTED_SERVOS])
     int32_t restOutput[MAX_SUPPORTED_SERVOS] = { 0 };
 
     for (int i = 0; i < servoRuleCount; i++) {
-        const uint8_t target = currentServoMixer[i].targetChannel;
-        // MSP does not check the target
-        if (target < MAX_SUPPORTED_SERVOS && !isStabilizedAxisInputSource(currentServoMixer[i].inputSource)) {
-            restOutput[target] += (int32_t)servoSpeedLimitFilter[i].state * currentServoMixer[i].rate / 100;
+        if (!isStabilizedAxisInputSource(currentServoMixer[i].inputSource)) {
+            restOutput[currentServoMixer[i].targetChannel] += (int32_t)servoSpeedLimitFilter[i].state * currentServoMixer[i].rate / 100;
         }
     }
     for (int i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
