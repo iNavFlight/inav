@@ -11,6 +11,18 @@
 # PG versions are 4 bits, so a version change is any difference modulo 16
 # (15 -> 0 is a valid increment).
 #
+# A struct that GREW at an unchanged version is accepted (reported as "grown"),
+# because pgLoad() copies MIN(stored, size) bytes and the rest keeps its
+# defaults. This is only safe when ALL of the following hold; the script sees
+# sizes only and cannot check them, so the PR author and reviewer must:
+#   1. New fields are appended at the END of the struct (never inserted).
+#   2. The tail is zero/default-safe: records stored by older firmware load with
+#      defaults for the new bytes.
+#   3. The first new field does not depend on non-default padding.
+# Shrinking, or any size change at an unchanged version where the struct did not
+# grow, still fails. Growth does not need a version bump, which matters because
+# versions are only 4 bits and a bump resets users' settings.
+#
 # Usage: ./cmake/validate-pg-for-release.sh [--baseline-tag TAG] [--current-file FILE]
 #   --baseline-tag TAG   Compare against TAG instead of the newest release tag
 #   --current-file FILE  Use "struct size version" lines from FILE instead of
@@ -171,6 +183,7 @@ echo ""
 
 FAILED=0
 ISSUES=""
+GROWN=""
 
 while read -r struct_type current_size current_version; do
     [ -z "$struct_type" ] && continue
@@ -193,9 +206,16 @@ while read -r struct_type current_size current_version; do
     if [ "$current_size" != "$db_size" ]; then
         # PG versions are 4 bits: any difference modulo 16 changes the stored version
         if [ $(( (current_version - db_version) & 15 )) -eq 0 ]; then
-            echo "  ❌ $struct_type: size changed ${db_size}B → ${current_size}B but version not incremented (still v$current_version)"
-            ISSUES="$ISSUES\n  • $struct_type: ${db_size}B → ${current_size}B (version $current_version should be $(( (current_version + 1) & 15 )))"
-            FAILED=1
+            if [ "$current_size" -gt "$db_size" ]; then
+                # Growth at the same version is allowed if fields were appended
+                # at the end with zero/default-safe semantics (see header).
+                echo "  ⚠️  $struct_type: grown ${db_size}B → ${current_size}B at unchanged v$current_version (allowed only if fields were appended at the end with default-safe values)"
+                GROWN="$GROWN\n  • $struct_type: ${db_size}B → ${current_size}B (v$current_version)"
+            else
+                echo "  ❌ $struct_type: size changed ${db_size}B → ${current_size}B but version not incremented (still v$current_version)"
+                ISSUES="$ISSUES\n  • $struct_type: ${db_size}B → ${current_size}B (version $current_version should be $(( (current_version + 1) & 15 )))"
+                FAILED=1
+            fi
         else
             echo "  ✅ $struct_type: size changed ${db_size}B → ${current_size}B with version increment v$db_version → v$current_version"
         fi
@@ -212,7 +232,7 @@ if [ $FAILED -eq 1 ]; then
     echo ""
     echo "❌ PG VALIDATION FAILED - DO NOT PROCEED WITH RELEASE"
     echo ""
-    echo "The following structs changed size without version increments:"
+    echo "The following structs shrank or changed size without version increments:"
     echo -e "$ISSUES"
     echo ""
     echo "Action required:"
@@ -227,6 +247,15 @@ if [ $FAILED -eq 1 ]; then
     echo ""
     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
     exit 1
+fi
+
+if [ -n "$GROWN" ]; then
+    echo "⚠️  Structs grown at an unchanged PG version (accepted):"
+    echo -e "$GROWN"
+    echo ""
+    echo "Confirm each one only appended fields at the END with zero/default-safe"
+    echo "values. If a field was inserted mid-struct, the version MUST be bumped."
+    echo ""
 fi
 
 # The release tag must carry the validated sizes, because the next release

@@ -423,7 +423,7 @@ git log $LAST_TAG..HEAD --oneline --merges
 cd inav
 ./cmake/validate-pg-for-release.sh
 ```
-This builds one target and checks that the parameter group structs haven't changed size without a version change since the last release tag. The reference database (`cmake/pg_struct_sizes.reference.db`) as committed at that tag is the baseline, so each release tag must carry an up-to-date copy.
+This builds one target and checks that the parameter group structs haven't shrunk or otherwise changed size without a version change since the last release tag. A struct that only grew at the same version is accepted with a warning, provided the new fields were appended at the end of the struct and are zero/default-safe (old stored records load with defaults for the new bytes, and the first new field must not rely on non-default padding); the script checks sizes only, so confirm this in review. The reference database (`cmake/pg_struct_sizes.reference.db`) as committed at that tag is the baseline, so each release tag must carry an up-to-date copy.
 
 Run it before the freeze commit, so the verified and tagged commit already contains the database.
 
