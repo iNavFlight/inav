@@ -137,6 +137,12 @@ static void adcInstanceInit(ADCDevice adcDevice)
     memset((void *)adcValues[adcDevice], 0, sizeof(adcValues[adcDevice]));
 
     RCC_ClockCmd(adc->rccDMA, ENABLE);
+
+    // The stream is the ADC's: whatever takes a free stream at run time must not take it
+    DMA_t adcDma = dmaGetByRef(adc->DMAy_Streamx);
+    if (adcDma) {
+        dmaInit(adcDma, OWNER_ADC, adcDevice);
+    }
     RCC_ClockCmd(adc->rccADC, ENABLE);
 
     adc->ADCHandle.Instance = adc->ADCx;

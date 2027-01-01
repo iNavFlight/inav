@@ -69,6 +69,10 @@ After restoring it's always a good idea to `dump` or `diff` the settings once ag
 
 While connected to the CLI, all Logical Switches are temporarily disabled (5.1.0 onwards).
 
+## Hexadecimal values
+
+`set` accepts a `0x` prefixed hexadecimal value for integer settings, for example `set <name> = 0x1F`. The value must be within the setting's range. `get`, `diff` and `dump` print decimal.
+
 ## CLI Command Reference
 
 | `Command` | Description |
@@ -117,6 +121,7 @@ While connected to the CLI, all Logical Switches are temporarily disabled (5.1.0
 | `save` | Save and reboot |
 | `sd_info` | Sdcard info |
 | `serial` | Configure serial ports. [Usage](Serial.md) |
+| `serialpad` | Move a UART's TX and RX to output pads. [Usage](Serial.md#uart-pins-on-output-pads) |
 | `serialpassthrough` | Passthrough serial data to port, with `<id> <baud> <mode> <options>`, where `id` is the zero based port index, `baud` is a standard baud rate, mode is `rx`, `tx`, or both (`rxtx`), and options is a short string like `8N1` or `8E2` |
 | `servo` | Configure servos |
 | `set` | Change setting with name=value or blank or * for list |

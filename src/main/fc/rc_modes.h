@@ -89,6 +89,9 @@ typedef enum {
     BOXTERRAINAGLHOLD = 61,
     BOXINFLIGHTMENU  = 62,
     BOXTHRUSTREVERSE = 63,
+#ifdef USE_MZTC
+    BOXMZTCCALIBRATE = 64,
+#endif
     CHECKBOX_ITEM_COUNT
 } boxId_e;
 
@@ -147,6 +150,7 @@ bool isModeActivationConditionPresent(boxId_e modeId);
 void processAirmode(void);
 bool isUsingNavigationModes(void);
 bool isRangeActive(uint8_t auxChannelIndex, const channelRange_t *range);
+bool setModeActivationCondition(uint8_t index, boxId_e modeId, uint8_t auxChannelIndex, uint8_t startStep, uint8_t endStep);
 
 void updateActivatedModes(void);
 void updateUsedModeActivationConditionFlags(void);
