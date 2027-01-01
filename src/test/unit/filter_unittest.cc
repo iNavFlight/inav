@@ -10,7 +10,7 @@ extern "C" {
 #define TEST_CUTOFF_HZ 110
 #define TEST_LOOPTIME_US 1000
 
-static filterApplyFnPtr selectedApplyFn(uint8_t filterType, float cutoffFrequency)
+static filterApplyFnPtr selectedApplyFn(filterType_e filterType, float cutoffFrequency)
 {
     filterApplyFnPtr applyFn = NULL;
     assignFilterApplyFn(filterType, cutoffFrequency, &applyFn);
@@ -29,7 +29,7 @@ TEST(FilterTest, AssignFilterApplyFnSelectsRequestedType)
 TEST(FilterTest, AssignFilterApplyFnWithZeroCutoffDisablesFilter)
 {
     for (int type = FILTER_PT1; type <= FILTER_LULU; type++) {
-        EXPECT_EQ((filterApplyFnPtr)nullFilterApply, selectedApplyFn(type, 0));
+        EXPECT_EQ((filterApplyFnPtr)nullFilterApply, selectedApplyFn(static_cast<filterType_e>(type), 0));
     }
 }
 
@@ -61,7 +61,7 @@ TEST(FilterTest, InitFilterInitialisesRequestedType)
             break;
         }
 
-        initFilter(type, &actual, TEST_CUTOFF_HZ, TEST_LOOPTIME_US);
+        initFilter(static_cast<filterType_e>(type), &actual, TEST_CUTOFF_HZ, TEST_LOOPTIME_US);
 
         EXPECT_EQ(0, memcmp(&expected, &actual, sizeof(expected))) << "filter type " << type;
     }

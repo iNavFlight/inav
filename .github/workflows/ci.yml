@@ -377,8 +377,12 @@ jobs:
           echo "BUILD_SUFFIX=${BUILD_SUFFIX}" >> $GITHUB_ENV
           echo "BUILD_NAME=inav-${VERSION}-${BUILD_SUFFIX}" >> $GITHUB_ENV
           echo "NUM_CORES=$(grep processor /proc/cpuinfo  | wc -l)" >> $GITHUB_ENV
-      - name: Build SITL
-        run: mkdir -p build_SITL && cd build_SITL && cmake -DSITL=ON -DWARNINGS_AS_ERRORS=ON -G Ninja .. && ninja -j${{ env.NUM_CORES }}
+      - name: Build SITL and legacy VTOL tests
+        run: |
+          cmake -S . -B build_SITL -G Ninja -DSITL=ON -DLEGACY_VTOL_TESTS=ON -DWARNINGS_AS_ERRORS=ON
+          cmake --build build_SITL -j${{ env.NUM_CORES }}
+      - name: Test 512 KB VTOL navigation
+        run: ctest --test-dir build_SITL --output-on-failure --no-tests=error -R '^legacy_vtol_'
       - name: Strip version number
         run: |
           for f in build_SITL/*_SITL; do
