@@ -1,0 +1,196 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1040" height="950" viewBox="0 0 1040 950" role="img" aria-labelledby="title desc">
+  <title id="title">FlyingRC F4WSE Pro: digital video, receiver, GPS and accessory wiring</title>
+  <desc id="desc">MCU side up, ESC connector at the bottom. Connect digital video to UART1,
+    CRSF to UART2, GPS to UART5 and the compass to I2C1. Use either the air unit's SBUS
+    output or a separate CRSF receiver, never both. The air unit must tolerate the full
+    battery voltage or use a separate regulator. The lower left socket is for the external
+    SPI microSD module. The bottom connector carries the second battery inputs and S5 to S8.</desc>
+  <style>
+    text { font-family: Arial, Helvetica, sans-serif; font-size: 18px; fill: #132b42 }
+    .title { font-size: 29px; font-weight: bold }
+    .subtitle { fill: #455e72 }
+    .label { font-size: 16px; font-weight: bold; letter-spacing: .6px }
+    .name { font-size: 21px; font-weight: bold }
+    .small { font-size: 15px; font-weight: bold }
+    .board { fill: #183447 }
+    .white { fill: #fff }
+    .muted { fill: #b8cfdb }
+    .pin { fill: #e0edf3 }
+    .pwr { fill: #ffcac4 }
+    .data { fill: #8ce3da }
+    .option { fill: #ffd27c }
+    .box { fill: #f1f6f9; stroke: #b5c8d3; stroke-width: 1.5 }
+    .wire { stroke-width: 4; fill: none; stroke-linecap: round }
+    .ground { stroke: #152534 }
+    .supply { stroke: #ce352f }
+    .signal { stroke: #087b73 }
+    .optional { stroke: #af6000; stroke-dasharray: 8 7 }
+  </style>
+  <defs>
+    <rect id="top" x="-21" y="-14" width="42" height="28" rx="6"/>
+    <rect id="left" x="-37" y="-14" width="74" height="28" rx="6"/>
+    <rect id="bottom" x="-27" y="-14" width="54" height="28" rx="6"/>
+    <path id="arrow" fill="#087b73" d="M-7 -8L8 0L-7 8Z"/>
+    <g id="up">
+      <path class="wire signal" d="M0 163V213"/>
+      <use xlink:href="#arrow" transform="translate(0 188) rotate(-90)"/>
+    </g>
+    <g id="down">
+      <path class="wire signal" d="M0 163V213"/>
+      <use xlink:href="#arrow" transform="translate(0 188) rotate(90)"/>
+    </g>
+    <g id="out">
+      <path class="wire signal" d="M165 0H293"/>
+      <use xlink:href="#arrow" transform="translate(229 0) rotate(180)"/>
+    </g>
+    <g id="in">
+      <path class="wire signal" d="M165 0H293"/>
+      <use xlink:href="#arrow" x="229"/>
+    </g>
+    <g id="escOut">
+      <path class="wire signal" d="M0 712V767"/>
+      <use xlink:href="#arrow" transform="translate(0 740) rotate(90)"/>
+    </g>
+    <g id="escIn">
+      <path class="wire signal" d="M0 712V767"/>
+      <use xlink:href="#arrow" transform="translate(0 740) rotate(-90)"/>
+    </g>
+  </defs>
+
+  <rect width="1040" height="950" fill="#fff"/>
+  <text x="26" y="39" class="title">F4WSE Pro  /  Digital video and peripherals</text>
+  <text x="27" y="69" class="subtitle">MCU side up, ESC connector at the bottom. Match the signal names, not the cable colors.</text>
+
+  <!-- Top sockets, left to right as viewed from the MCU side. -->
+  <rect x="285" y="213" width="729" height="499" rx="16" class="board"/>
+  <g text-anchor="middle">
+    <rect class="box" x="293" y="93" width="189" height="70" rx="10"/>
+    <rect class="box" x="495" y="93" width="189" height="70" rx="10"/>
+    <rect class="box" x="697" y="93" width="279" height="70" rx="10"/>
+    <text class="name" x="388" y="120">USB-C board</text>
+    <text class="name" x="590" y="120">CRSF receiver</text>
+    <text class="name" x="837" y="120">GPS + compass</text>
+    <g font-weight="bold">
+      <text x="320" y="151">GND</text><text x="365" y="151">D−</text>
+      <text x="410" y="151">D+</text><text x="455" y="151">5V</text>
+      <text x="522" y="151">RX</text><text x="567" y="151">TX</text>
+      <text x="612" y="151">GND</text><text x="657" y="151">VCC</text>
+      <text x="724" y="151">SCL</text><text x="769" y="151">SDA</text>
+      <text x="814" y="151">RX</text><text x="859" y="151">TX</text>
+      <text x="904" y="151">GND</text><text x="949" y="151">VCC</text>
+    </g>
+    <g class="wire">
+      <path class="ground" d="M320 163V213 M612 163V213 M904 163V213"/>
+      <path class="supply" d="M455 163V213 M657 163V213 M949 163V213"/>
+      <path class="signal" d="M365 163V213 M410 163V213 M769 163V213"/>
+    </g>
+    <use xlink:href="#up" x="522"/><use xlink:href="#down" x="567"/>
+    <use xlink:href="#up" x="724"/>
+    <use xlink:href="#arrow" transform="translate(769 179) rotate(-90)"/>
+    <use xlink:href="#arrow" transform="translate(769 197) rotate(90)"/>
+    <use xlink:href="#up" x="814"/><use xlink:href="#down" x="859"/>
+    <g transform="translate(0 227)" font-weight="bold">
+      <use xlink:href="#top" x="320" class="pin"/><use xlink:href="#top" x="365" class="data"/>
+      <use xlink:href="#top" x="410" class="data"/><use xlink:href="#top" x="455" class="pwr"/>
+      <use xlink:href="#top" x="522" class="data"/><use xlink:href="#top" x="567" class="data"/>
+      <use xlink:href="#top" x="612" class="pin"/><use xlink:href="#top" x="657" class="pwr"/>
+      <use xlink:href="#top" x="724" class="data"/><use xlink:href="#top" x="769" class="data"/>
+      <use xlink:href="#top" x="814" class="data"/><use xlink:href="#top" x="859" class="data"/>
+      <use xlink:href="#top" x="904" class="pin"/><use xlink:href="#top" x="949" class="pwr"/>
+      <text x="320" y="6">GND</text><text x="365" y="6">DM</text>
+      <text x="410" y="6">DP</text><text x="455" y="6">5V</text>
+      <text x="522" y="6">T2</text><text x="567" y="6">R2</text>
+      <text x="612" y="6">GND</text><text x="657" y="6">4V5</text>
+      <text x="724" y="6">SCL</text><text x="769" y="6">SDA</text>
+      <text x="814" y="6">T5</text><text x="859" y="6">R5</text>
+      <text x="904" y="6">GND</text><text x="949" y="6">4V5</text>
+    </g>
+    <text x="388" y="266" class="white label">USB</text>
+    <text x="590" y="266" class="white label">CRSF  /  UART2</text>
+    <text x="837" y="266" class="white label">GPS  /  I2C1 + UART5</text>
+  </g>
+
+  <!-- Left sockets, top to bottom. -->
+  <g class="wire">
+    <path class="supply" d="M165 300H293 M165 510H293"/>
+    <path class="ground" d="M165 333H293 M165 432H293 M165 675H293"/>
+    <path class="optional" d="M165 465H293"/>
+  </g>
+  <use xlink:href="#out" y="366"/><use xlink:href="#in" y="399"/>
+  <path d="M222 457L237 465L222 473Z" fill="#af6000"/>
+  <use xlink:href="#out" y="543"/><use xlink:href="#out" y="576"/>
+  <use xlink:href="#out" y="609"/><use xlink:href="#in" y="642"/>
+  <rect class="box" x="26" y="241" width="139" height="241" rx="10"/>
+  <rect class="box" x="26" y="493" width="139" height="228" rx="10"/>
+  <g text-anchor="middle">
+    <text class="name" x="95" y="270">Air unit</text>
+    <text x="95" y="306">VCC</text><text x="95" y="339">GND</text>
+    <text x="95" y="372">RX</text><text x="95" y="405">TX</text>
+    <text x="95" y="438">GND</text><text x="95" y="471">SBUS OUT</text>
+    <text x="95" y="516">3V3</text><text x="95" y="549">CS</text>
+    <text x="95" y="582">MOSI</text><text x="95" y="615">CLK</text>
+    <text x="95" y="648">MISO</text><text x="95" y="681">GND</text>
+    <text class="name" x="95" y="709">microSD</text>
+    <g transform="translate(330 0)" font-weight="bold">
+      <use xlink:href="#left" y="300" class="pwr"/><use xlink:href="#left" y="333" class="pin"/>
+      <use xlink:href="#left" y="366" class="data"/><use xlink:href="#left" y="399" class="data"/>
+      <use xlink:href="#left" y="432" class="pin"/><use xlink:href="#left" y="465" class="option"/>
+      <text y="306">VBAT</text><text y="339">GND</text>
+      <text y="372">T1</text><text y="405">R1</text>
+      <text y="438">GND</text><text y="471">SBUS</text>
+      <use xlink:href="#left" y="510" class="pwr"/><use xlink:href="#left" y="543" class="data"/>
+      <use xlink:href="#left" y="576" class="data"/><use xlink:href="#left" y="609" class="data"/>
+      <use xlink:href="#left" y="642" class="data"/><use xlink:href="#left" y="675" class="pin"/>
+      <text y="516">3V3</text><text y="549">CS</text>
+      <text y="582">MOSI</text><text y="615">CLK</text>
+      <text y="648">MISO</text><text y="681">GND</text>
+    </g>
+  </g>
+  <text x="390" y="340" class="white label">DJI  /  UART1</text>
+  <text x="390" y="369" class="muted">Digital video</text>
+  <text x="390" y="397" class="muted">TX to RX</text>
+  <rect x="387" y="431" width="577" height="77" rx="9" fill="#fff1d9"/>
+  <text x="405" y="461" class="name">SBUS or CRSF: choose one receiver.</text>
+  <text x="405" y="489">The optional SBUS line shares RX2. Leave it out for CRSF.</text>
+  <text x="390" y="555" class="white label">TF  /  SPI2</text>
+  <text x="390" y="583" class="muted">External 3.3 V</text>
+  <text x="390" y="608" class="muted">card module</text>
+  <text x="762" y="351" class="white title" text-anchor="middle">F4WSE Pro</text>
+  <text x="762" y="383" class="muted" text-anchor="middle">Flight controller sockets</text>
+
+  <!-- ESC loom: controller order, not the pin order on the ESC. -->
+  <text x="730" y="568" text-anchor="middle" class="white label">ESC  /  SH1.0 8-PIN</text>
+  <text x="730" y="600" text-anchor="middle" class="muted">VBAT2 and CURR2 are sense inputs only.</text>
+  <text x="730" y="629" text-anchor="middle" class="muted">R3 receives telemetry from the ESC.</text>
+  <use xlink:href="#escIn" x="527"/>
+  <path class="wire ground" d="M585 712V767"/>
+  <use xlink:href="#escIn" x="643"/><use xlink:href="#escIn" x="701"/>
+  <use xlink:href="#escOut" x="759"/><use xlink:href="#escOut" x="817"/>
+  <use xlink:href="#escOut" x="875"/><use xlink:href="#escOut" x="933"/>
+  <rect class="box" x="492" y="767" width="476" height="68" rx="11"/>
+  <g text-anchor="middle" font-weight="bold">
+    <g transform="translate(0 698)">
+      <use xlink:href="#bottom" x="527" class="data"/><use xlink:href="#bottom" x="585" class="pin"/>
+      <use xlink:href="#bottom" x="643" class="data"/><use xlink:href="#bottom" x="701" class="data"/>
+      <use xlink:href="#bottom" x="759" class="data"/><use xlink:href="#bottom" x="817" class="data"/>
+      <use xlink:href="#bottom" x="875" class="data"/><use xlink:href="#bottom" x="933" class="data"/>
+      <text x="527" y="6" class="small">VBAT2</text><text x="585" y="6">GND</text>
+      <text x="643" y="6" class="small">CURR2</text><text x="701" y="6">R3</text>
+      <text x="759" y="6">S5</text><text x="817" y="6">S6</text>
+      <text x="875" y="6">S7</text><text x="933" y="6">S8</text>
+    </g>
+    <text x="527" y="791" class="small">VBAT</text><text x="585" y="791" class="small">GND</text>
+    <text x="643" y="791" class="small">CURR</text><text x="701" y="791">TX</text>
+    <text x="759" y="791">M1</text><text x="817" y="791">M2</text>
+    <text x="875" y="791">M3</text><text x="933" y="791">M4</text>
+    <text x="730" y="821" class="name">4-in-1 ESC  /  example</text>
+  </g>
+  <text x="26" y="764" class="label">CONNECTOR ORDER</text>
+  <text x="26" y="793" class="subtitle">Only the flight controller pin order is shown.</text>
+  <text x="26" y="820" class="subtitle">Check each accessory before connecting it.</text>
+  <rect x="26" y="853" width="988" height="80" rx="8" fill="#fff1e6"/>
+  <path d="M29 854V932" stroke="#b23e14" stroke-width="6"/>
+  <text x="48" y="884" class="name" style="fill:#86250a">VBAT supplies full battery voltage to the air unit.</text>
+  <text x="48" y="914">If the air unit is not rated for the fully charged pack, use a separate regulator and a common ground.</text>
+</svg>

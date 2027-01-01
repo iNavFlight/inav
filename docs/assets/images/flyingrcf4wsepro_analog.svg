@@ -1,0 +1,165 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1000" height="812" viewBox="0 0 1000 812" role="img" aria-labelledby="title desc">
+  <title id="title">FlyingRC F4WSE Pro: analog camera, video transmitter and PWM servo wiring</title>
+  <desc id="desc">MCU side up, ESC connector at the bottom. On the right header, the inner
+    column is signal, the middle is power and the outer is ground. Use S3, VX (5 V)
+    and ground for a servo. Camera video goes to C0 or C1. The VTX pad feeds the
+    transmitter's video input. The video rows supply full battery voltage.</desc>
+  <style>
+    text { font-family: Arial, Helvetica, sans-serif; font-size: 18px; fill: #132b42 }
+    .title { font-size: 29px; font-weight: bold }
+    .subtitle { fill: #455e72 }
+    .label { font-size: 16px; font-weight: bold; letter-spacing: .6px }
+    .board { fill: #183447 }
+    .white { fill: #fff }
+    .muted { fill: #b8cfdb }
+    .pad { fill: #27485c; stroke: #7e9aab; stroke-width: 1.5 }
+    .pin { fill: #e0edf3 }
+    .pwr { fill: #ffcac4 }
+    .video { fill: #ffd27c }
+    .pwm { fill: #8ce3da }
+    .wire { stroke-width: 4; fill: none; stroke-linecap: round; stroke-linejoin: round }
+    .ground { stroke: #152534 }
+    .supply { stroke: #ce352f }
+    .signal { stroke: #087b73 }
+    .cvbs { stroke: #af6000 }
+    .box { fill: #f1f6f9; stroke: #b5c8d3; stroke-width: 1.5 }
+    .name { font-size: 21px; font-weight: bold }
+  </style>
+  <defs>
+    <rect id="pad" x="-32" y="-14" width="64" height="28" rx="7"/>
+    <g id="unused">
+      <use xlink:href="#pad" x="248" class="pad"/>
+      <use xlink:href="#pad" x="330" class="pad"/>
+      <use xlink:href="#pad" x="412" class="pad"/>
+    </g>
+    <g id="servoRow">
+      <use xlink:href="#unused"/>
+      <text x="330" y="6" class="muted">VX</text>
+      <text x="412" y="6" class="muted">GND</text>
+    </g>
+    <g id="videoRow">
+      <use xlink:href="#pad" x="248" class="video"/>
+      <use xlink:href="#pad" x="330" class="pwr"/>
+      <use xlink:href="#pad" x="412" class="pin"/>
+      <text x="330" y="6">VBAT</text>
+      <text x="412" y="6">GND</text>
+    </g>
+    <g id="device">
+      <rect class="box" width="315" height="132" rx="12"/>
+      <path d="M150 18V114" stroke="#b5c8d3" stroke-width="1.5"/>
+      <text x="21" y="72">GND</text>
+      <circle cx="0" cy="66" r="6" fill="#152534"/>
+      <circle cx="0" cy="103" r="6" fill="#ce352f"/>
+    </g>
+  </defs>
+
+  <rect width="1000" height="812" fill="#fff"/>
+  <text x="30" y="40" class="title">F4WSE Pro  /  Analog video and PWM servo</text>
+  <text x="31" y="72" class="subtitle">MCU side up, ESC connector at the bottom. Right header shown enlarged.</text>
+
+  <!-- Controller orientation and pad order, not to scale. -->
+  <rect x="30" y="109" width="436" height="504" rx="16" class="board"/>
+  <g text-anchor="middle" font-weight="bold">
+    <rect x="49" y="100" width="55" height="32" rx="5" class="pin"/>
+    <rect x="110" y="100" width="69" height="32" rx="5" class="pin"/>
+    <rect x="185" y="100" width="55" height="32" rx="5" class="pin"/>
+    <text x="76" y="122" class="label">USB</text>
+    <text x="145" y="122" class="label">CRSF</text>
+    <text x="212" y="122" class="label">GPS</text>
+    <rect x="20" y="208" width="54" height="68" rx="5" class="pin"/>
+    <rect x="20" y="381" width="54" height="68" rx="5" class="pin"/>
+    <text x="47" y="248" class="label">DJI</text>
+    <text x="47" y="421" class="label">TF</text>
+    <rect x="94" y="590" width="101" height="33" rx="5" class="pin"/>
+    <text x="145" y="612" class="label">ESC</text>
+    <rect x="91" y="261" width="102" height="103" rx="5" fill="#0d2332" stroke="#608194"/>
+    <circle cx="105" cy="275" r="4" fill="#b8cfdb"/>
+    <text x="142" y="308" class="white">STM32</text>
+    <text x="142" y="333" class="white">F405</text>
+    <text x="142" y="489" class="white">F4WSE</text>
+    <text x="142" y="514" class="white">PRO</text>
+
+    <text x="248" y="151" class="white label">SIGNAL</text>
+    <text x="330" y="151" class="white label">POWER</text>
+    <text x="412" y="151" class="white label">GND</text>
+    <use xlink:href="#servoRow" y="180"/>
+    <use xlink:href="#servoRow" y="228"/>
+    <use xlink:href="#servoRow" y="276"/>
+    <use xlink:href="#servoRow" y="372"/>
+    <use xlink:href="#servoRow" y="420"/>
+    <use xlink:href="#unused" y="468"/>
+    <text x="248" y="186" class="muted">S10</text>
+    <text x="248" y="234" class="muted">S9</text>
+    <text x="248" y="282" class="muted">S4</text>
+    <text x="248" y="378" class="muted">S2</text>
+    <text x="248" y="426" class="muted">S1</text>
+    <text x="248" y="474" class="muted">C1</text>
+    <text x="330" y="474" class="muted">VBAT</text>
+    <text x="412" y="474" class="muted">GND</text>
+
+    <use xlink:href="#pad" x="248" y="324" class="pwm"/>
+    <use xlink:href="#pad" x="330" y="324" class="pwr"/>
+    <use xlink:href="#pad" x="412" y="324" class="pin"/>
+    <text x="248" y="330">S3</text>
+    <text x="330" y="330">VX</text>
+    <text x="412" y="330">GND</text>
+    <use xlink:href="#videoRow" y="516"/>
+    <use xlink:href="#videoRow" y="564"/>
+    <text x="248" y="522">C0</text>
+    <text x="248" y="570">VTX</text>
+  </g>
+
+  <!-- Separate the three wires at each header. Arrows indicate signal direction. -->
+  <g class="wire">
+    <path stroke="#dce8ee" stroke-width="6" d="M248 310V302H466 M444 324H466 M330 338V346H466
+        M248 502V494H466 M444 516H466 M330 530V534H466 M248 550V546H466 M444 564H466 M330 578V586H466"/>
+    <path class="signal" d="M248 310V302H485L536 251H655"/>
+    <path class="ground" d="M444 324H498L534 288H655"/>
+    <path class="supply" d="M330 338V346H511L532 325H655"/>
+    <path class="cvbs" d="M248 502V494H482L545 431H655"/>
+    <path class="ground" d="M444 516H496L544 468H655"/>
+    <path class="supply" d="M330 530V534H510L539 505H655"/>
+    <path class="cvbs" d="M248 550V546H546L586 586H655"/>
+    <path class="ground" d="M444 564H530L589 623H655"/>
+    <path class="supply" d="M330 578V586H514L588 660H655"/>
+  </g>
+  <path fill="#087b73" d="M610 251l-17 -9v18z"/>
+  <path fill="#af6000" d="M592 431l17 -9v18z M629 586l-17 -9v18z"/>
+
+  <g transform="translate(655 222)">
+    <use xlink:href="#device"/>
+    <circle cy="29" r="6" fill="#087b73"/>
+    <text x="21" y="35">PWM IN</text>
+    <text x="21" y="109">+5 V</text>
+    <text x="232" y="61" text-anchor="middle" class="name">Servo</text>
+    <text x="232" y="88" text-anchor="middle" class="subtitle">S3 example</text>
+  </g>
+  <g transform="translate(655 402)">
+    <use xlink:href="#device"/>
+    <circle cy="29" r="6" fill="#af6000"/>
+    <text x="21" y="35">VIDEO OUT</text>
+    <text x="21" y="109">POWER +</text>
+    <text x="232" y="61" text-anchor="middle" class="name">Analog</text>
+    <text x="232" y="88" text-anchor="middle" class="name">camera</text>
+  </g>
+  <g transform="translate(655 557)">
+    <use xlink:href="#device"/>
+    <circle cy="29" r="6" fill="#af6000"/>
+    <text x="21" y="35">VIDEO IN</text>
+    <text x="21" y="109">POWER +</text>
+    <text x="232" y="61" text-anchor="middle" class="name">Video</text>
+    <text x="232" y="88" text-anchor="middle" class="name">transmitter</text>
+  </g>
+  <text x="504" y="139" class="label">RIGHT HEADER</text>
+  <text x="504" y="169">Inner: signal   /   Middle: power   /   Outer: ground</text>
+  <text x="504" y="196">VX is the 5 V servo supply.</text>
+  <text x="504" y="385">Use C1 instead of C0 for the alternate camera input.</text>
+  <text x="30" y="668" font-weight="bold">Video path: camera to C0 or C1, then OSD to VTX.</text>
+
+  <rect x="30" y="710" width="940" height="85" rx="8" fill="#fff1e6"/>
+  <path d="M33 711V794" stroke="#b23e14" stroke-width="6"/>
+  <text x="52" y="739" class="name" style="fill:#86250a">VBAT is full battery voltage, not a regulated supply.</text>
+  <text x="52" y="764">Connect power as shown only if both video devices are rated for the fully charged pack.</text>
+  <text x="52" y="786">Otherwise use a suitable regulator for each affected device and keep a common ground.</text>
+</svg>
