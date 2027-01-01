@@ -27,7 +27,12 @@
 extern int32_t debug[DEBUG32_VALUE_COUNT];
 extern uint8_t debugMode;
 
+#ifdef BOOTLOADER
+// build/debug.c is not in the bootloader
+#define DEBUG_SET(mode, index, value) {}
+#else
 #define DEBUG_SET(mode, index, value) {if (debugMode == (mode)) {debug[(index)] = (value);}}
+#endif
 
 #define DEBUG_SECTION_TIMES
 
