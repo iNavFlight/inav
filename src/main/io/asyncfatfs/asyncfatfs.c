@@ -548,6 +548,12 @@ static uint8_t afatfs_cache[AFATFS_SECTOR_SIZE * AFATFS_NUM_CACHE_SECTORS] __att
 
 static afatfs_t afatfs;
 
+static void afatfs_freeCountRestart(void)
+{
+    afatfs.freeCountNextCluster = FAT_SMALLEST_LEGAL_CLUSTER_NUMBER;
+    afatfs.freeCountClusters = 0;
+}
+
 // A cluster the free count has already passed changes hands
 static void afatfs_freeCountAdjust(uint32_t cluster, bool nowFree)
 {
@@ -3030,6 +3036,8 @@ afatfsOperationStatus_e afatfs_freeFileRelocate(uint32_t newFirstCluster, uint32
 
     if (status == AFATFS_OPERATION_SUCCESS) {
         afatfs.filesystemFull = false;
+        // The freefile may now cover clusters counted as free, left by logs deleted on a PC
+        afatfs_freeCountRestart();
     }
 
     return status;
@@ -4123,8 +4131,7 @@ void afatfs_init(void)
     afatfs.filesystemState = AFATFS_FILESYSTEM_STATE_INITIALIZATION;
     afatfs.initPhase = AFATFS_INITIALIZATION_READ_MBR;
     afatfs.lastClusterAllocated = FAT_SMALLEST_LEGAL_CLUSTER_NUMBER;
-    afatfs.freeCountNextCluster = FAT_SMALLEST_LEGAL_CLUSTER_NUMBER;
-    afatfs.freeCountClusters = 0;
+    afatfs_freeCountRestart();
 }
 
 /**
