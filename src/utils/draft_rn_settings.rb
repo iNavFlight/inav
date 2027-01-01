@@ -266,7 +266,7 @@ unless d.empty?
 end
 
 
-d=ot_names.intersection(nt_names).sort
+d=og_names.intersection(ng_names).sort
 unless d.empty?
   puts
   puts "## Changed Items (desc, range, default -- requires checking)"
