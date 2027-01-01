@@ -4094,6 +4094,16 @@ static void cliGet(char *cmdline)
     cliPrintErrorLine("Invalid name");
 }
 
+// Accepts 0x prefixed input for integer settings, within the setting's range
+static bool cliParseHexValue(const setting_t *var, const char *str, uint32_t *value)
+{
+    if (SETTING_TYPE(var) == VAR_FLOAT || str[0] != '0' || (str[1] != 'x' && str[1] != 'X')) {
+        return false;
+    }
+
+    return parseHex(str + 2, value) && (int64_t)*value >= settingGetMin(var) && *value <= settingGetMax(var);
+}
+
 static void cliSet(char *cmdline)
 {
     uint32_t len;
@@ -4150,7 +4160,9 @@ static void cliSet(char *cmdline)
                 int_float_value_t tmp = {0};
                 switch (mode) {
                 case MODE_DIRECT: {
-                        if (*eqptr != 0 && strspn(eqptr, "0123456789.+-") == strlen(eqptr)) {
+                        if (cliParseHexValue(val, eqptr, &tmp.uint_value)) {
+                            changeValue = true;
+                        } else if (*eqptr != 0 && strspn(eqptr, "0123456789.+-") == strlen(eqptr)) {
                             float valuef = fastA2F(eqptr);
                             // note: compare float values
                             if (valuef >= (float)settingGetMin(val) && valuef <= (float)settingGetMax(val)) {
