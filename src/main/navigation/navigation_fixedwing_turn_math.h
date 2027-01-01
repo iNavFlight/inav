@@ -36,4 +36,5 @@ float fwSmoothBlend(float from, float to, float p);
 float fwSlewToward(float cur, float target, float maxStep);
 float fwArcMaxStepCd(float phiCd, float tEaseMs, float dtMs);
 float fwOffLegCm(float px, float py, float qx, float qy, float ux, float uy);
+float fwAlongLegCm(float px, float py, float qx, float qy, float ux, float uy);
 float fwRollInLeadCm(float v, float tMs);

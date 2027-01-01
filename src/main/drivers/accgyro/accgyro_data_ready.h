@@ -37,6 +37,7 @@ typedef struct gyroDataReadyDriver_s {
     gyroDataReadyRead_t withAccAndTemp; // the gyro with the accelerometer (and temperature)
     gyroDataReadyRead_t gyroOnly;
     bool hasTemp;                       // the first read brings the temperature too
+    bool accFromGyroRead;               // polled, the accelerometer and temperature come from the gyro's register read
     gyroDataReadyParseFn parse;
     sensorGyroReadFuncPtr registerRead; // the driver's own read, for when samples stop coming
     bool tested;                        // gyro_data_ready AUTO turns it on
@@ -45,6 +46,8 @@ typedef struct gyroDataReadyDriver_s {
 typedef struct gyroDataReady_s gyroDataReady_t;
 
 #if defined(USE_SPI_DATA_READY)
+// Whether gyroDataReadyStart() will try, for a driver whose rate depends on it
+bool gyroDataReadyWanted(const gyroDev_t *gyro);
 void gyroDataReadyStart(gyroDev_t *gyro);
 void gyroDataReadySuspend(void);
 // For the driver's acc and temperature reads: true when the last data-ready read brought them
