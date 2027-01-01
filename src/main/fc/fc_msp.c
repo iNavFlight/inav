@@ -3372,6 +3372,9 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
             ledConfig_t *ledConfig = &ledStripConfigMutable()->ledConfigs[tmp_u8];
 
             uint32_t legacyConfig = sbufReadU32(src);
+            if (((legacyConfig >> 8) & 0xF) >= LED_BASEFUNCTION_COUNT) {
+                return MSP_RESULT_ERROR;
+            }
 
             ledConfig->led_position = legacyConfig & 0xFF;
             ledConfig->led_function = (legacyConfig >> 8) & 0xF;
@@ -3391,8 +3394,12 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
             if (tmp_u8 >= LED_MAX_STRIP_LENGTH) {
                 return MSP_RESULT_ERROR;
             }
-            ledConfig_t *ledConfig = &ledStripConfigMutable()->ledConfigs[tmp_u8];
-            sbufReadDataSafe(src, ledConfig, sizeof(ledConfig_t));
+            ledConfig_t ledConfig;
+            sbufReadDataSafe(src, &ledConfig, sizeof(ledConfig_t));
+            if (ledConfig.led_function >= LED_BASEFUNCTION_COUNT) {
+                return MSP_RESULT_ERROR;
+            }
+            ledStripConfigMutable()->ledConfigs[tmp_u8] = ledConfig;
             reevaluateLedConfig();
         } else
             return MSP_RESULT_ERROR;

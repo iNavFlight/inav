@@ -28,6 +28,7 @@
 #define LED_BASEFUNCTION_COUNT          8
 #define LED_OVERLAY_COUNT               7
 #define LED_SPECIAL_COLOR_COUNT         9
+#define LED_CONFIG_STRING_LENGTH        32
 
 #define LED_FUNCTION_OFFSET             8
 #define LED_OVERLAY_OFFSET             16
