@@ -420,6 +420,11 @@ bool pidInitFilters(void)
 #endif
     pt1FilterSetCutoff(&headingHoldRateFilter, HEADING_HOLD_ERROR_LPF_FREQ);
 
+    // The P-term LPF is only applied on yaw, see pidInit()
+    if (yawLpfHz) {
+        pt1FilterSetCutoff(&pidState[FD_YAW].ptermLpfState, yawLpfHz);
+    }
+
     for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
         initFilter(pidProfile()->dterm_lpf_type, &pidState[axis].dtermLpfState, pidProfile()->dterm_lpf_hz, refreshRate);
 
@@ -432,7 +437,6 @@ bool pidInitFilters(void)
 
         pt1FilterInit(&windupLpf[axis], pidProfile()->iterm_relax_cutoff, US2S(refreshRate));
 
-        setOptionalLpfCutoff(&pidState[axis].ptermLpfState, yawLpfHz);
         setOptionalLpfCutoff(&pidState[axis].angleFilterState, pidBank()->pid[PID_LEVEL].I);
 
 #ifdef USE_D_BOOST
