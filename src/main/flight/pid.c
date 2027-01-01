@@ -393,6 +393,24 @@ PG_RESET_TEMPLATE(pidProfile_t, pidProfile,
         .fwItermLockEngageThreshold = SETTING_FW_ITERM_LOCK_ENGAGE_THRESHOLD_DEFAULT,
 );
 
+// A zero cutoff means disabled. RC = 0 passes the input through, while a cutoff of 0 Hz would hold the output
+static void setOptionalLpfCutoff(pt1Filter_t *filter, float cutoffHz)
+{
+    if (cutoffHz > 0) {
+        pt1FilterSetCutoff(filter, cutoffHz);
+    } else {
+        // Not pt1FilterSetTimeConstant(), it gives a NaN alpha (0/0) if dT is not set yet
+        filter->RC = 0.0f;
+        filter->alpha = 1.0f;
+    }
+}
+
+// A cutoff of 0 means unfiltered, a gain of 1 passes the input straight through
+static float controlDerivativeLpfGain(uint16_t cutoffHz, float dT)
+{
+    return cutoffHz ? pt3FilterGain(cutoffHz, dT) : 1.0f;
+}
+
 bool pidInitFilters(void)
 {
     const uint32_t refreshRate = getLooptime();
@@ -403,68 +421,49 @@ bool pidInitFilters(void)
 
     assignFilterApplyFn(pidProfile()->dterm_lpf_type, pidProfile()->dterm_lpf_hz, &dTermLpfFilterApplyFn);
 
-    for (int axis = 0; axis < 3; ++ axis) {
-        initFilter(pidProfile()->dterm_lpf_type, &pidState[axis].dtermLpfState, pidProfile()->dterm_lpf_hz, refreshRate);
+    dtermLpf2Hz = pidProfile()->dterm_lpf2_hz;
+
+#ifdef USE_ANTIGRAVITY
+    pt1FilterInit(&antigravityThrottleLpf, pidProfile()->antigravityCutoff, US2S(TASK_PERIOD_HZ(TASK_AUX_RATE_HZ)));
+#endif
+    pt1FilterSetCutoff(&headingHoldRateFilter, HEADING_HOLD_ERROR_LPF_FREQ);
+
+    // The P-term LPF is only applied on yaw, see pidInit()
+    if (yawLpfHz) {
+        pt1FilterSetCutoff(&pidState[FD_YAW].ptermLpfState, yawLpfHz);
     }
 
-    dtermLpf2Hz = pidProfile()->dterm_lpf2_hz;
-    if (dtermLpf2Hz > 0) {
-        for (int axis = 0; axis < 3; axis++) {
+    for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+        initFilter(pidProfile()->dterm_lpf_type, &pidState[axis].dtermLpfState, pidProfile()->dterm_lpf_hz, refreshRate);
+
+        if (dtermLpf2Hz > 0) {
             const float currentGyroRate = pidState[axis].gyroRate;
             pt1FilterInit(&pidState[axis].dtermLpf2State, dtermLpf2Hz, US2S(refreshRate));
             pt1FilterReset(&pidState[axis].dtermLpf2State, currentGyroRate);
             pidState[axis].previousFilteredGyroRate = currentGyroRate;
         }
-    }
 
-    for (int i = 0; i < XYZ_AXIS_COUNT; i++) {
-        pt1FilterInit(&windupLpf[i], pidProfile()->iterm_relax_cutoff, US2S(refreshRate));
-    }
+        pt1FilterInit(&windupLpf[axis], pidProfile()->iterm_relax_cutoff, US2S(refreshRate));
 
-#ifdef USE_ANTIGRAVITY
-    pt1FilterInit(&antigravityThrottleLpf, pidProfile()->antigravityCutoff, US2S(TASK_PERIOD_HZ(TASK_AUX_RATE_HZ)));
-#endif
-
-    pt1FilterSetCutoff(&pidState->ptermLpfState, yawLpfHz);
-    pt1FilterSetCutoff(&pidState->angleFilterState, pidBank()->pid[PID_LEVEL].I);
-    pt1FilterSetCutoff(&pidState->dBoostLpf, D_BOOST_LPF_HZ);
-    pt1FilterSetCutoff(&headingHoldRateFilter, HEADING_HOLD_ERROR_LPF_FREQ);
+        setOptionalLpfCutoff(&pidState[axis].angleFilterState, pidBank()->pid[PID_LEVEL].I);
 
 #ifdef USE_D_BOOST
-    for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+        pt1FilterSetCutoff(&pidState[axis].dBoostLpf, D_BOOST_LPF_HZ);
         biquadFilterInitLPF(&pidState[axis].dBoostGyroLpf, pidProfile()->dBoostGyroDeltaLpfHz, getLooptime());
-    }
 #endif
 
-    if (pidProfile()->controlDerivativeLpfHz) {
-        for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
-            pt3FilterInit(&pidState[axis].rateTargetFilter, pt3FilterGain(pidProfile()->controlDerivativeLpfHz, US2S(refreshRate)));
-        }
-    }
+        pt3FilterInit(&pidState[axis].rateTargetFilter, controlDerivativeLpfGain(pidProfile()->controlDerivativeLpfHz, US2S(refreshRate)));
 
 #ifdef USE_SMITH_PREDICTOR
-    smithPredictorInit(
-        &pidState[FD_ROLL].smithPredictor,
-        pidProfile()->smithPredictorDelay,
-        pidProfile()->smithPredictorStrength,
-        pidProfile()->smithPredictorFilterHz,
-        getLooptime()
-    );
-    smithPredictorInit(
-        &pidState[FD_PITCH].smithPredictor,
-        pidProfile()->smithPredictorDelay,
-        pidProfile()->smithPredictorStrength,
-        pidProfile()->smithPredictorFilterHz,
-        getLooptime()
-    );
-    smithPredictorInit(
-        &pidState[FD_YAW].smithPredictor,
-        pidProfile()->smithPredictorDelay,
-        pidProfile()->smithPredictorStrength,
-        pidProfile()->smithPredictorFilterHz,
-        getLooptime()
-    );
+        smithPredictorInit(
+            &pidState[axis].smithPredictor,
+            pidProfile()->smithPredictorDelay,
+            pidProfile()->smithPredictorStrength,
+            pidProfile()->smithPredictorFilterHz,
+            getLooptime()
+        );
 #endif
+    }
 
     pidFiltersConfigured = true;
 
@@ -630,8 +629,8 @@ static void initAutoTransitionTargetPidState(const uint8_t profileIndex, const c
         pt1FilterSetCutoff(&autoTransitionTargetPidState[axis].dBoostLpf, D_BOOST_LPF_HZ);
 #endif
 
-        pt1FilterSetCutoff(&autoTransitionTargetPidState[axis].angleFilterState, targetPidBank->pid[PID_LEVEL].I);
-        pt3FilterInit(&autoTransitionTargetPidState[axis].rateTargetFilter, pt3FilterGain(targetPidProfile->controlDerivativeLpfHz, US2S(refreshRate)));
+        setOptionalLpfCutoff(&autoTransitionTargetPidState[axis].angleFilterState, targetPidBank->pid[PID_LEVEL].I);
+        pt3FilterInit(&autoTransitionTargetPidState[axis].rateTargetFilter, controlDerivativeLpfGain(targetPidProfile->controlDerivativeLpfHz, US2S(refreshRate)));
 
         if (axis == FD_YAW && autoTransitionTargetYawLpfHz) {
             pt1FilterSetCutoff(&autoTransitionTargetPidState[axis].ptermLpfState, autoTransitionTargetYawLpfHz);
@@ -1590,6 +1589,10 @@ static void pidLevel(const float angleTarget, pidState_t *pidState, flight_dynam
     //     response to rapid attitude changes and smoothing out self-leveling reaction
     if (pidBank()->pid[PID_LEVEL].I) {
         // I8[PIDLEVEL] is filter cutoff frequency (Hz). Practical values of filtering frequency is 5-10 Hz
+        if (pidState->angleFilterState.RC == 0) {
+            // Enabled since the filters were initialised
+            pt1FilterSetCutoff(&pidState->angleFilterState, pidBank()->pid[PID_LEVEL].I);
+        }
         angleRateTarget = pt1FilterApply3(&pidState->angleFilterState, angleRateTarget, dT);
     }
 

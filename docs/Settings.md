@@ -3262,7 +3262,7 @@ These are min/max values (in us) which, when a channel is smaller (min) or large
 
 ### mc_cd_lpf_hz
 
-Cutoff frequency for Control Derivative. This controls the cutoff for the LPF that is applied to the CD (Feed Forward) signal to the PID controller. Lower value will produce a smoother CD gain to the controller, but it will be more delayed. Higher values will produce CD gain that may have more noise in the signal depending on your RC link but wil be less delayed.
+Cutoff frequency for Control Derivative. This controls the cutoff for the LPF that is applied to the CD (Feed Forward) signal to the PID controller. Lower value will produce a smoother CD gain to the controller, but it will be more delayed. Higher values will produce CD gain that may have more noise in the signal depending on your RC link but wil be less delayed. `0` turns the filter off (unfiltered CD); to turn CD itself off, set the `mc_cd_*` gains to `0`.
 
 | Default | Min | Max |
 | --- | --- | --- |
