@@ -41,7 +41,7 @@ typedef struct {
     float climbNeededM;     // extra climb needed now to clear terrain along the path (>= 0)
     float escapeDeficitM;   // worst height deficit vs the escapeRatio slope (>= 0) - the escape test's raw input
     uint8_t samplesTotal;   // points sampled along the path
-    uint8_t samplesMissed;  // points that had no terrain data (loads were scheduled)
+    uint8_t samplesMissed;  // points that had no terrain data (block still loading, or the map has none there)
 } terrainNavLookaheadResult_t;
 
 // True only while terrain data is usable: module enabled, no IO failure
@@ -51,12 +51,10 @@ bool terrainNavIsHealthy(void);
 // Height above ground at the current position, in cm
 bool terrainNavGetAGLCm(int32_t *aglCm);
 
-// Terrain height (map datum, meters) at an arbitrary location. On a cache
-// miss the block is scheduled for loading and the call fails - retry later.
+// Terrain height (map datum, meters) at an arbitrary location. Fails on a cache
+// miss (the block is scheduled for loading, a later call may succeed) and
+// when the map has no data for the location (it keeps failing).
 bool terrainNavGetHeightAtLocation(const gpsLocation_t *loc, float *heightM);
-
-// Terrain height (map datum, meters) at the GPS origin (home)
-bool terrainNavGetHomeTerrainHeight(float *heightM);
 
 // Walk the map from the current position along bearingDeg for distanceM,
 // accumulating achievable climb (climbRatio = m of climb per m travelled),

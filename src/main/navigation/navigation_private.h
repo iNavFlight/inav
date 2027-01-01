@@ -464,6 +464,12 @@ typedef struct navSendTo_s {
 #endif
 
 typedef struct {
+    bool    valid;  // false when the altitude was zeroed where the position was not known (no GPS fix)
+    int32_t lat;    // Latitude * 1e+7
+    int32_t lon;    // Longitude * 1e+7
+} navAltZeroLocation_t;
+
+typedef struct {
     fpVector3_t nearestSafeHome;    // The nearestSafeHome found during arming
     uint32_t    distance;           // distance to the nearest safehome
     int8_t      index;              // -1 if no safehome, 0 to MAX_SAFEHOMES -1 otherwise
@@ -492,6 +498,11 @@ typedef struct {
 
     /* INAV GPS origin (position where GPS fix was first acquired) */
     gpsOrigin_t                 gpsOrigin;
+
+    /* Position where the reference altitude was last zeroed. Follows the aircraft
+     * while the altitude resets run (disarmed, per inav_reset_altitude) and freezes
+     * with them at arming */
+    navAltZeroLocation_t        altZeroLocation;
 
     /* Home/RTH parameters - NEU coordinates (geodetic position of home (LLH) is stored in GPS_home variable) */
     rthSanityChecker_t          rthSanityChecker;
