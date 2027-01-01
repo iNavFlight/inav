@@ -364,7 +364,7 @@ bool bmp388Detect(baroDev_t *baro)
     baro->get_ut = bmp388GetUT;
     baro->start_ut = bmp388StartUT;
 
-    baro->up_delay = 234 + (392 + ((1 << (BMP388_PRESSURE_OSR + 1)) * 2000)) + (313 + ((1 << (BMP388_TEMPERATURE_OSR + 1)) * 2000));
+    baro->up_delay = 23000;     // measurement takes up to 22.5 ms with 8x / 1x oversampling, plus the write that starts it
     baro->start_up = bmp388StartUP;
     baro->get_up = bmp388GetUP;
 
