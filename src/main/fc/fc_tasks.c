@@ -66,6 +66,7 @@
 #include "io/osd.h"
 #include "io/serial.h"
 #include "io/rcdevice_cam.h"
+#include "io/mztc_camera.h"
 #include "io/osd_joystick.h"
 #include "io/smartport_master.h"
 #include "io/crsf_sensor.h"
@@ -188,7 +189,11 @@ void taskProcessGPS(timeUs_t currentTimeUs)
 void taskUpdateCompass(timeUs_t currentTimeUs)
 {
     if (sensors(SENSOR_MAG)) {
-        compassUpdate(currentTimeUs);
+        // A non-blocking read asks to be revisited shortly, otherwise the regular period is restored
+        const uint32_t newDeadline = compassUpdate(currentTimeUs);
+        if (newDeadline != 0) {
+            rescheduleTask(TASK_SELF, newDeadline);
+        }
     }
 }
 #endif
@@ -200,12 +205,16 @@ void taskUpdateBaro(timeUs_t currentTimeUs)
         return;
     }
 
-    const uint32_t newDeadline = baroUpdate();
+    bool newSampleReady = false;
+    const uint32_t newDeadline = baroUpdate(&newSampleReady);
     if (newDeadline != 0) {
         rescheduleTask(TASK_SELF, newDeadline);
     }
 
-    updatePositionEstimator_BaroTopic(currentTimeUs);
+    // The estimator derives the climb rate from consecutive samples, feed it only when there is a new one
+    if (newSampleReady) {
+        updatePositionEstimator_BaroTopic(currentTimeUs);
+    }
 }
 #endif
 
@@ -412,10 +421,6 @@ void fcTasksInit(void)
 #endif
 #ifdef USE_MAG
     setTaskEnabled(TASK_COMPASS, sensors(SENSOR_MAG));
-#if defined(USE_MAG_MPU9250)
-    // fixme temporary solution for AK6983 via slave I2C on MPU9250
-    rescheduleTask(TASK_COMPASS, TASK_PERIOD_HZ(40));
-#endif
 #endif
 #ifdef USE_BARO
     setTaskEnabled(TASK_BARO, sensors(SENSOR_BARO));
@@ -425,6 +430,11 @@ void fcTasksInit(void)
 #endif
 #ifdef USE_ADSB
     setTaskEnabled(TASK_ADSB, true);
+#endif
+#ifdef USE_MZTC
+    // Always runs. The task goes dormant while no UART carries the camera
+    // function. An unassigned camera costs one config lookup at 10 Hz.
+    setTaskEnabled(TASK_MZTC_CAMERA, true);
 #endif
 #ifdef USE_RANGEFINDER
     setTaskEnabled(TASK_RANGEFINDER, sensors(SENSOR_RANGEFINDER));
@@ -597,7 +607,7 @@ cfTask_t cfTasks[TASK_COUNT] = {
     [TASK_COMPASS] = {
         .taskName = "COMPASS",
         .taskFunc = taskUpdateCompass,
-        .desiredPeriod = TASK_PERIOD_HZ(10),      // Compass is updated at 10 Hz
+        .desiredPeriod = TASK_PERIOD_HZ(COMPASS_UPDATE_RATE_HZ),
         .staticPriority = TASK_PRIORITY_MEDIUM,
     },
 #endif
@@ -715,6 +725,14 @@ cfTask_t cfTasks[TASK_COUNT] = {
         .taskName = "OSD",
         .taskFunc = taskUpdateOsd,
         .desiredPeriod = TASK_PERIOD_HZ(250),
+        .staticPriority = TASK_PRIORITY_LOW,
+    },
+#endif
+#ifdef USE_MZTC
+    [TASK_MZTC_CAMERA] = {
+        .taskName = "MZTC",
+        .taskFunc = mztcUpdate,
+        .desiredPeriod = TASK_PERIOD_HZ(10),
         .staticPriority = TASK_PRIORITY_LOW,
     },
 #endif

@@ -170,6 +170,10 @@ void computeServoCount(void)
             if (mixerServoMixersByIndex(j)[i].rate == 0){
                 break;
             }
+            // The servo index range is used to index servo[]
+            if (mixerServoMixersByIndex(j)[i].targetChannel >= MAX_SUPPORTED_SERVOS) {
+                continue;
+            }
             if (mixerServoMixersByIndex(j)[i].targetChannel < minServoIndex) {
                 minServoIndex = mixerServoMixersByIndex(j)[i].targetChannel;
             }
@@ -220,6 +224,30 @@ int getServoCount(void)
     }
 }
 
+bool servoMixerInputSupported(int inputSource)
+{
+#ifndef USE_34CHANNELS
+    // servoMixer() fills these inputs only on 34-channel targets
+    if (inputSource >= INPUT_RC_CH19 && inputSource <= INPUT_RC_CH34) {
+        return false;
+    }
+#endif
+    return inputSource >= 0 && inputSource < INPUT_SOURCE_COUNT;
+}
+
+bool servoMixerRulesValid(void)
+{
+    for (int profile = 0; profile < MAX_MIXER_PROFILE_COUNT; profile++) {
+        const servoMixer_t *rules = mixerServoMixersByIndex(profile);
+        for (int i = 0; i < MAX_SERVO_RULES && rules[i].rate != 0; i++) {
+            if (rules[i].targetChannel >= MAX_SUPPORTED_SERVOS || !servoMixerInputSupported(rules[i].inputSource)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 void loadCustomServoMixer(void)
 {
 
@@ -255,6 +283,10 @@ void loadCustomServoMixer(void)
         // check if done
         if (customServoMixers(i)->rate == 0){
             break;
+        }
+        // Arming is blocked while such a rule exists; see servoMixerRulesValid()
+        if (customServoMixers(i)->targetChannel >= MAX_SUPPORTED_SERVOS || !servoMixerInputSupported(customServoMixers(i)->inputSource)) {
+            continue;
         }
         currentServoMixer[servoRuleCount] = *customServoMixers(i);
         servoSpeedLimitFilter[servoRuleCount].state = 0;
@@ -416,6 +448,7 @@ static void updateTargetTransitionServoPreviewSession(void)
 {
     if (!isMixerTransitionMixing ||
         !mixerATIsActive() ||
+        mixerProfileAT.tailSitterManualTransition ||
         mixerProfileAT.phase != MIXERAT_PHASE_TRANSITIONING ||
         nextMixerProfileIndex < 0 ||
         nextMixerProfileIndex >= MAX_MIXER_PROFILE_COUNT) {
@@ -434,6 +467,7 @@ static void updateTargetTransitionServoPreviewSession(void)
 static bool servoNeedsTargetTransitionPreview(const uint8_t targetChannel)
 {
     if (!currentMixerConfig.vtolTransitionDynamicMixer ||
+        mixerProfileAT.tailSitterManualTransition ||
         currentMixerConfig.vtolTransitionScaleRampTimeMs == 0 ||
         !isMixerTransitionMixing ||
         !mixerATIsActive() ||
@@ -631,6 +665,7 @@ void servoMixer(float dT)
 #ifdef USE_AUTO_TRANSITION
     const bool autoTransitionInputsActive = isMixerTransitionMixing &&
                                             mixerATIsActive() &&
+                                            !mixerProfileAT.tailSitterManualTransition &&
                                             mixerProfileAT.direction != MIXERAT_DIRECTION_NONE;
     const bool autoTransitionTargetPreviewActive = autoTransitionInputsActive &&
                                                    mixerProfileAT.direction == MIXERAT_DIRECTION_TO_FW;
@@ -656,6 +691,13 @@ void servoMixer(float dT)
         input[INPUT_STABILIZED_ROLL] = axisPID[ROLL];
         input[INPUT_STABILIZED_PITCH] = axisPID[PITCH];
         input[INPUT_STABILIZED_YAW] = axisPID[YAW];
+
+#ifdef USE_AUTO_TRANSITION
+        const float tailSitterAuthority = mixerATGetTailSitterMcAuthorityScale();
+        input[INPUT_STABILIZED_ROLL] *= tailSitterAuthority;
+        input[INPUT_STABILIZED_PITCH] *= tailSitterAuthority;
+        input[INPUT_STABILIZED_YAW] *= tailSitterAuthority;
+#endif
 
         // Reverse yaw servo when inverted in 3D mode only for multirotor and tricopter
         if (feature(FEATURE_REVERSIBLE_MOTORS) && (rxGetChannelValue(THROTTLE) < PWM_RANGE_MIDDLE) &&
