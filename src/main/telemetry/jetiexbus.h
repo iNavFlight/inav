@@ -17,7 +17,21 @@
 
 #pragma once
 
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "config/parameter_group.h"
+
 #define JETI_EXBUS_TELEMETRY_FRAME_LEN  128
+
+typedef struct jetiTelemetryConfig_s {
+    uint32_t disabledSensors;       // bitmask by sensor index, 0 = send everything that is available
+} jetiTelemetryConfig_t;
+
+PG_DECLARE(jetiTelemetryConfig_t, jetiTelemetryConfig);
+
+uint8_t jetiExBusTelemetrySensorCount(void);
+const char *jetiExBusTelemetrySensorName(uint8_t sensor);   // NULL if the index is a device description
 
 void initJetiExBusTelemetry(void);
 void checkJetiExBusTelemetryState(void);

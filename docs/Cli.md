@@ -98,6 +98,7 @@ While connected to the CLI, all Logical Switches are temporarily disabled (5.1.0
 | `gpspassthrough` | Passthrough gps to serial |
 | `gvar` | Configure global variables |
 | `help` | Displays CLI help and command parameters / options |
+| `jeti_telemetry` | Select the values sent by Jeti EX Bus telemetry, e.g. `jeti_telemetry -Roll angle` or `jeti_telemetry -ALL` |
 | `led` | Configure leds |
 | `logic` | Configure logic conditions |
 | `map` | Configure rc channel order |
