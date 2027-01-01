@@ -91,6 +91,8 @@
 #include "fc/firmware_update.h"
 #include "fc/stats.h"
 
+#include "io/mztc_camera.h"
+
 #include "flight/failsafe.h"
 #include "flight/imu.h"
 #include "flight/mixer.h"
@@ -119,6 +121,7 @@
 #include "io/rcdevice_cam.h"
 #include "io/motor_srxl2.h"
 #include "io/serial.h"
+#include "io/serial_pads.h"
 #include "io/displayport_msp.h"
 #include "io/smartport_master.h"
 #include "io/crsf_sensor.h"
@@ -297,6 +300,10 @@ void init(void)
 
     timerInit();  // timer must be initialized before any channel is allocated
 
+#ifdef USE_SERIAL_PADS
+    // before any port opens and before the outputs are assigned
+    serialPadsInit();
+#endif
     serialInit(feature(FEATURE_SOFTSERIAL));
 
 #if defined(USE_MOTOR_SRXL2) && !defined(SITL_BUILD) && !defined(BRUSHED_MOTORS)
@@ -454,13 +461,24 @@ void init(void)
 
 #ifdef USE_USB_MSC
     /* MSC mode will start after init, but will not allow scheduler to run,
-     * so there is no bottleneck in reading and writing data
+     * so there is no bottleneck in reading and writing data.
+     *
+     * mscWaitForButton() (drivers/usb_msc_*.c) only ever returns via
+     * NVIC_SystemReset(), so nothing in the branch below ever runs twice in
+     * one power cycle - that's what makes FASTRAM_MSC_ONLY (build/build_config.h)
+     * safe. Keep every MSC-only write (the explicit zero, the emfat scan)
+     * inside this branch, after the mode decision, or that guarantee breaks.
      */
     mscInit();
+
+    if (mscCheckBoot() || mscCheckButton()) {
+#ifdef FASTRAM_MSC_ONLY_NEEDS_EXPLICIT_ZERO
+        mscZeroOnlyRegion();
+#endif
 #if defined(USE_FLASHFS)
-        // If the blackbox device is onboard flash, then initialize and scan
-        // it to identify the log files *before* starting the USB device to
-        // prevent timeouts of the mass storage device.
+        // Scan onboard flash to build the emfat log directory before starting
+        // the USB device, to avoid mass-storage timeouts. Normal boots never
+        // reach here, so they skip this scan entirely.
         if (blackboxConfig()->device == BLACKBOX_DEVICE_FLASH) {
             // Must initialise the device to read _anything_
             if (!flashDeviceInitialized) {
@@ -469,8 +487,6 @@ void init(void)
             emfat_init_files();
         }
 #endif
-
-    if (mscCheckBoot() || mscCheckButton()) {
         if (mscStart() == 0) {
              mscWaitForButton();
         } else {
@@ -622,6 +638,13 @@ void init(void)
 
     // Sensors have now been detected, mspFcInit() can now be called
     // to set the boxes up
+    // The camera driver initializes first because initActiveBoxIds(), inside
+    // mspFcInit(), asks it whether the THERMAL CALIBRATE mode should be
+    // offered.
+#ifdef USE_MZTC
+    mztcInit();
+#endif
+
     mspFcInit();
 
     cliInit(serialConfig());

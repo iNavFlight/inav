@@ -44,6 +44,10 @@ typedef struct {
     void * test;
 } TIM_TypeDef;
 
+typedef struct {
+    void * test;
+} USART_TypeDef;
+
 typedef enum {
   EXTI_Trigger_Rising = 0x08,
   EXTI_Trigger_Falling = 0x0C,
@@ -79,6 +83,8 @@ extern SysTick_Type *SysTick;
 #define WS2811_DMA_TC_FLAG 1
 #define WS2811_DMA_HANDLER_IDENTIFER 0
 
+// common.h requires the flash size; 512 keeps large-flash features out of the tests
+#define MCU_FLASH_SIZE 512
 #include "target/common.h"
 #include "target.h"
 

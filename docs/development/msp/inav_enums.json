@@ -1,8 +1,8 @@
 {
     "build": {
         "fc_version": {
-            "major": 10,
-            "minor": 0,
+            "major": 9,
+            "minor": 1,
             "patch": 0
         }
     },
@@ -31,7 +31,7 @@
             "ACC_ICM45686": "11",
             "ACC_ICM40609D": "12",
             "ACC_FAKE": "13",
-            "ACC_MAX": "ACC_FAKE"
+            "ACC_ICM56686": "14"
         },
         "accEvent_t": {
             "_source": "inav/src/main/telemetry/sim.c",
@@ -141,7 +141,15 @@
             "ADJUSTMENT_FW_LEVEL_TRIM": "58",
             "ADJUSTMENT_NAV_WP_MULTI_MISSION_INDEX": "59",
             "ADJUSTMENT_NAV_FW_ALT_CONTROL_RESPONSE": "60",
-            "ADJUSTMENT_FUNCTION_COUNT": "61"
+            "ADJUSTMENT_MZTC_ZOOM": [
+                "61",
+                "USE_MZTC"
+            ],
+            "ADJUSTMENT_MZTC_PALETTE": [
+                "62",
+                "USE_MZTC"
+            ],
+            "ADJUSTMENT_FUNCTION_COUNT": "63"
         },
         "adjustmentMode_e": {
             "_source": "inav/src/main/fc/rc_adjustments.h",
@@ -660,7 +668,11 @@
             "BOXTERRAINAGLHOLD": "61",
             "BOXINFLIGHTMENU": "62",
             "BOXTHRUSTREVERSE": "63",
-            "CHECKBOX_ITEM_COUNT": "64"
+            "BOXMZTCCALIBRATE": [
+                "64",
+                "USE_MZTC"
+            ],
+            "CHECKBOX_ITEM_COUNT": "65"
         },
         "busIndex_e": {
             "_source": "inav/src/main/drivers/bus.h",
@@ -901,7 +913,8 @@
             "DEVHW_SDCARD": "59",
             "DEVHW_IRLOCK": "60",
             "DEVHW_PCF8574": "61",
-            "DEVHW_INA226": "62"
+            "DEVHW_INA226": "62",
+            "DEVHW_ICM56686": "63"
         },
         "deviceFlags_e": {
             "_source": "inav/src/main/drivers/bus.h",
@@ -1711,6 +1724,18 @@
             "INV_FSR_2000DPS": "3",
             "NUM_GYRO_FSR": "4"
         },
+        "gyroDataReady_e": {
+            "_source": "inav/src/main/sensors/gyro.h",
+            "GYRO_DATA_READY_AUTO": "0",
+            "GYRO_DATA_READY_ON": "1",
+            "GYRO_DATA_READY_OFF": "2"
+        },
+        "gyroDevDataReady_e": {
+            "_source": "inav/src/main/drivers/accgyro/accgyro.h",
+            "GYRO_DEV_DATA_READY_OFF": "0",
+            "GYRO_DEV_DATA_READY_WHERE_TESTED": "1",
+            "GYRO_DEV_DATA_READY_ON": "2"
+        },
         "gyroFilterMode_e": {
             "_source": "inav/src/main/sensors/gyro.h",
             "GYRO_FILTER_MODE_OFF": "0",
@@ -1741,7 +1766,8 @@
             "GYRO_LSM6DXX": "10",
             "GYRO_ICM45686": "11",
             "GYRO_ICM40609D": "12",
-            "GYRO_FAKE": "13"
+            "GYRO_FAKE": "13",
+            "GYRO_ICM56686": "14"
         },
         "HardwareMotorTypes_e": {
             "_source": "inav/src/main/drivers/pwm_esc_detect.h",
@@ -3436,7 +3462,11 @@
             "OSD_GPS_EXTRA_STATS": "169",
             "OSD_AUTO_SPEED": "170",
             "OSD_TERRAIN_AGL": "171",
-            "OSD_ITEM_COUNT": "172"
+            "OSD_MZTC_STATUS": [
+                "(172)",
+                "USE_MZTC"
+            ],
+            "OSD_ITEM_COUNT": "173"
         },
         "osd_sidebar_arrow_e": {
             "_source": "inav/src/main/io/osd_grid.c",
@@ -4286,6 +4316,10 @@
             "FUNCTION_MSP_OSD": "(1 << 25)",
             "FUNCTION_GIMBAL": "(1 << 26)",
             "FUNCTION_GIMBAL_HEADTRACKER": "(1 << 27)",
+            "FUNCTION_MZTC_CAMERA": [
+                "(1 << 28)",
+                "USE_MZTC"
+            ],
             "FUNCTION_ESC_SRXL2": "(1 << 29)"
         },
         "serialPortIdentifier_e": {

@@ -60,7 +60,6 @@
 #include "sensors/battery.h"
 
 #define MAX_THROTTLE 2000
-#define MAX_THROTTLE_ROVER 1850
 
 FASTRAM int16_t motor[MAX_SUPPORTED_MOTORS];
 FASTRAM int16_t motor_disarmed[MAX_SUPPORTED_MOTORS];
@@ -357,6 +356,7 @@ static void NOINLINE prepareAutoTransitionMotorMixState(autoTransitionMotorMixSt
 {
     if (!(isMixerTransitionMixing &&
           mixerATIsActive() &&
+          !mixerProfileAT.tailSitterManualTransition &&
           mixerProfileAT.phase == MIXERAT_PHASE_TRANSITIONING &&
           mixerProfileAT.direction != MIXERAT_DIRECTION_NONE &&
           nextMixerProfileIndex >= 0 &&
@@ -693,9 +693,9 @@ void FAST_CODE mixTable(float dT)
         input[YAW] = axisPID[YAW];
         if (isMixerTransitionMixing) {
 #ifdef USE_AUTO_TRANSITION
-            const float activeAuthorityScale = isMultirotorTypePlatform(currentMixerConfig.platformType) ?
-                mixerATGetMcAuthorityScale() :
-                mixerATGetFwAuthorityScale();
+            const float activeAuthorityScale = mixerProfileAT.tailSitterManualTransition ? 1.0f :
+                (isMultirotorTypePlatform(currentMixerConfig.platformType) ?
+                    mixerATGetMcAuthorityScale() : mixerATGetFwAuthorityScale());
             input[ROLL] = input[ROLL] * (currentMixerConfig.transition_PID_mmix_multiplier_roll / 1000.0f) * activeAuthorityScale;
             input[PITCH] = input[PITCH] * (currentMixerConfig.transition_PID_mmix_multiplier_pitch / 1000.0f) * activeAuthorityScale;
             input[YAW] = input[YAW] * (currentMixerConfig.transition_PID_mmix_multiplier_yaw / 1000.0f) * activeAuthorityScale;
@@ -705,6 +705,13 @@ void FAST_CODE mixTable(float dT)
             input[YAW] = input[YAW] * (currentMixerConfig.transition_PID_mmix_multiplier_yaw / 1000.0f);
 #endif
         }
+#ifdef USE_AUTO_TRANSITION
+        // Tailsitter authority also recovers after an abort, outside transition mixing.
+        const float tailSitterAuthority = mixerATGetTailSitterMcAuthorityScale();
+        input[ROLL] *= tailSitterAuthority;
+        input[PITCH] *= tailSitterAuthority;
+        input[YAW] *= tailSitterAuthority;
+#endif
     }
 
 #ifdef USE_AUTO_TRANSITION
@@ -958,7 +965,8 @@ int16_t getThrottlePercent(bool useScaled)
     } else {
         thr = (rxGetChannelValue(THROTTLE) - PWM_RANGE_MIN) * 100 / (PWM_RANGE_MAX - PWM_RANGE_MIN);
     }
-    return thr;
+    // Below idle (disarmed, motor stop) it would go negative: MSP, iBus and MAVLink send it unsigned
+    return MAX(thr, 0);
 }
 
 uint16_t setDesiredThrottle(uint16_t throttle, bool allowMotorStop)
@@ -1034,16 +1042,5 @@ bool areMotorsStopped(void)
 }
 
 uint16_t getMaxThrottle(void) {
-
-    static uint16_t throttle = 0;
-
-    if (throttle == 0) {
-        if (STATE(ROVER) || STATE(BOAT)) {
-            throttle = MAX_THROTTLE_ROVER;
-        } else {
-            throttle = MAX_THROTTLE;
-        }
-    }
-
-    return throttle;
+    return MAX_THROTTLE;
 }

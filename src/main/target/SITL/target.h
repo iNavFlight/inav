@@ -85,8 +85,12 @@
 #define USE_DRONECAN
 #define DRONECAN_SITL_INTERFACE "vcan0"
 
+// common.h selects auto-transition from the CMake flash size. Only the
+// two-profile 512 KB test needs to override the default profile count.
+#ifdef SITL_DUAL_MIXER_PROFILE
 #undef MAX_MIXER_PROFILE_COUNT
 #define MAX_MIXER_PROFILE_COUNT 2
+#endif
 
 #define USE_MSP_OSD
 #define USE_OSD
@@ -128,8 +132,6 @@
 #undef USE_SPI
 
 // Some dummys
-#define MCU_FLASH_SIZE 2048
-
 #define LED_STRIP_TIMER 1
 #define SOFTSERIAL_1_TIMER 2
 #define SOFTSERIAL_2_TIMER 3
@@ -219,8 +221,14 @@ typedef enum
 
 extern bool lockMainPID(void);
 extern void unlockMainPID(void);
+// Lockstep clock (target.c, --lockstep): the simulator's physics time drives
+// micros().
+extern bool simLockstepEnabled(void);
+extern bool simLockstepActive(void);
+extern void simLockstepSetTime(int64_t physicsUs);
+extern bool simLockstepWaitAnswered(uint32_t timeoutMs);
+extern void simLockstepLoopPass(void);
 extern void parseArguments(int argc, char *argv[]);
-extern char *strnstr(const char *s, const char *find, size_t slen);
 extern int lookupAddress (char *, int, int, struct sockaddr *, socklen_t*);
 
 #define IPADDRESS_PRINT_BUFLEN (INET6_ADDRSTRLEN + 16)

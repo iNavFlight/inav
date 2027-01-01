@@ -151,6 +151,8 @@
 - [gpsProvider_e](#enum-gpsprovider_e)
 - [gpsState_e](#enum-gpsstate_e)
 - [gyro_fsr_e](#enum-gyro_fsr_e)
+- [gyroDataReady_e](#enum-gyrodataready_e)
+- [gyroDevDataReady_e](#enum-gyrodevdataready_e)
 - [gyroFilterMode_e](#enum-gyrofiltermode_e)
 - [gyroHardwareLpf_e](#enum-gyrohardwarelpf_e)
 - [gyroSensor_e](#enum-gyrosensor_e)
@@ -450,7 +452,7 @@
 | `ACC_ICM45686` | 11 |  |
 | `ACC_ICM40609D` | 12 |  |
 | `ACC_FAKE` | 13 |  |
-| `ACC_MAX` | ACC_FAKE |  |
+| `ACC_ICM56686` | 14 |  |
 
 ---
 ## <a id="enum-accevent_t"></a>`accEvent_t`
@@ -577,7 +579,9 @@
 | `ADJUSTMENT_FW_LEVEL_TRIM` | 58 |  |
 | `ADJUSTMENT_NAV_WP_MULTI_MISSION_INDEX` | 59 |  |
 | `ADJUSTMENT_NAV_FW_ALT_CONTROL_RESPONSE` | 60 |  |
-| `ADJUSTMENT_FUNCTION_COUNT` | 61 |  |
+| `ADJUSTMENT_MZTC_ZOOM` | 61 | USE_MZTC |
+| `ADJUSTMENT_MZTC_PALETTE` | 62 | USE_MZTC |
+| `ADJUSTMENT_FUNCTION_COUNT` | 63 |  |
 
 ---
 ## <a id="enum-adjustmentmode_e"></a>`adjustmentMode_e`
@@ -1252,7 +1256,8 @@
 | `BOXTERRAINAGLHOLD` | 61 |  |
 | `BOXINFLIGHTMENU` | 62 |  |
 | `BOXTHRUSTREVERSE` | 63 |  |
-| `CHECKBOX_ITEM_COUNT` | 64 |  |
+| `BOXMZTCCALIBRATE` | 64 | USE_MZTC |
+| `CHECKBOX_ITEM_COUNT` | 65 |  |
 
 ---
 ## <a id="enum-busindex_e"></a>`busIndex_e`
@@ -1584,6 +1589,7 @@
 | `DEVHW_IRLOCK` | 60 |  |
 | `DEVHW_PCF8574` | 61 |  |
 | `DEVHW_INA226` | 62 |  |
+| `DEVHW_ICM56686` | 63 |  |
 
 ---
 ## <a id="enum-deviceflags_e"></a>`deviceFlags_e`
@@ -2806,6 +2812,28 @@
 | `NUM_GYRO_FSR` | 4 |  |
 
 ---
+## <a id="enum-gyrodataready_e"></a>`gyroDataReady_e`
+
+> Source: src/main/sensors/gyro.h
+
+| Enumerator | Value | Condition |
+|---|---:|---|
+| `GYRO_DATA_READY_AUTO` | 0 |  |
+| `GYRO_DATA_READY_ON` | 1 |  |
+| `GYRO_DATA_READY_OFF` | 2 |  |
+
+---
+## <a id="enum-gyrodevdataready_e"></a>`gyroDevDataReady_e`
+
+> Source: src/main/drivers/accgyro/accgyro.h
+
+| Enumerator | Value | Condition |
+|---|---:|---|
+| `GYRO_DEV_DATA_READY_OFF` | 0 |  |
+| `GYRO_DEV_DATA_READY_WHERE_TESTED` | 1 |  |
+| `GYRO_DEV_DATA_READY_ON` | 2 |  |
+
+---
 ## <a id="enum-gyrofiltermode_e"></a>`gyroFilterMode_e`
 
 > Source: src/main/sensors/gyro.h
@@ -2851,6 +2879,7 @@
 | `GYRO_ICM45686` | 11 |  |
 | `GYRO_ICM40609D` | 12 |  |
 | `GYRO_FAKE` | 13 |  |
+| `GYRO_ICM56686` | 14 |  |
 
 ---
 ## <a id="enum-hardwaremotortypes_e"></a>`HardwareMotorTypes_e`
@@ -5036,7 +5065,8 @@
 | `OSD_GPS_EXTRA_STATS` | 169 |  |
 | `OSD_AUTO_SPEED` | 170 |  |
 | `OSD_TERRAIN_AGL` | 171 |  |
-| `OSD_ITEM_COUNT` | 172 |  |
+| `OSD_MZTC_STATUS` | (172) | USE_MZTC |
+| `OSD_ITEM_COUNT` | 173 |  |
 
 ---
 ## <a id="enum-osd_sidebar_arrow_e"></a>`osd_sidebar_arrow_e`
@@ -6199,6 +6229,7 @@
 | `FUNCTION_MSP_OSD` | (1 << 25) |  |
 | `FUNCTION_GIMBAL` | (1 << 26) |  |
 | `FUNCTION_GIMBAL_HEADTRACKER` | (1 << 27) |  |
+| `FUNCTION_MZTC_CAMERA` | (1 << 28) | USE_MZTC |
 | `FUNCTION_ESC_SRXL2` | (1 << 29) |  |
 
 ---
