@@ -399,7 +399,9 @@ static void setOptionalLpfCutoff(pt1Filter_t *filter, float cutoffHz)
     if (cutoffHz > 0) {
         pt1FilterSetCutoff(filter, cutoffHz);
     } else {
-        pt1FilterSetTimeConstant(filter, 0.0f);
+        // Not pt1FilterSetTimeConstant(), it gives a NaN alpha (0/0) if dT is not set yet
+        filter->RC = 0.0f;
+        filter->alpha = 1.0f;
     }
 }
 
