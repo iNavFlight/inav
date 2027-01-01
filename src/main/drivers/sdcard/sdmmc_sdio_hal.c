@@ -317,6 +317,11 @@ bool SD_Initialize_LL(DMA_t dma)
 
 bool SD_GetState(void)
 {
+    // A command sent while a transfer is still running could block for seconds
+    if (HAL_SD_GetState(&hsd) != HAL_SD_STATE_READY) {
+        return false;
+    }
+
     HAL_SD_CardStateTypedef cardState = HAL_SD_GetCardState(&hsd);
 
     return (cardState == HAL_SD_CARD_TRANSFER);

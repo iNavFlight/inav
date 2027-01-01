@@ -51,6 +51,9 @@
 #define SDCARD_SDIO_DMA         DMA_TAG(2,3,4)
 #endif
 
+// On H7 this includes the time the card needs to program the block, for which the SD specification allows up to 500 ms
+#define SDCARD_TIMEOUT_SENDING_WRITE_MSEC   1000
+
 #if defined(USE_SDCARD_SDIO_CACHE)
 // Use this to speed up writing to SDCARD... asyncfatfs has limited support for multiblock write
 #define FATFS_BLOCK_CACHE_SIZE 16
@@ -303,6 +306,23 @@ static bool sdcardSdio_poll(void)
                 if (sdcard.pendingOperation.callback) {
                     sdcard.pendingOperation.callback(SDCARD_BLOCK_OPERATION_WRITE, sdcard.pendingOperation.blockIndex, sdcard.pendingOperation.buffer, sdcard.pendingOperation.callbackData);
                 }
+            } else if (sdcard.pendingOperation.callback && millis() - sdcard.operationStartTime > SDCARD_TIMEOUT_SENDING_WRITE_MSEC) {
+                /*
+                 * The card is gone or still busy, or the transfer failed. Ending the write's chain asks the card for its
+                 * state, and it is asked a second time because on H7 its first answer may still report the stop command
+                 * the library sends after a failed transfer. A card that is ready gets the block again, any other is
+                 * given up, and so is one that fails too often: initializing it would block the scheduler.
+                 * A caller without a callback would take a ready card for a completed write. It has to give up by itself.
+                 */
+                const bool cardReady = sdcard_endWriteBlocks() == SDCARD_OPERATION_SUCCESS || SD_GetState();
+
+                if (cardReady && ++sdcard.failureCount < SDCARD_MAX_CONSECUTIVE_FAILURES) {
+                    sdcard.state = SDCARD_STATE_READY;
+                } else {
+                    sdcard.state = SDCARD_STATE_NOT_PRESENT;
+                }
+
+                sdcard.pendingOperation.callback(SDCARD_BLOCK_OPERATION_WRITE, sdcard.pendingOperation.blockIndex, NULL, sdcard.pendingOperation.callbackData);
             }
         break;
         case SDCARD_STATE_WAITING_FOR_WRITE:
@@ -482,6 +502,7 @@ static sdcardOperationStatus_e sdcardSdio_writeBlock(uint32_t blockIndex, uint8_
 
     // DMA started successfully - only set state after confirming operation will proceed
     sdcard.state = SDCARD_STATE_SENDING_WRITE;
+    sdcard.operationStartTime = millis();
 
     // Success - reset retry counter
     sdcard.operationRetries = 0;
