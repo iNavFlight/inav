@@ -119,6 +119,7 @@
 #include "navigation/navigation.h"
 #include "navigation/navigation_private.h" //for MSP_SIMULATOR
 #include "navigation/navigation_pos_estimator_private.h" //for MSP_SIMULATOR
+#include "navigation/navigation_waypoint_logic.h"
 
 #include "rx/rx.h"
 #include "rx/msp.h"
@@ -2332,18 +2333,14 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
         break;
 
     case MSP_SET_MODE_RANGE:
-        if ((dataSize >= 5) && sbufReadU8Safe(&tmp_u8, src) && (tmp_u8 < MAX_MODE_ACTIVATION_CONDITION_COUNT)) {
-            modeActivationCondition_t *mac = modeActivationConditionsMutable(tmp_u8);
-            tmp_u8 = sbufReadU8(src);
-            const box_t *box = findBoxByPermanentId(tmp_u8);
-            if (box) {
-                mac->modeId = box->boxId;
-                mac->auxChannelIndex = sbufReadU8(src);
-                mac->range.startStep = sbufReadU8(src);
-                mac->range.endStep = sbufReadU8(src);
-
-                updateUsedModeActivationConditionFlags();
-            } else {
+        if (dataSize >= 5) {
+            const uint8_t index = sbufReadU8(src);
+            const uint8_t permanentId = sbufReadU8(src);
+            const uint8_t auxChannelIndex = sbufReadU8(src);
+            const uint8_t startStep = sbufReadU8(src);
+            const uint8_t endStep = sbufReadU8(src);
+            const box_t *box = findBoxByPermanentId(permanentId);
+            if (!box || !setModeActivationCondition(index, box->boxId, auxChannelIndex, startStep, endStep)) {
                 return MSP_RESULT_ERROR;
             }
         } else {
@@ -3434,16 +3431,15 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
             setWaypoint(msp_wp_no, &msp_wp);
 
 #ifdef USE_FW_AUTOLAND
-            static uint8_t mmIdx = 0, fwAppraochStartIdx = 8;
+            static uint8_t mmIdx = 0, lastWpNo = 0, fwAppraochStartIdx = 8;
 #ifdef USE_SAFE_HOME
             fwAppraochStartIdx = MAX_SAFE_HOMES;
 #endif
-            if (msp_wp_no == 0) {
-                mmIdx = 0;
-            } else if (msp_wp.flag == NAV_WP_FLAG_LAST) {
-                mmIdx++;
+            uint8_t approachIdx;
+            if (navMissionUploadApproachIndex(msp_wp_no, msp_wp.flag == NAV_WP_FLAG_LAST, NAV_MAX_WAYPOINTS,
+                    fwAppraochStartIdx, MAX_FW_LAND_APPOACH_SETTINGS, &mmIdx, &lastWpNo, &approachIdx)) {
+                resetFwAutolandApproach(approachIdx);
             }
-            resetFwAutolandApproach(fwAppraochStartIdx + mmIdx);
 #endif
         } else {
             return MSP_RESULT_ERROR;

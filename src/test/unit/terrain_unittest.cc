@@ -84,3 +84,39 @@ TEST(TerrainTest, calculateGridInfo)
 
     /////////////////////////////////////////////////////////////////////
 }
+
+// A block the SD reader gave up on must keep answering "unavailable" for its own
+// location, and must not be handed out for another one through its leftover content
+TEST(TerrainTest, findGridCacheUnavailableBlock)
+{
+    gpsLocation_t here = { .lat = 491304520, .lon = 165976430, .alt = 0 };
+    gpsLocation_t elsewhere = { .lat = 501304520, .lon = 145976430, .alt = 0 };
+    gridInfo_t infoHere;
+    gridInfo_t infoElsewhere;
+    calculateGridInfo(&here, &infoHere);
+    calculateGridInfo(&elsewhere, &infoElsewhere);
+
+    // first query allocates the slot and schedules the read: pending
+    EXPECT_EQ(findGridCache(&infoHere), nullptr);
+    gridBlock_t *block = getGridBlockToRead();
+    ASSERT_NE(block, nullptr);
+    // still pending while it waits for the disk
+    EXPECT_EQ(findGridCache(&infoHere), nullptr);
+    EXPECT_EQ(getGridBlockToRead(), block);
+
+    // the reader gives up after a read that left another block's bytes in the slot
+    block->lat = infoElsewhere.gridLat;
+    block->lon = infoElsewhere.gridLon;
+    setGridStatus(block, GRID_CACHE_UNAVAILABLE);
+
+    gridCache_t *entry = findGridCache(&infoHere);
+    ASSERT_NE(entry, nullptr);
+    EXPECT_EQ(entry->state, GRID_CACHE_UNAVAILABLE);
+    // a repeated query does not put the block back in the read queue
+    EXPECT_EQ(getGridBlockToRead(), nullptr);
+
+    // the leftover content does not make it the block of the other location:
+    // that one is not in the cache, so it is pending and gets its own read
+    EXPECT_EQ(findGridCache(&infoElsewhere), nullptr);
+    EXPECT_NE(getGridBlockToRead(), nullptr);
+}
