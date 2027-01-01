@@ -85,8 +85,12 @@
 #define USE_DRONECAN
 #define DRONECAN_SITL_INTERFACE "vcan0"
 
+// common.h selects auto-transition from the CMake flash size. Only the
+// two-profile 512 KB test needs to override the default profile count.
+#ifdef SITL_DUAL_MIXER_PROFILE
 #undef MAX_MIXER_PROFILE_COUNT
 #define MAX_MIXER_PROFILE_COUNT 2
+#endif
 
 #define USE_MSP_OSD
 #define USE_OSD
@@ -128,8 +132,6 @@
 #undef USE_SPI
 
 // Some dummys
-#define MCU_FLASH_SIZE 2048
-
 #define LED_STRIP_TIMER 1
 #define SOFTSERIAL_1_TIMER 2
 #define SOFTSERIAL_2_TIMER 3
