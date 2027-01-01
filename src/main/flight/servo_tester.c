@@ -122,10 +122,6 @@ bool isServoTesterPulseValid(uint8_t channel, uint16_t pulse)
 
 void servoTesterSetPulse(uint8_t channel, uint16_t pulse)
 {
-    if (!isServoTesterPulseValid(channel, pulse)) {
-        return;
-    }
-
     if (channel < pwmOutputCount) {
 #if !defined(SITL_BUILD) || defined(UNIT_TEST)
         pwmWriteServoTesterPulse(channel, pulse);

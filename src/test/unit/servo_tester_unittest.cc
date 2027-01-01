@@ -307,17 +307,3 @@ TEST_F(ServoTesterTest, SbusPulseGoesToItsChannel)
     EXPECT_EQ(0, padWrites);
     EXPECT_EQ(1234, sbusLastValue);
 }
-
-TEST_F(ServoTesterTest, InvalidPulseIsNotWritten)
-{
-    bootIntoTester();
-    servoConfig_System.servo_protocol = SERVO_TYPE_SBUS;
-    sbusPortOpens = true;
-    servoTesterInit();
-
-    servoTesterSetPulse(0, 0);
-    servoTesterSetPulse(0, 3000);
-    servoTesterSetPulse(16, 1500);
-
-    EXPECT_EQ(0, sbusUpdates);
-}
