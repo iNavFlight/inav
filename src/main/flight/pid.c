@@ -413,72 +413,47 @@ bool pidInitFilters(void)
 
     assignFilterApplyFn(pidProfile()->dterm_lpf_type, pidProfile()->dterm_lpf_hz, &dTermLpfFilterApplyFn);
 
-    for (int axis = 0; axis < 3; ++ axis) {
-        initFilter(pidProfile()->dterm_lpf_type, &pidState[axis].dtermLpfState, pidProfile()->dterm_lpf_hz, refreshRate);
-    }
-
     dtermLpf2Hz = pidProfile()->dterm_lpf2_hz;
-    if (dtermLpf2Hz > 0) {
-        for (int axis = 0; axis < 3; axis++) {
+
+#ifdef USE_ANTIGRAVITY
+    pt1FilterInit(&antigravityThrottleLpf, pidProfile()->antigravityCutoff, US2S(TASK_PERIOD_HZ(TASK_AUX_RATE_HZ)));
+#endif
+    pt1FilterSetCutoff(&headingHoldRateFilter, HEADING_HOLD_ERROR_LPF_FREQ);
+
+    for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+        initFilter(pidProfile()->dterm_lpf_type, &pidState[axis].dtermLpfState, pidProfile()->dterm_lpf_hz, refreshRate);
+
+        if (dtermLpf2Hz > 0) {
             const float currentGyroRate = pidState[axis].gyroRate;
             pt1FilterInit(&pidState[axis].dtermLpf2State, dtermLpf2Hz, US2S(refreshRate));
             pt1FilterReset(&pidState[axis].dtermLpf2State, currentGyroRate);
             pidState[axis].previousFilteredGyroRate = currentGyroRate;
         }
-    }
 
-    for (int i = 0; i < XYZ_AXIS_COUNT; i++) {
-        pt1FilterInit(&windupLpf[i], pidProfile()->iterm_relax_cutoff, US2S(refreshRate));
-    }
+        pt1FilterInit(&windupLpf[axis], pidProfile()->iterm_relax_cutoff, US2S(refreshRate));
 
-#ifdef USE_ANTIGRAVITY
-    pt1FilterInit(&antigravityThrottleLpf, pidProfile()->antigravityCutoff, US2S(TASK_PERIOD_HZ(TASK_AUX_RATE_HZ)));
-#endif
-
-    for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
         setOptionalLpfCutoff(&pidState[axis].ptermLpfState, yawLpfHz);
         setOptionalLpfCutoff(&pidState[axis].angleFilterState, pidBank()->pid[PID_LEVEL].I);
+
 #ifdef USE_D_BOOST
         pt1FilterSetCutoff(&pidState[axis].dBoostLpf, D_BOOST_LPF_HZ);
-#endif
-    }
-    pt1FilterSetCutoff(&headingHoldRateFilter, HEADING_HOLD_ERROR_LPF_FREQ);
-
-#ifdef USE_D_BOOST
-    for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
         biquadFilterInitLPF(&pidState[axis].dBoostGyroLpf, pidProfile()->dBoostGyroDeltaLpfHz, getLooptime());
-    }
 #endif
 
-    if (pidProfile()->controlDerivativeLpfHz) {
-        for (int axis = 0; axis < XYZ_AXIS_COUNT; axis++) {
+        if (pidProfile()->controlDerivativeLpfHz) {
             pt3FilterInit(&pidState[axis].rateTargetFilter, pt3FilterGain(pidProfile()->controlDerivativeLpfHz, US2S(refreshRate)));
         }
-    }
 
 #ifdef USE_SMITH_PREDICTOR
-    smithPredictorInit(
-        &pidState[FD_ROLL].smithPredictor,
-        pidProfile()->smithPredictorDelay,
-        pidProfile()->smithPredictorStrength,
-        pidProfile()->smithPredictorFilterHz,
-        getLooptime()
-    );
-    smithPredictorInit(
-        &pidState[FD_PITCH].smithPredictor,
-        pidProfile()->smithPredictorDelay,
-        pidProfile()->smithPredictorStrength,
-        pidProfile()->smithPredictorFilterHz,
-        getLooptime()
-    );
-    smithPredictorInit(
-        &pidState[FD_YAW].smithPredictor,
-        pidProfile()->smithPredictorDelay,
-        pidProfile()->smithPredictorStrength,
-        pidProfile()->smithPredictorFilterHz,
-        getLooptime()
-    );
+        smithPredictorInit(
+            &pidState[axis].smithPredictor,
+            pidProfile()->smithPredictorDelay,
+            pidProfile()->smithPredictorStrength,
+            pidProfile()->smithPredictorFilterHz,
+            getLooptime()
+        );
 #endif
+    }
 
     pidFiltersConfigured = true;
 
