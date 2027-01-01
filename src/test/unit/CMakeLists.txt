@@ -82,6 +82,8 @@ set_property(SOURCE telemetry_msp_shared_unittest.cc PROPERTY depends
 
 set_property(SOURCE time_unittest.cc PROPERTY depends "drivers/time.c")
 
+set_property(SOURCE typeconversion_unittest.cc PROPERTY depends "common/typeconversion.c")
+
 set_property(SOURCE rth_estimator_unittest.cc PROPERTY depends "flight/rth_estimator.c" "common/maths.c")
 set_property(SOURCE rth_estimator_unittest.cc PROPERTY definitions USE_ADC USE_GPS USE_WIND_ESTIMATOR)
 

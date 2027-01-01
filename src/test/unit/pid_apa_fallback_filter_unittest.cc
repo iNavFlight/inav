@@ -95,6 +95,7 @@ extern "C" {
     float getFlightAxisAngleOverride(uint8_t, float angle) { return angle; }
     float getFlightAxisRateOverride(uint8_t, float rate) { return rate; }
     bool isFlightAxisAngleOverrideActive(uint8_t) { return false; }
+    bool isFlightAxisRateOverrideActive(uint8_t) { return false; }
     int16_t getRcCommandOverride(int16_t command[], uint8_t axis) { return command[axis]; }
     uint32_t getLooptime(void) { return 1000; }
     uint16_t getMaxThrottle(void) { return 2000; }

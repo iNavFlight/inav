@@ -134,5 +134,5 @@ void biquadFilterUpdate(biquadFilter_t *filter, float filterFreq, uint32_t refre
 void alphaBetaGammaFilterInit(alphaBetaGammaFilter_t *filter, float alpha, float boostGain, float halfLife, float dT);
 float alphaBetaGammaFilterApply(alphaBetaGammaFilter_t *filter, float input);
 
-void initFilter(uint8_t filterType, filter_t *filter, float cutoffFrequency, uint32_t refreshRate);
-void assignFilterApplyFn(uint8_t filterType, float cutoffFrequency, filterApplyFnPtr *applyFn);
+void initFilter(filterType_e filterType, filter_t *filter, float cutoffFrequency, uint32_t refreshRate);
+void assignFilterApplyFn(filterType_e filterType, float cutoffFrequency, filterApplyFnPtr *applyFn);
