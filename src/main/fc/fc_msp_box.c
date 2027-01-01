@@ -84,6 +84,7 @@ static const box_t boxes[CHECKBOX_ITEM_COUNT + 1] = {
     { .boxId = BOXAIRMODE,          .boxName = "AIR MODE",          .permanentId = 29 },
     { .boxId = BOXHOMERESET,        .boxName = "HOME RESET",        .permanentId = 30 },
     { .boxId = BOXGCSNAV,           .boxName = "GCS NAV",           .permanentId = 31 },
+    { .boxId = BOXHEADTRACKERRECENTER, .boxName = "HEADTRACKER RECENTER",   .permanentId = 75 },
     { .boxId = BOXFPVANGLEMIX,      .boxName = "FPV ANGLE MIX",     .permanentId = 32 },
     { .boxId = BOXSURFACE,          .boxName = "SURFACE",           .permanentId = 33 },
     { .boxId = BOXFLAPERON,         .boxName = "FLAPERON",          .permanentId = 34 },
@@ -408,6 +409,10 @@ void initActiveBoxIds(void)
     if(headTrackerConfig()->devType != HEADTRACKER_NONE) {
         ADD_ACTIVE_BOX(BOXGIMBALHTRK);
     }
+    // Only DJI_RC and SBUS recenter
+    if (headTrackerConfig()->devType == HEADTRACKER_DJI_RC || headTrackerConfig()->devType == HEADTRACKER_SBUS) {
+        ADD_ACTIVE_BOX(BOXHEADTRACKERRECENTER);
+    }
 #endif
 #ifdef USE_CMS
     ADD_ACTIVE_BOX(BOXINFLIGHTMENU);
@@ -531,6 +536,9 @@ void packBoxModeFlags(boxBitmask_t * mspBoxModeFlags)
     CHECK_ACTIVE_BOX(IS_ENABLED(IS_RC_MODE_ACTIVE(BOXAUTOSPEED)),    BOXAUTOSPEED);
 #ifdef USE_CMS
     CHECK_ACTIVE_BOX(IS_ENABLED(IS_RC_MODE_ACTIVE(BOXINFLIGHTMENU)), BOXINFLIGHTMENU);
+#endif
+#ifdef USE_HEADTRACKER
+    CHECK_ACTIVE_BOX(IS_ENABLED(IS_RC_MODE_ACTIVE(BOXHEADTRACKERRECENTER)), BOXHEADTRACKERRECENTER);
 #endif
 #ifdef USE_MOTOR_SRXL2
     /* Advertised in initActiveBoxIds() but never reported back, so the mode

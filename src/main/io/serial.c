@@ -314,7 +314,7 @@ bool isSerialConfigValid(const serialConfig_t *serialConfigToCheck)
 }
 
 // Only the first port carrying one of these is ever opened (findSerialPortConfig)
-#define SERIAL_SINGLE_PORT_FUNCTIONS (FUNCTION_SERVO_SERIAL)
+#define SERIAL_SINGLE_PORT_FUNCTIONS (FUNCTION_SERVO_SERIAL | FUNCTION_HEADTRACKER_SBUS)
 
 uint32_t serialGetDuplicatedSinglePortFunctions(const serialPortConfig_t *portConfigToCheck)
 {
