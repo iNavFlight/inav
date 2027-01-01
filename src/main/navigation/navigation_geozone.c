@@ -1873,21 +1873,24 @@ void geozoneUpdate(timeUs_t curentTimeUs)
             break;
     }
     
+    // Only on the allowed side of the limit: beyond it there is no altitude to avoid to,
+    // the checks below take over
     if ((IS_RC_MODE_ACTIVE(BOXHORIZON) || IS_RC_MODE_ACTIVE(BOXANGLE)) && 
         actionState == GEOZONE_ACTION_STATE_NONE &&
         geozone.nearestHorZoneHasAction && 
         ABS(geozone.distanceVertToNearestZone) > 0 && 
-        ABS(geozone.distanceVertToNearestZone) < geoZoneConfig()->safeAltitudeDistance) {
+        ABS(geozone.distanceVertToNearestZone) < geoZoneConfig()->safeAltitudeDistance &&
+        (nearestHorZone->config.type == GEOZONE_TYPE_INCLUSIVE ? geozone.insideFz : !geozone.insideNfz)) {
         
         float targetAltitide = 0;
         uint32_t extraSafteyAlt = geoZoneConfig()->safeAltitudeDistance * 0.25;
-        if (nearestHorZone->config.type == GEOZONE_TYPE_INCLUSIVE && geozone.insideFz) {
+        if (nearestHorZone->config.type == GEOZONE_TYPE_INCLUSIVE) {
             if (geozone.distanceVertToNearestZone > 0) {
                 targetAltitide = geozone.currentzoneMaxAltitude - extraSafteyAlt;
             } else {
                 targetAltitide = geozone.currentzoneMinAltitude + extraSafteyAlt;
             }
-        } else if (nearestHorZone->config.type == GEOZONE_TYPE_EXCLUSIVE && !geozone.insideNfz) {
+        } else {
            if (geozone.distanceVertToNearestZone > 0) {
                 targetAltitide = geozone.currentzoneMinAltitude - extraSafteyAlt;
             } else {
