@@ -89,7 +89,10 @@ extern "C" {
 #include "io/osd/custom_elements.h"
 
 #include "navigation/navigation.h"
+// navigation_private.h uses the C11 _Static_assert keyword; map it for C++.
+#define _Static_assert static_assert
 #include "navigation/navigation_private.h"
+#undef _Static_assert
 
 #include "programming/global_variables.h"
 #include "programming/logic_condition.h"
