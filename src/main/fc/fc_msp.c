@@ -366,25 +366,21 @@ static void serializeSDCardSummaryReply(sbuf_t *dst)
     sbufWriteU32(dst, metadata ? metadata->numBlocks / 2 : 0); // Block size is half a kilobyte
     // Counted only once the Configurator asks for it, never while armed
     afatfs_countFreeSpace(!ARMING_FLAG(ARMED));
-    // Appended so older configurators still read the fields above; afatfs keeps a removed card's count
-    sbufWriteU32(dst, state == MSP_SDCARD_STATE_READY ? afatfs_getFreeSpaceKB() : AFATFS_FREE_SPACE_UNKNOWN);
-    uint32_t logTailsKB = AFATFS_FREE_SPACE_UNKNOWN, terrainKB = AFATFS_FREE_SPACE_UNKNOWN, lostKB = AFATFS_FREE_SPACE_UNKNOWN;
+    // Appended so older configurators still read the fields above. All ones where unknown: afatfs keeps a removed
+    // card's count
+    afatfsSpace_t space;
+    memset(&space, 0xFF, sizeof(space));
     if (state == MSP_SDCARD_STATE_READY) {
-        afatfs_getTakenSpaceKB(&logTailsKB, &terrainKB, &lostKB);
+        afatfs_getSpace(&space);
     }
-    sbufWriteU32(dst, logTailsKB);
-    sbufWriteU32(dst, terrainKB);
-    sbufWriteU32(dst, lostKB);
+    sbufWriteData(dst, &space, sizeof(space));
 #else
     sbufWriteU8(dst, 0);
     sbufWriteU8(dst, 0);
     sbufWriteU8(dst, 0);
     sbufWriteU32(dst, 0);
     sbufWriteU32(dst, 0);
-    sbufWriteU32(dst, 0);
-    sbufWriteU32(dst, 0);
-    sbufWriteU32(dst, 0);
-    sbufWriteU32(dst, 0);
+    sbufFill(dst, 0, 4 * sizeof(uint32_t));
 #endif
 }
 
