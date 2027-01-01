@@ -1286,6 +1286,8 @@ static afatfsFindClusterStatus_e afatfs_findClusterWithCondition(afatfsClusterSe
 
             // Maintain alignment
             *cluster = roundUpTo(*cluster, jump);
+            // Follow the cluster, or the next read is of the freefile's own FAT entries
+            afatfs_getFATPositionForCluster(*cluster, &fatSectorIndex, &fatSectorEntryIndex);
             continue; // Go back to check that the new cluster number is within the volume
         }
 #endif
@@ -1403,8 +1405,8 @@ static afatfsOperationStatus_e afatfs_FATFillWithPattern(afatfsFATPattern_e patt
 
     fatPhysicalSector = afatfs_fatSectorToPhysical(0, fatSectorIndex);
 
-    // How many consecutive FAT sectors will we be overwriting?
-    eraseSectorCount = (endCluster - *startCluster + firstEntryIndex + afatfs_fatEntriesPerSector() - 1) / afatfs_fatEntriesPerSector();
+    // Only the FAT sectors overwritten whole: reading a partial last one ends the multi-block write and leaves it erased
+    eraseSectorCount = (endCluster - *startCluster + firstEntryIndex) / afatfs_fatEntriesPerSector();
 
     while (*startCluster < endCluster) {
         // The last entry we will fill inside this sector (exclusive):
