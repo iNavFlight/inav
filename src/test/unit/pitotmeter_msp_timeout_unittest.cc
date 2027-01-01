@@ -74,6 +74,7 @@ extern "C" {
     void sensorsClear(uint32_t) {}
     float getEstimatedWindSpeed(int) { return 0.0f; }
     void imuTransformVectorEarthToBody(fpVector3_t *) {}
+    float imuGetAirframeForwardSpeed(const fpVector3_t *v) { return fabsf(v->x); }
     bool isEstimatedWindSpeedValid(void) { return false; }
 }
 
