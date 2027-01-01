@@ -38,9 +38,14 @@ if (nor(inav.flight.mode.failsafe, inav.flight.mode.rth)) {
   // Neither failsafe nor RTH active
 }
 
-// Approximate equality with tolerance
-if (approxEqual(inav.flight.altitude, 1000, 50)) {
-  // Altitude is 1000 ± 50
+// Approximate equality - true when the second value is within 1% of the first
+if (approxEqual(1000, inav.flight.altitude)) {
+  // Altitude is 990 to 1010
+}
+
+// For any other tolerance, compare with both limits
+if (inav.flight.altitude >= 950 && inav.flight.altitude <= 1050) {
+  // Altitude is 950 to 1050
 }
 
 ```
@@ -102,6 +107,8 @@ if (inav.rc[0].low && inav.rc[1].mid && inav.rc[2].high) {
 - RC channels: `rc[0]` through `rc[17]` (18 channels)
 - RC channel properties: `.value` (1000-2000us), `.low` (<1333us), `.mid` (1333-1666us), `.high` (>1666us)
 - All trig functions (sin/cos/tan) take degrees, not radians
+- `approxEqual(a, b)` has a fixed tolerance of 1% of `a`, rounded down, so it is an exact comparison when `a` is below 100. `a` must not be negative
+- The `duration` of `edge()` and `delay()` must be a constant number, such as `500` or a `const` set to a number
 - MODULUS operator bug fixed: `%` now correctly generates MODULUS operation
 - MAP_INPUT normalizes to [0:1000], MAP_OUTPUT scales from [0:1000]
 
