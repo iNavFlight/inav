@@ -33,6 +33,7 @@ void testPidFwSetAxis(int axis, float kP, float kI, float kFF, float iTerm, floa
     s->itermFreezeActive = false;
     s->ptermFilterApplyFn = (filterApply3FnPtr)nullFilterApply3;
     s->attenuation.targetOverThresholdTimeMs = 0;
+    pidLoopNowMs += pidProfile()->fwItermLockTimeMaxMs;   // as in flight, no lock left over from the last case
 }
 
 void testPidFwStep(int axis, float dT)

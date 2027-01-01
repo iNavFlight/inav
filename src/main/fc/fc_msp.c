@@ -2664,7 +2664,7 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
         if ((dataSize >= 9) && (tmp_u8 < MAX_SERVO_RULES)) {
             const uint8_t targetChannel = sbufReadU8(src);
             const uint8_t inputSource = sbufReadU8(src);
-            if (!servoMixerInputSupported(inputSource)) {
+            if (targetChannel >= MAX_SUPPORTED_SERVOS || !servoMixerInputSupported(inputSource)) {
                 return MSP_RESULT_ERROR;
             }
             customServoMixersMutable(tmp_u8)->targetChannel = targetChannel;
@@ -2683,7 +2683,7 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
         if ((dataSize >= 7) && (tmp_u8 < MAX_SERVO_RULES)) {
             const uint8_t targetChannel = sbufReadU8(src);
             const uint8_t inputSource = sbufReadU8(src);
-            if (!servoMixerInputSupported(inputSource)) {
+            if (targetChannel >= MAX_SUPPORTED_SERVOS || !servoMixerInputSupported(inputSource)) {
                 return MSP_RESULT_ERROR;
             }
             customServoMixersMutable(tmp_u8)->targetChannel = targetChannel;
