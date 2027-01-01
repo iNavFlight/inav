@@ -112,13 +112,11 @@ keep the MSC buffer in `RAM` because SDIO uses DMA.
 ### Don't give a FASTRAM variable an initial value
 
 `.fastram_bss` is a `NOLOAD` section, so an initialiser is never loaded and
-nothing warns about it. The STM32 startup code zeroes the section; the
-AT32 startup code (`startup_at32f435_437.s`) clears only `.bss`, so there a
-FASTRAM variable starts with whatever the RAM held. Set start values in
-init code, on AT32 including zero.
+nothing warns about it. The STM32 and AT32F43x startup code zeroes the
+section on reset. Set nonzero start values in init code.
 
 Example: `STATIC_FASTRAM float tpaFactorprev=-1.0f;` in `flight/pid.c`
-starts at 0 on STM32, not -1; the section is `NOBITS` in the linked image.
+starts at 0, not -1; the section is `NOBITS` in the linked image.
 
 ### Don't use malloc to save static RAM
 
