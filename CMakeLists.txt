@@ -11,6 +11,7 @@ set(DOWNLOADS_DIR "${MAIN_DIR}/downloads")
 set(TOOLS_DIR "${MAIN_DIR}/tools")
 
 option(SITL "SITL build for host system" OFF)
+option(LEGACY_VTOL_TESTS "Build Linux SITL tests for 512 KB mixer switching" OFF)
 
 set(SERVO_TESTER_OPTIONS OFF ON ONLY)
 set(SERVO_TESTER OFF CACHE STRING "Servo tester: OFF leaves it out, ON adds it, ONLY builds nothing but the tester")
@@ -61,6 +62,10 @@ endif()
 
 
 project(INAV VERSION 10.0.0)
+
+if(SITL AND LEGACY_VTOL_TESTS)
+    enable_testing()
+endif()
 
 
 enable_language(ASM)
