@@ -509,6 +509,8 @@ void onSerialRxPinChange(TCH_t * tch, uint32_t capture)
 
 #ifdef USE_HAL_DRIVER
         __HAL_TIM_SET_COUNTER(self->tch->timCtx->timHandle, __HAL_TIM_GET_AUTORELOAD(self->tch->timCtx->timHandle) / 2);
+#elif defined(UM324xF)
+        self->tch->timHw->tim->CNT = timerGetPeriod(self->tch) / 2;
 #else
         TIM_SetCounter(self->tch->timHw->tim, timerGetPeriod(self->tch) / 2);
 #endif

@@ -271,7 +271,7 @@ CanardPoolAllocatorStatistics dronecanGetPoolStats(void)
 
 // ---- ISR / HAL callbacks ----------------------------------------------------
 
-#if defined(STM32H7) || defined(STM32F7)
+#if defined(STM32H7) || defined(STM32F7) || defined(UM324xF)
 /* Called from TX-complete ISR only. Already in interrupt context — no NVIC masking needed.
    For main-loop use, call processCanardTxQueueSafe() instead. */
 static void processCanardTxQueue(void) {
@@ -305,6 +305,9 @@ void HAL_FDCAN_TxBufferCompleteCallback(FDCAN_HandleTypeDef *hfdcan, uint32_t Bu
 void HAL_CAN_TxMailbox0CompleteCallback(CAN_HandleTypeDef *hcan) { UNUSED(hcan); processCanardTxQueue(); }
 void HAL_CAN_TxMailbox1CompleteCallback(CAN_HandleTypeDef *hcan) { UNUSED(hcan); processCanardTxQueue(); }
 void HAL_CAN_TxMailbox2CompleteCallback(CAN_HandleTypeDef *hcan) { UNUSED(hcan); processCanardTxQueue(); }
+#endif
+#if defined(UM324xF)
+void canardUM324xFTxCompleteCallback(void) { processCanardTxQueue(); }
 #endif
 
 // ---- Internal helpers -------------------------------------------------------

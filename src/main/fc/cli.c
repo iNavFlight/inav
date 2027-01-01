@@ -4189,6 +4189,17 @@ static void cliStatus(char *cmdline)
     cliPrintLinef("  ABH    = %d MHz", clocks.ahb_freq  / 1000000);
     cliPrintLinef("  ABP1   = %d MHz", clocks.apb1_freq / 1000000);
     cliPrintLinef("  ABP2   = %d MHz", clocks.apb2_freq / 1000000);
+#elif defined(UM324xF)
+    cliPrintLine("UM324xF system clocks:");
+    LL_RCM_ClocksTypeDef clocks;
+    LL_RCM_GetSystemClocksFreq(&clocks);
+
+    cliPrintLinef("  SYSCLK = %d MHz", clocks.SYSCLK_Frequency / 1000000);
+    cliPrintLinef("  HCLK   = %d MHz", clocks.HCLK_Frequency / 1000000);
+    cliPrintLinef("  PCLK0  = %d MHz", clocks.PCLK0_Frequency / 1000000);
+    cliPrintLinef("  PCLK1  = %d MHz", clocks.PCLK1_Frequency / 1000000);
+    cliPrintLinef("  PCLK2  = %d MHz", clocks.PCLK2_Frequency / 1000000);
+    cliPrintLinef("  PCLK3  = %d MHz", clocks.PCLK3_Frequency / 1000000);
 #else
     cliPrintLine("STM32 system clocks:");
 #if defined(USE_HAL_DRIVER)

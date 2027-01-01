@@ -134,6 +134,10 @@ struct {
     // JEDEC_ID_GT_GT25Q256EZ
     // Datasheet: NA
     {0xC44019, 512, 256 },
+    // FMSH FM25Q128A / FM25Q128
+    // Datasheet: https://www.fmsh.com/nvm/FM25Q128AI3_ds_eng.pdf
+    {0xA14018, 256, 256 },
+    {0xA16018, 256, 256 },
     // End of list
     {0x000000, 0, 0}};
 

@@ -43,10 +43,7 @@ void cycleCounterInit(void)
 {
     extern uint32_t usTicks; // From drivers/time.h
 
-    #if defined(AT32F43x)
-        //crm_clocks_freq_type clocks;
-        //crm_clocks_freq_get(&clocks); 
-        //usTicks = clocks.sclk_freq / 1000000;
+    #if defined(AT32F43x) || defined(UM324xF)
         usTicks = SystemCoreClock / 1000000;
     #else
         #if defined(USE_HAL_DRIVER)

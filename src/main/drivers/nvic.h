@@ -20,6 +20,9 @@
 
 #if defined(AT32F43x)
     #define NVIC_PRIORITY_GROUPING NVIC_PRIORITY_GROUP_4
+#elif defined(UM324xF)
+    // CMSIS NVIC_SetPriorityGrouping(3): 4 bits preemption priority, 0 bits subpriority
+    #define NVIC_PRIORITY_GROUPING 3
 #else //STM32
     // Use all available bits for priority and zero bits to sub-priority
     #ifdef USE_HAL_DRIVER

@@ -31,7 +31,7 @@
 
 typedef uint16_t captureCompare_t;        // 16 bit on both 103 and 303, just register access must be 32bit sometimes (use timCCR_t)
 
-#if defined(STM32F4) || defined(STM32F7) || defined(STM32H7)|| defined(AT32F43x)
+#if defined(STM32F4) || defined(STM32F7) || defined(STM32H7) || defined(AT32F43x) || defined(UM324xF)
 typedef uint32_t timCCR_t;
 typedef uint32_t timCCER_t;
 typedef uint32_t timSR_t;
@@ -71,6 +71,9 @@ typedef uint32_t timCNT_t;
 #elif defined(AT32F43x)
 #define HARDWARE_TIMER_DEFINITION_COUNT 15
 #define TIMER_INDEX(n)                  ((n) < 20 ? (n) - 1 : 14)       // TMR1..TMR14, TMR20
+#elif defined(UM324xF)
+#define HARDWARE_TIMER_DEFINITION_COUNT 14
+#define TIMER_INDEX(n)                  ((n) - 1)                       // TIM1..TIM14
 #elif defined(SITL_BUILD)
 #define HARDWARE_TIMER_DEFINITION_COUNT 0
 #elif defined(RP2350)
@@ -218,6 +221,9 @@ typedef struct {
 #ifdef USE_HAL_DRIVER
     DMA_TypeDef *dma;
     uint32_t streamLL;
+#elif defined(UM324xF)
+    DMA_TypeDef *dma;
+    uint32_t channel;
 #else
     DMA_Stream_TypeDef *dmaBurstStream;
 #endif

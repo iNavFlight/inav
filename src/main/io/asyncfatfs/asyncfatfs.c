@@ -47,6 +47,8 @@
 #define AFATFS_NUM_CACHE_SECTORS 24
 #elif defined(STM32F4) && !defined(USE_SDCARD_SDIO)
 #define AFATFS_NUM_CACHE_SECTORS 24
+#elif defined(UM324xF)
+#define AFATFS_NUM_CACHE_SECTORS 16
 #else
 #define AFATFS_NUM_CACHE_SECTORS 8
 #endif

@@ -41,6 +41,9 @@
 #include "usbd_storage.h"
 #include "usbd_storage_emfat.h"
 #include "emfat_file.h"
+#ifdef UM324xF
+#include "usb_scsi.h"
+#endif
 
 
 #define STORAGE_LUN_NBR 1
@@ -48,8 +51,10 @@
 static const uint8_t STORAGE_Inquirydata[] =
 {
     0x00, 0x80, 0x02, 0x02,
-#ifdef USE_HAL_DRIVER
+#if defined(USE_HAL_DRIVER)
     (STANDARD_INQUIRY_DATA_LEN - 5),
+#elif defined(UM324xF)
+    (SCSIRESP_INQUIRY_SIZEOF - 5),
 #else
     (USBD_STD_INQUIRY_LENGTH - 5),
 #endif
@@ -69,7 +74,7 @@ static int8_t STORAGE_Init(uint8_t lun)
     return 0;
 }
 
-#ifdef USE_HAL_DRIVER
+#if defined(USE_HAL_DRIVER) || defined(UM324xF)
 static int8_t STORAGE_GetCapacity(uint8_t lun, uint32_t *block_num, uint16_t *block_size)
 #else
 static int8_t STORAGE_GetCapacity(uint8_t lun, uint32_t *block_num, uint32_t *block_size)
@@ -124,7 +129,7 @@ static int8_t STORAGE_GetMaxLun(void)
   return (STORAGE_LUN_NBR - 1);
 }
 
-#ifdef USE_HAL_DRIVER
+#if defined(USE_HAL_DRIVER) || defined(UM324xF)
 USBD_StorageTypeDef
 #else
 USBD_STORAGE_cb_TypeDef

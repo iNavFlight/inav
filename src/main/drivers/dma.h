@@ -56,6 +56,21 @@ typedef void (*dmaCallbackHandlerFuncPtr)(DMA_t channelDescriptor);
         dmamux_channel_type	     * dmaMuxref;  //dmamux flag  
     } dmaChannelDescriptor_t;
 
+#elif defined(UM324xF)
+    // Two DesignWare DMA controllers, channels 0..7 each, one dedicated IRQ per channel.
+    // Tag format: DMA_TAG(controller, channel, 0).
+    typedef struct dmaChannelDescriptor_s {
+        dmaTag_t                    tag;
+        DMA_TypeDef                *dma;
+        uint32_t                    channel;
+        dmaCallbackHandlerFuncPtr   irqHandlerCallback;
+        IRQn_Type                   irqNumber;
+        uint32_t                    userParam;
+        resourceOwner_e             owner;
+        uint8_t                     resourceIndex;
+        int8_t                      handshake;
+    } dmaChannelDescriptor_t;
+
 #else
     #define DMA_IT_TCIF                         ((uint32_t)0x00000020)
     #define DMA_IT_HTIF                         ((uint32_t)0x00000010)
@@ -78,6 +93,7 @@ typedef void (*dmaCallbackHandlerFuncPtr)(DMA_t channelDescriptor);
         uint32_t                    userParam;
         resourceOwner_e             owner;
         uint8_t                     resourceIndex;
+        int8_t                      handshake;
     } dmaChannelDescriptor_t;
 
 #endif
@@ -135,6 +151,26 @@ DMA_t dmaGetByRef(const DMA_Stream_TypeDef * ref);
 DMA_t dmaGetByRef(const dma_channel_type * ref);
 
 void dmaMuxEnable(DMA_t dma, uint32_t dmaMuxid);
+
+#elif defined(UM324xF)
+
+#define DEFINE_DMA_CHANNEL(d, c) { \
+                                    .tag = DMA_TAG(d, c, 0), \
+                                    .dma = DMA##d, \
+                                    .channel = c, \
+                                    .irqHandlerCallback = NULL, \
+                                    .irqNumber = DMA##d##_CH##c##_IRQn, \
+                                    .userParam = 0, \
+                                    .handshake = -1 \
+                                 }
+
+#define DEFINE_DMA_IRQ_HANDLER(d, c, i) FAST_CODE void DMA ## d ## _CH ## c ## _IRQHandler(void) { \
+                                            if (dmaDescriptors[i].irqHandlerCallback) \
+                                                dmaDescriptors[i].irqHandlerCallback(&dmaDescriptors[i]); \
+                                        }
+
+DMA_t dmaGetByChannel(const DMA_TypeDef *dma, uint32_t channel);
+bool dmaClaimHandshake(DMA_t dma, uint8_t handshake);
 
 #endif
 

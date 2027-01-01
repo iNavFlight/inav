@@ -39,6 +39,13 @@ void EXTIHandlerInit(extiCallbackRec_t *cb, extiHandlerCallback *fn);
 void EXTIConfig(IO_t io, extiCallbackRec_t *cb, int irqPriority, ioConfig_t config);
 #elif defined(AT32F43x)
 void EXTIConfig(IO_t io, extiCallbackRec_t *cb, int irqPriority, exint_polarity_config_type trigger);
+#elif defined(UM324xF)
+typedef enum {
+    EXTI_TRIGGER_RISING,
+    EXTI_TRIGGER_FALLING,
+    EXTI_TRIGGER_BOTH,
+} extiTrigger_e;
+void EXTIConfig(IO_t io, extiCallbackRec_t *cb, int irqPriority, extiTrigger_e trigger);
 #else
 void EXTIConfig(IO_t io, extiCallbackRec_t *cb, int irqPriority, EXTITrigger_TypeDef trigger);
 #endif

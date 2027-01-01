@@ -15,7 +15,11 @@ typedef enum {
     RCC_AHB3,
     RCC_APB3,
     RCC_AHB4,
-    RCC_APB4
+    RCC_APB4,
+#if defined(UM324xF)
+    RCC_AHB0,
+    RCC_APB0,
+#endif
 } rcc_reg;
  
 #define RCC_ENCODE(reg, mask) (((reg) << 5) | LOG2_32BIT(mask))
@@ -27,6 +31,16 @@ typedef enum {
 #define RCC_AHB3(periph) RCC_ENCODE(RCC_AHB3,   CRM_AHB3_ ## periph ## _PER_MASK)
 #define RCC_APB1(periph) RCC_ENCODE(RCC_APB1, 	CRM_APB1_ ## periph ## _PER_MASK)
 #define RCC_APB2(periph) RCC_ENCODE(RCC_APB2, 	CRM_APB2_ ## periph ## _PER_MASK)
+
+#elif defined(UM324xF)
+
+#define RCC_AHB(periph)  RCC_ENCODE(RCC_AHB,  LL_AHB_PERIPH_ ## periph)
+#define RCC_AHB0(periph) RCC_ENCODE(RCC_AHB0, LL_AHB0_PERIPH_ ## periph)
+#define RCC_AHB1(periph) RCC_ENCODE(RCC_AHB1, LL_AHB1_PERIPH_ ## periph)
+#define RCC_APB0(periph) RCC_ENCODE(RCC_APB0, LL_APB0_PERIPH_ ## periph)
+#define RCC_APB1(periph) RCC_ENCODE(RCC_APB1, LL_APB1_PERIPH_ ## periph)
+#define RCC_APB2(periph) RCC_ENCODE(RCC_APB2, LL_APB2_PERIPH_ ## periph)
+#define RCC_APB3(periph) RCC_ENCODE(RCC_APB3, LL_APB3_PERIPH_ ## periph)
 
 #else
 #define RCC_AHB(periph) RCC_ENCODE(RCC_AHB, RCC_AHBENR_ ## periph ## EN)

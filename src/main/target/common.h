@@ -84,7 +84,7 @@
 // usually fly on sit around 77 % with some 200 KB free. The F7 family is not included
 // because parts of it are very tight, ZEEZF73030V3 being at 97.9 %; any of those can opt in
 // with a #define USE_MOTOR_SRXL2 in its own target.h, which is included after this file
-#if !defined(USE_MOTOR_SRXL2) && (defined(STM32H7) || defined(AT32F43x) || defined(STM32F405xx))
+#if !defined(USE_MOTOR_SRXL2) && (defined(STM32H7) || defined(AT32F43x) || defined(STM32F405xx) || defined(UM324xF))
 #define USE_MOTOR_SRXL2
 #endif
 
@@ -443,7 +443,9 @@
 #endif
 
 // Keep larger optional features off 512 KB targets to preserve flash space.
-#if (MCU_FLASH_SIZE > 512)
+// UM324xF has 512 KB internal Flash (MCU_FLASH_SIZE=512) plus 512 KB co-packaged
+// QSPI XIP Flash (1024 KB executable space total), so it enables the full feature set.
+#if (MCU_FLASH_SIZE > 512) || defined(UM324xF)
 #define USE_AUTO_TRANSITION
 #define USE_TELEMETRY_MAVLINK
 #define USE_SERIALRX_MAVLINK
@@ -464,7 +466,7 @@
 #define MAX_MIXER_PROFILE_COUNT 1
 #endif
 
-#if (MCU_FLASH_SIZE <= 512)
+#if (MCU_FLASH_SIZE <= 512) && !defined(UM324xF)
     #define SKIP_CLI_COMMAND_HELP
     #undef USE_SERIALRX_SPEKTRUM
     #undef USE_TELEMETRY_SRXL

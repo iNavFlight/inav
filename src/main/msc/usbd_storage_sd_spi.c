@@ -35,6 +35,9 @@
 #include "common/utils.h"
 
 #include "usbd_storage.h"
+#ifdef UM324xF
+#include "usb_scsi.h"
+#endif
 
 #include "drivers/sdcard/sdcard.h"
 #include "drivers/light_led.h"
@@ -58,15 +61,15 @@
 #define STORAGE_BLK_NBR                  0x10000
 #define STORAGE_BLK_SIZ                  0x200
 
-// H7 SDIO DMA requires 32-byte aligned buffers
-// USB MSC bot_data buffer is only 16-byte aligned, so we need an intermediate buffer
-#if defined(STM32H7) && defined(USE_SDCARD_SDIO)
+// H7 SDMMC and UM324xF SDIO IDMA require 32-byte-aligned DMA-accessible buffers
+// in normal CPU-readable SRAM (USB MSC bot_data buffer may not be aligned)
+#if (defined(STM32H7) || defined(UM324xF)) && defined(USE_SDCARD_SDIO)
 __attribute__((aligned(32))) static uint8_t alignedBuffer[512];
 #endif
 
 static int8_t STORAGE_Init (uint8_t lun);
 
-#ifdef USE_HAL_DRIVER
+#if defined(USE_HAL_DRIVER) || defined(UM324xF)
 static int8_t STORAGE_GetCapacity (uint8_t lun,
                            uint32_t *block_num,
                            uint16_t *block_size);
@@ -100,8 +103,10 @@ static uint8_t  STORAGE_Inquirydata[] = {//36
   0x80,
   0x02,
   0x02,
-#ifdef USE_HAL_DRIVER
+#if defined(USE_HAL_DRIVER)
   (STANDARD_INQUIRY_DATA_LEN - 5),
+#elif defined(UM324xF)
+  (SCSIRESP_INQUIRY_SIZEOF - 5),
 #else
   (USBD_STD_INQUIRY_LENGTH - 5),
 #endif
@@ -114,7 +119,7 @@ static uint8_t  STORAGE_Inquirydata[] = {//36
   '0', '.', '0' ,'1',                     /* Version      : 4 Bytes */
 };
 
-#ifdef USE_HAL_DRIVER
+#if defined(USE_HAL_DRIVER) || defined(UM324xF)
 USBD_StorageTypeDef USBD_MSC_MICRO_SDIO_fops =
 {
   STORAGE_Init,
@@ -175,7 +180,7 @@ static int8_t STORAGE_Init (uint8_t lun)
 * Output         : None.
 * Return         : None.
 *******************************************************************************/
-#ifdef USE_HAL_DRIVER
+#if defined(USE_HAL_DRIVER) || defined(UM324xF)
 static int8_t STORAGE_GetCapacity (uint8_t lun, uint32_t *block_num, uint16_t *block_size)
 #else
 static int8_t STORAGE_GetCapacity (uint8_t lun, uint32_t *block_num, uint32_t *block_size)
@@ -233,8 +238,8 @@ static int8_t STORAGE_Read (uint8_t lun,
 	LED1_ON;
 	for (int i = 0; i < blk_len; i++) {
 		uint32_t timeout;
-#if defined(STM32H7) && defined(USE_SDCARD_SDIO)
-		// H7 SDIO DMA requires 32-byte aligned buffers
+#if (defined(STM32H7) || defined(UM324xF)) && defined(USE_SDCARD_SDIO)
+		// H7 SDMMC / UM324xF SDIO IDMA require aligned DMA-accessible buffers
 		// USB MSC buffer may not be aligned, so use intermediate buffer
 		timeout = 0;
 		while (sdcard_readBlock(blk_addr + i, alignedBuffer, NULL, 0) == 0) {
@@ -293,8 +298,8 @@ static int8_t STORAGE_Write (uint8_t lun,
 	LED1_ON;
 	for (int i = 0; i < blk_len; i++) {
 		uint32_t timeout;
-#if defined(STM32H7) && defined(USE_SDCARD_SDIO)
-		// H7 SDIO DMA requires 32-byte aligned buffers
+#if (defined(STM32H7) || defined(UM324xF)) && defined(USE_SDCARD_SDIO)
+		// H7 SDMMC / UM324xF SDIO IDMA require aligned DMA-accessible buffers
 		// USB MSC buffer may not be aligned, so use intermediate buffer
 		memcpy(alignedBuffer, buf + (i * 512), 512);
 		timeout = 0;
