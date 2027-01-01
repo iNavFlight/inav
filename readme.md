@@ -123,7 +123,7 @@ Before creating new issues please check to see if there is an existing one, sear
 
 ## Developers
 
-Please refer to the development section in the [docs/development](https://github.com/iNavFlight/inav/tree/master/docs/development) folder.
+Please refer to the development section in the [docs/development](docs/development/) folder.
 
 Nightly builds are available for testing on the following links:
 
