@@ -170,6 +170,10 @@ void computeServoCount(void)
             if (mixerServoMixersByIndex(j)[i].rate == 0){
                 break;
             }
+            // The servo index range is used to index servo[]
+            if (mixerServoMixersByIndex(j)[i].targetChannel >= MAX_SUPPORTED_SERVOS) {
+                continue;
+            }
             if (mixerServoMixersByIndex(j)[i].targetChannel < minServoIndex) {
                 minServoIndex = mixerServoMixersByIndex(j)[i].targetChannel;
             }
@@ -236,7 +240,7 @@ bool servoMixerRulesValid(void)
     for (int profile = 0; profile < MAX_MIXER_PROFILE_COUNT; profile++) {
         const servoMixer_t *rules = mixerServoMixersByIndex(profile);
         for (int i = 0; i < MAX_SERVO_RULES && rules[i].rate != 0; i++) {
-            if (!servoMixerInputSupported(rules[i].inputSource)) {
+            if (rules[i].targetChannel >= MAX_SUPPORTED_SERVOS || !servoMixerInputSupported(rules[i].inputSource)) {
                 return false;
             }
         }
@@ -281,7 +285,7 @@ void loadCustomServoMixer(void)
             break;
         }
         // Arming is blocked while such a rule exists; see servoMixerRulesValid()
-        if (!servoMixerInputSupported(customServoMixers(i)->inputSource)) {
+        if (customServoMixers(i)->targetChannel >= MAX_SUPPORTED_SERVOS || !servoMixerInputSupported(customServoMixers(i)->inputSource)) {
             continue;
         }
         currentServoMixer[servoRuleCount] = *customServoMixers(i);

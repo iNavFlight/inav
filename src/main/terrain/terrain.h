@@ -75,6 +75,7 @@ enum GridCacheState {
     GRID_CACHE_DISKWAIT     = 1,    // when waiting for disk read
     GRID_CACHE_VALID        = 2,    // when at least partially valid
     GRID_CACHE_READING      = 3,    // disk read in flight, block content is partially overwritten
+    GRID_CACHE_UNAVAILABLE  = 4,    // the SD reader gave up on this block, content is not usable
 };
 
 typedef struct __attribute__((packed)){
@@ -147,7 +148,8 @@ typedef struct {
     timeMs_t lastAccessMs;
     // lat/lon this slot is expected to hold, captured when entering
     // GRID_CACHE_DISKWAIT. The disk read overwrites gridBlock (including its
-    // lat/lon), so a READING slot can only be identified by these fields
+    // lat/lon), so a READING or UNAVAILABLE slot can only be identified by
+    // these fields
     int32_t expectedLat;
     int32_t expectedLon;
 } gridCache_t;
@@ -162,8 +164,22 @@ PG_DECLARE(terrainConfig_t, terrainConfig);
 void terrainInit(void);
 void terrainUpdateTask(timeUs_t currentTimeUs);
 int32_t terrainGetLastAMSL(void);
-// Terrain height (m AMSL, map datum) at any location, straight from the block cache;
-// TERRAIN_STATUS_NO_AMSL_DATA when the block is not loaded yet (a read gets scheduled)
-float getHeightAmslMeters(const gpsLocation_t *loc);
+// What the map can say about a location. PENDING and UNAVAILABLE are kept apart so a
+// caller can tell "ask again" from "this will not come": only the SD reader knows
+// whether a block is still on its way or was given up on
+typedef enum {
+    TERRAIN_HEIGHT_OK = 0,          // height returned
+    TERRAIN_HEIGHT_PENDING,         // block not in the cache yet, its read is scheduled or running
+    TERRAIN_HEIGHT_UNAVAILABLE,     // no data for this location: file missing or unreadable, block
+                                    // failed validation, hole in the file, or the SD reader has failed
+} terrainHeightStatus_e;
+
+// Terrain height (m AMSL, map datum) at any location, straight from the block cache.
+// heightM is written only for TERRAIN_HEIGHT_OK
+terrainHeightStatus_e getHeightAmslMeters(const gpsLocation_t *loc, float *heightM);
 int32_t terrainGetLastDistanceCm(void);
+// The height reference (m AMSL, map datum): the map height at the position where the
+// navigation's altitude was last zeroed. The one copy for every terrain layer, so they all
+// work from the same datum. False until the map has answered for that position
+bool terrainGetHomeAltitudeM(float *heightM);
 

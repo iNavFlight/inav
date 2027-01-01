@@ -378,6 +378,7 @@ void pwmBuildTimerOutputList(timMotorServoHardware_t *timOutputs)
         for (int i = 0; i < MAX_SERVO_RULES; i++) {
             if (mixerServoMixersByIndex(j)[i].rate == 0) break;
             uint8_t ch = mixerServoMixersByIndex(j)[i].targetChannel;
+            if (ch >= MAX_SUPPORTED_SERVOS) continue;
             if (ch < minServo) minServo = ch;
             if (ch > maxServo) maxServo = ch;
             anyServo = true;

@@ -14,6 +14,7 @@
  * You should have received a copy of the GNU General Public License
  * along with Cleanflight.  If not, see <http://www.gnu.org/licenses/>.
  */
+#include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
@@ -90,6 +91,28 @@ int a2d(char ch)
         return ch - 'A' + 10;
     else
         return -1;
+}
+
+// Parses 1 to 8 hex digits, without a 0x prefix
+bool parseHex(const char *s, uint32_t *out)
+{
+    uint32_t value = 0;
+    int length = 0;
+
+    for (; s[length]; length++) {
+        const int digit = a2d(s[length]);
+        if (digit < 0 || length >= 8) {
+            return false;
+        }
+        value = (value << 4) | digit;
+    }
+
+    if (length == 0) {
+        return false;
+    }
+
+    *out = value;
+    return true;
 }
 
 char a2i(char ch, const char **src, int base, int *nump)
