@@ -166,11 +166,18 @@ int tcpReceive(tcpPort_t *port)
         port->isClientConnected = true;
     }
 
+    // The accepted socket may inherit O_NONBLOCK from the listening one (on Cygwin it does, on Linux not): wait
+    // for data here, or this thread spins on recv(). If select() fails, recv() returns the error.
+    fd_set readable;
+    FD_ZERO(&readable);
+    FD_SET(port->clientSocketFd, &readable);
+    select(port->clientSocketFd + 1, &readable, NULL, NULL, NULL);
+
     uint8_t buffer[TCP_BUFFER_SIZE];
     ssize_t recvSize = recv(port->clientSocketFd, buffer, TCP_BUFFER_SIZE, 0);
 
     // recv() under cygwin does not recognise the closed connection under certain circumstances, but returns ECONNRESET as an error.
-    if (port->isClientConnected && (recvSize == 0 || ( recvSize == -1 && errno == ECONNRESET))) {
+    if (port->isClientConnected && (recvSize == 0 || (recvSize < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR))) {
         char *addrptr = prettyPrintAddress((struct sockaddr *)&port->clientAddress, addrbuf, IPADDRESS_PRINT_BUFLEN);
         if (addrptr != NULL) {
             fprintf(stderr, "[SOCKET] %s disconnected from UART%d\n", addrptr, port->id);

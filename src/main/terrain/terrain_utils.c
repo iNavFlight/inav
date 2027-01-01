@@ -101,14 +101,6 @@ void setGridStatus(gridBlock_t *gridBlock, enum GridCacheState state)
 }
 
 /**
-  mark a grid block as needing to be read from disk
- */
-void markGridBlockNeedRead(gridBlock_t *gridBlock)
-{
-    setGridStatus(gridBlock, GRID_CACHE_DISKWAIT);
-}
-
-/**
   given a gps location, calculate the grid info
  */
 bool calculateGridInfo(const gpsLocation_t *loc, gridInfo_t *info)
@@ -168,7 +160,8 @@ uint32_t eastBlocks(gridBlock_t *gridBlock)
 
 /**
   find or allocate a grid cache entry for a given grid info; returns NULL
-  while the block is not readable yet (DISKWAIT/READING or newly allocated)
+  while the block is not readable yet (DISKWAIT/READING or newly allocated).
+  The returned entry is either VALID or UNAVAILABLE, the caller checks its state
  */
 gridCache_t* findGridCache(gridInfo_t *info)
 {
@@ -195,8 +188,18 @@ gridCache_t* findGridCache(gridInfo_t *info)
             continue;
         }
 
-        //INVALID blocks never match by content, a failed direct read leaves partial file data in them
-        if (cache[i].state != GRID_CACHE_INVALID &&
+        //INVALID and UNAVAILABLE blocks never match by content, a failed direct read leaves partial file data in them
+        if (cache[i].state == GRID_CACHE_UNAVAILABLE) {
+            //match by the stashed identity instead. The answer is final while the
+            //location keeps being asked for: every query refreshes the slot in the
+            //LRU, so it is evicted, and the read tried again, only after the
+            //queries for it have stopped long enough for other blocks to push it out
+            if (TERRAIN_LATLON_EQUAL(cache[i].expectedLat, info->gridLat) &&
+                TERRAIN_LATLON_EQUAL(cache[i].expectedLon, info->gridLon)) {
+                cache[i].lastAccessMs = nowMs;
+                return &cache[i];
+            }
+        } else if (cache[i].state != GRID_CACHE_INVALID &&
             TERRAIN_LATLON_EQUAL(grid->lat, info->gridLat) &&
             TERRAIN_LATLON_EQUAL(grid->lon , info->gridLon) &&
             cache[i].gridBlock.spacing == grid_spacing) {

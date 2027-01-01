@@ -136,6 +136,13 @@ protected:
     }
 };
 
+// The read doesn't check that the measurement is over: the wait has to cover the longest one, 22.5 ms at 8x / 1x
+TEST_F(BaroBmp388Test, WaitsForTheLongestMeasurementButNotTwice)
+{
+    EXPECT_GT(baro.up_delay, 22500);
+    EXPECT_LT(baro.up_delay, 25000);
+}
+
 TEST_F(BaroBmp388Test, SampleGivesPascal)
 {
     int32_t pressure, temperature;
