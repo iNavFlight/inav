@@ -29,6 +29,9 @@ set_property(SOURCE adsb_unittest.cc PROPERTY extra_includes "../../lib/main/MAV
 set_property(SOURCE alignsensor_unittest.cc PROPERTY depends
     "common/maths.c" "sensors/boardalignment.c")
 
+set_property(SOURCE baro_bmp388_unittest.cc PROPERTY depends "drivers/barometer/barometer_bmp388.c")
+set_property(SOURCE baro_bmp388_unittest.cc PROPERTY definitions USE_BARO_BMP388)
+
 set_property(SOURCE battery_ina226_unittest.cc PROPERTY depends
     "sensors/battery.c" "drivers/ina226.c" "common/filter.c" "common/lulu.c" "common/maths.c")
 set_property(SOURCE battery_ina226_unittest.cc PROPERTY definitions USE_INA226 USE_I2C USE_I2C_DEVICE_1 BATTERY_I2C_BUS=BUS_I2C1 INA226_I2C_ADDRESS=0x40 USE_HEADTRACKER USE_STATS USE_ADC)
@@ -84,6 +87,8 @@ set_property(SOURCE telemetry_msp_shared_unittest.cc PROPERTY depends
     "telemetry/msp_shared.c" "common/streambuf.c")
 
 set_property(SOURCE time_unittest.cc PROPERTY depends "drivers/time.c")
+
+set_property(SOURCE typeconversion_unittest.cc PROPERTY depends "common/typeconversion.c")
 
 set_property(SOURCE rth_estimator_unittest.cc PROPERTY depends "flight/rth_estimator.c" "common/maths.c")
 set_property(SOURCE rth_estimator_unittest.cc PROPERTY definitions USE_ADC USE_GPS USE_WIND_ESTIMATOR)
