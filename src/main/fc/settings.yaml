@@ -2140,8 +2140,8 @@ groups:
         min: 0
         max: 500
       - name: dterm_lpf_type
-        description: "Defines the type of stage 1 D-term LPF filter. Possible values: `PT1`, `BIQUAD`, `PT2`, `PT3`."
-        default_value: "PT2"
+        description: "Defines the type of stage 1 D-term LPF filter. Possible values: `PT1`, `BIQUAD`, `PT2`, `PT3`, `LULU`."
+        default_value: "BIQUAD"
         field: dterm_lpf_type
         table: filter_type_full
       - name: yaw_lpf_hz

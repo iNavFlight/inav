@@ -823,7 +823,7 @@ static void cliAux(char *cmdline)
 
 static void printSerial(uint8_t dumpMask, const serialConfig_t *serialConfig, const serialConfig_t *serialConfigDefault)
 {
-    const char *format = "serial %d %d %ld %ld %ld %ld";
+    const char *format = "serial %d %d %" PRIu32 " %" PRIu32 " %" PRIu32 " %" PRIu32;
     for (uint32_t i = 0; i < SERIAL_PORT_COUNT; i++) {
         if (!serialIsPortAvailable(serialConfig->portConfigs[i].identifier)) {
             continue;
@@ -4306,7 +4306,7 @@ static void cliStatus(char *cmdline)
             cliPrintErrorLinef("Invalid setting: %s", buf);
         }
         if (!servoMixerRulesValid()) {
-            cliPrintErrorLinef("Servo mixer rule uses an input this board does not support");
+            cliPrintErrorLinef("Servo mixer rule uses a servo or an input this board does not support");
         }
     }
 

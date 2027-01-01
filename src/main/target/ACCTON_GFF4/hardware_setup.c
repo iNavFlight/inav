@@ -21,6 +21,7 @@
 #include "platform.h"
 
 #include "common/utils.h"
+#include "drivers/accgyro/accgyro_icm56686.h"
 #include "drivers/accgyro/accgyro_mpu.h"
 #include "drivers/accgyro/accgyro_lsm6dxx.h"
 #include "drivers/bus.h"
@@ -47,7 +48,7 @@ void gff4Lsm6dSetSpeed(const busDevice_t *dev, busSpeed_e speed)
 
 static accelerationSensor_e detectImu(void)
 {
-    // Both parts use the same SPI mode and CS. Check IDs without configuring either part.
+    // All three parts use the same SPI mode and CS. Check IDs before configuring U3.
     busDevice_t *dev = busDeviceInit(BUSTYPE_SPI, DEVHW_LSM6D, 0, OWNER_MPU);
     if (!dev) {
         return ACC_NONE;
@@ -60,7 +61,9 @@ static accelerationSensor_e detectImu(void)
         delay(10);
         uint8_t id;
         accelerationSensor_e current = ACC_NONE;
-        if (busRead(dev, LSM6DXX_REG_WHO_AM_I, &id) && id == LSM6DSK320X_CHIP_ID) {
+        if (busRead(dev, ICM56686_RA_WHO_AM_I, &id) && id == ICM56686_WHO_AM_I_CONST) {
+            current = ACC_ICM56686;
+        } else if (busRead(dev, LSM6DXX_REG_WHO_AM_I, &id) && id == LSM6DSK320X_CHIP_ID) {
             current = ACC_LSM6DXX;
         } else if (busRead(dev, MPU_RA_WHO_AM_I, &id) && id == ICM42688P_WHO_AM_I_CONST) {
             current = ACC_ICM42605;
@@ -89,7 +92,7 @@ void initialisePreBootHardware(void)
     accelerometerConfig_t *accConfig = accelerometerConfigMutable();
     // Leave an explicitly disabled accelerometer and unrelated drivers to INAV.
     if (accConfig->acc_hardware != ACC_AUTODETECT && accConfig->acc_hardware != ACC_ICM42605 &&
-            accConfig->acc_hardware != ACC_LSM6DXX) {
+            accConfig->acc_hardware != ACC_ICM56686 && accConfig->acc_hardware != ACC_LSM6DXX) {
         return;
     }
 
