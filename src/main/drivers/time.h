@@ -34,6 +34,9 @@ timeUs_t micros(void);
 timeUs_t microsISR(void);
 timeMs_t millis(void);
 
+// Called every millisecond from the SysTick interrupt; NULL to stop
+void timeSetTickCallback(void (*callback)(void));
+
 uint32_t ticks(void);
 
 #ifdef __cplusplus

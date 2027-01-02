@@ -27,7 +27,6 @@
 #include "drivers/sensor.h"
 #include "drivers/temperature/lm75.h"
 #include "drivers/temperature/temperature.h"
-#include "drivers/time.h"
 
 #define LM75_TEMPERATURE_REG_ADDR 0x0
 
@@ -48,17 +47,6 @@ static bool lm75Read(temperatureDev_t *tempDev, int16_t *temperature)
     return false;
 }
 
-#define DETECTION_MAX_RETRY_COUNT 5
-static bool deviceDetect(temperatureDev_t *tempDev)
-{
-    for (int retryCount = 0; retryCount < DETECTION_MAX_RETRY_COUNT; retryCount++) {
-        delay(10);
-        if (lm75Read(tempDev, NULL)) return true;
-    }
-
-    return false;
-}
-
 bool lm75Detect(temperatureDev_t *tempDev, uint8_t partialAddress)
 {
     if (partialAddress > 7)  return false; // invalid address
@@ -68,7 +56,7 @@ bool lm75Detect(temperatureDev_t *tempDev, uint8_t partialAddress)
         return false;
     }
 
-    if (!deviceDetect(tempDev)) {
+    if (!lm75Read(tempDev, NULL)) {
         busDeviceDeInit(tempDev->busDev);
         return false;
     }

@@ -285,7 +285,7 @@ static void icm42605AccAndGyroInit(gyroDev_t *gyro)
     busSetSpeed(dev, BUS_SPEED_FAST);
 }
 
-static bool icm42605DeviceDetect(busDevice_t * dev)
+static bool icm42605DeviceDetect(busDevice_t * dev, bool quickDetect)
 {
     uint8_t tmp;
 
@@ -293,7 +293,7 @@ static bool icm42605DeviceDetect(busDevice_t * dev)
 
     busWrite(dev, ICM42605_RA_PWR_MGMT0, 0x00);
 
-    for (int attempt = 0; attempt < 5; attempt++) {
+    for (int attempt = 0; attempt < (quickDetect ? 1 : 5); attempt++) {
         delay(150);
 
         busRead(dev, MPU_RA_WHO_AM_I, &tmp);
@@ -356,7 +356,7 @@ bool icm42605GyroDetect(gyroDev_t *gyro)
         return false;
     }
 
-    if (!icm42605DeviceDetect(gyro->busDev)) {
+    if (!icm42605DeviceDetect(gyro->busDev, gyro->quickDetect)) {
         busDeviceDeInit(gyro->busDev);
         return false;
     }

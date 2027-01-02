@@ -50,6 +50,12 @@ timeMs_t millis(void)
 // SysTick
 
 static volatile int sysTickPending = 0;
+static void (* volatile tickCallback)(void);
+
+void timeSetTickCallback(void (*callback)(void))
+{
+    tickCallback = callback;
+}
 
 void SysTick_Handler(void)
 {
@@ -63,6 +69,11 @@ void SysTick_Handler(void)
     // used by the HAL for some timekeeping and timeouts, should always be 1ms
     HAL_IncTick();
 #endif
+
+    void (*callback)(void) = tickCallback;
+    if (callback) {
+        callback();
+    }
 }
 
 uint32_t ticks(void)

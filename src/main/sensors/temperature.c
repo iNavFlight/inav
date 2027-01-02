@@ -31,6 +31,7 @@
 #include "drivers/temperature/temperature.h"
 #include "drivers/temperature/lm75.h"
 #include "drivers/temperature/ds18b20.h"
+#include "drivers/time.h"
 
 #include "fc/runtime_config.h"
 
@@ -59,6 +60,7 @@ static int16_t  tempSensorValue[MAX_TEMP_SENSORS];
 static uint8_t sensorStatus[MAX_TEMP_SENSORS / 8 + (MAX_TEMP_SENSORS % 8 ? 1 : 0)];
 
 #ifdef USE_TEMPERATURE_LM75
+#define LM75_DETECTION_MAX_RETRY_COUNT 5
 static temperatureDev_t lm75Dev[8];
 #endif
 
@@ -104,9 +106,14 @@ void temperatureInit(void)
 
 #ifdef USE_TEMPERATURE_LM75
     memset(lm75Dev, 0, sizeof(lm75Dev));
-    for (uint8_t lm75Addr = 0; lm75Addr < 8; ++lm75Addr) {
-        if (lm75Detect(lm75Dev + lm75Addr, lm75Addr))
-            newSensorCheckAndEnter(TEMP_SENSOR_LM75, lm75Addr);
+    // One wait for all the addresses: a wait for each would cost every board without a sensor 400 ms
+    for (uint8_t retryCount = 0; retryCount < LM75_DETECTION_MAX_RETRY_COUNT; ++retryCount) {
+        for (uint8_t lm75Addr = 0; lm75Addr < 8; ++lm75Addr) {
+            if (!lm75Dev[lm75Addr].read && lm75Detect(lm75Dev + lm75Addr, lm75Addr))
+                newSensorCheckAndEnter(TEMP_SENSOR_LM75, lm75Addr);
+        }
+        if (!lm75Dev[0].busDev) break; // no bus for them on this target
+        delay(10);
     }
 #endif
 

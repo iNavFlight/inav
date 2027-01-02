@@ -404,10 +404,10 @@ static void icm45686AccAndGyroInit(gyroDev_t *gyro)
     busSetSpeed(dev, BUS_SPEED_FAST);
 }
 
-static bool icm45686DeviceDetect(busDevice_t * dev)
+static bool icm45686DeviceDetect(busDevice_t * dev, bool quickDetect)
 {
     uint8_t tmp = 0xFF;
-    uint8_t attemptsRemaining = 5;
+    uint8_t attemptsRemaining = quickDetect ? 0 : 5;
     uint32_t waitedMs = 0;
 
     busSetSpeed(dev, BUS_SPEED_INITIALIZATION);
@@ -469,7 +469,7 @@ bool icm45686GyroDetect(gyroDev_t *gyro)
         return false;
     }
 
-    if (!icm45686DeviceDetect(gyro->busDev)) {
+    if (!icm45686DeviceDetect(gyro->busDev, gyro->quickDetect)) {
         busDeviceDeInit(gyro->busDev);
         return false;
     }

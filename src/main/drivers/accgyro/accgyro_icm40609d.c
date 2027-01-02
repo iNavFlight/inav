@@ -171,7 +171,7 @@ static void icm40609dAccAndGyroInit(gyroDev_t *gyro)
     busSetSpeed(dev, BUS_SPEED_FAST);
 }
 
-static bool icm40609dDeviceDetect(busDevice_t * dev)
+static bool icm40609dDeviceDetect(busDevice_t * dev, bool quickDetect)
 {
     uint8_t tmp;
 
@@ -183,7 +183,7 @@ static bool icm40609dDeviceDetect(busDevice_t * dev)
     // against the datasheet directly rather than trusting either revision.
     busWrite(dev, ICM40609D_RA_DEVICE_CONFIG, ICM40609D_DEVICE_CONFIG_SOFT_RESET);
 
-    for (int attempt = 0; attempt < 5; attempt++) {
+    for (int attempt = 0; attempt < (quickDetect ? 1 : 5); attempt++) {
         delay(150);
 
         busRead(dev, MPU_RA_WHO_AM_I, &tmp);
@@ -233,7 +233,7 @@ bool icm40609dGyroDetect(gyroDev_t *gyro)
         return false;
     }
 
-    if (!icm40609dDeviceDetect(gyro->busDev)) {
+    if (!icm40609dDeviceDetect(gyro->busDev, gyro->quickDetect)) {
         busDeviceDeInit(gyro->busDev);
         return false;
     }

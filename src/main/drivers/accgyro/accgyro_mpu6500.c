@@ -99,10 +99,10 @@ static void mpu6500AccAndGyroInit(gyroDev_t *gyro)
     busSetSpeed(dev, BUS_SPEED_FAST);
 }
 
-static bool mpu6500DeviceDetect(busDevice_t * dev)
+static bool mpu6500DeviceDetect(busDevice_t * dev, bool quickDetect)
 {
     uint8_t tmp;
-    uint8_t attemptsRemaining = 5;
+    uint8_t attemptsRemaining = quickDetect ? 0 : 5;
 
     busSetSpeed(dev, BUS_SPEED_INITIALIZATION);
 
@@ -138,7 +138,7 @@ bool mpu6500GyroDetect(gyroDev_t *gyro)
         return false;
     }
 
-    if (!mpu6500DeviceDetect(gyro->busDev)) {
+    if (!mpu6500DeviceDetect(gyro->busDev, gyro->quickDetect)) {
         busDeviceDeInit(gyro->busDev);
         return false;
     }
