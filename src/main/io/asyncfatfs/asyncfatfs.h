@@ -51,6 +51,14 @@ typedef struct afatfsDirEntryPointer_t {
 
 typedef afatfsDirEntryPointer_t afatfsFinder_t;
 
+// In the order MSP_SDCARD_SUMMARY sends them
+typedef struct afatfsSpace_t {
+    uint32_t freeKB;        // the freefile, and the free clusters outside it
+    uint32_t logTailsKB;    // the rest of the logs' last superclusters, taken without data
+    uint32_t terrainKB;
+    uint32_t lostKB;        // held by no file or directory, left by interrupted writes
+} afatfsSpace_t;
+
 typedef enum {
     AFATFS_SEEK_SET,
     AFATFS_SEEK_CUR,
@@ -132,6 +140,8 @@ void afatfs_poll(void);
 
 uint32_t afatfs_getFreeBufferSpace(void);
 uint32_t afatfs_getContiguousFreeSpace(void);
+void afatfs_countFreeSpace(bool run);
+void afatfs_getSpace(afatfsSpace_t *space);
 bool afatfs_isFull(void);
 
 afatfsFilesystemState_e afatfs_getFilesystemState(void);

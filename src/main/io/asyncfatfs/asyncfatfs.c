@@ -22,6 +22,8 @@
 #include "common/time.h"
 #include "common/utils.h"
 
+#include "drivers/time.h"
+
 #ifdef AFATFS_DEBUG
 #include <signal.h>
 #include <stdio.h>
@@ -108,6 +110,10 @@
 
 // When allocating a freefile, leave this many clusters un-allocated for regular files to use
 #define AFATFS_FREEFILE_LEAVE_CLUSTERS 100
+
+// The free space count reads a FAT sector at most this often, and gives up on one it can't read in this long
+#define AFATFS_FREE_COUNT_GAP_US 2000
+#define AFATFS_FREE_COUNT_TIMEOUT_US 1000000
 
 // Filename in 8.3 format:
 #define AFATFS_FREESPACE_FILENAME "FREESPAC.E"
@@ -441,6 +447,22 @@ typedef enum {
     AFATFS_INITIALIZATION_DONE
 } afatfsInitializationPhase_e;
 
+// After the free count, the directories are read to tell what holds the clusters taken outside the freefile
+typedef enum {
+    AFATFS_DIR_WALK_START = 0,
+    AFATFS_DIR_WALK_RUNNING,
+    AFATFS_DIR_WALK_DONE,
+    AFATFS_DIR_WALK_FAILED
+} afatfsDirWalkState_e;
+
+#define AFATFS_DIR_WALK_DEPTH 4
+
+typedef struct afatfsDirWalkLevel_t {
+    uint32_t cluster;   // 0 for FAT16's root directory, which lies before the clusters
+    uint16_t sector;    // within the cluster, or within FAT16's root directory
+    uint8_t entry;
+} afatfsDirWalkLevel_t;
+
 typedef struct afatfs_t {
     fatFilesystemType_e filesystemType;
 
@@ -498,6 +520,19 @@ typedef struct afatfs_t {
      */
     uint32_t lastClusterAllocated;
 
+    // Free clusters outside the freefile, counted here: afatfs never reads or updates FAT32's FSInfo
+    uint32_t freeCountNextCluster;
+    uint32_t freeCountClusters;
+    uint32_t freeCountDueUs;    // low half of micros(), enough for cmpTimeUs()
+    bool freeCountWanted;
+
+    afatfsDirWalkState_e dirWalkState;
+    uint8_t dirWalkDepth;
+    afatfsDirWalkLevel_t dirWalk[AFATFS_DIR_WALK_DEPTH];
+    uint32_t dirWalkClusters;   // of files and directories, a log's whole superclusters included
+    uint32_t logTailClusters;   // the rest of each log's last supercluster, taken without data
+    uint32_t terrainClusters;
+
     /* Mask to be ANDed with a byte offset within a file to give the offset within the cluster */
     uint32_t byteInClusterMask;
 
@@ -512,6 +547,20 @@ static uint8_t afatfs_cache[AFATFS_SECTOR_SIZE * AFATFS_NUM_CACHE_SECTORS] __att
 #endif
 
 static afatfs_t afatfs;
+
+static void afatfs_freeCountRestart(void)
+{
+    afatfs.freeCountNextCluster = FAT_SMALLEST_LEGAL_CLUSTER_NUMBER;
+    afatfs.freeCountClusters = 0;
+}
+
+// A cluster the free count has already passed changes hands
+static void afatfs_freeCountAdjust(uint32_t cluster, bool nowFree)
+{
+    if (cluster < afatfs.freeCountNextCluster) {
+        afatfs.freeCountClusters += nowFree ? 1 : -1;
+    }
+}
 
 static void afatfs_fileOperationContinue(afatfsFile_t *file);
 static uint8_t* afatfs_fileLockCursorSectorForWrite(afatfsFilePtr_t file);
@@ -1503,6 +1552,9 @@ static afatfsOperationStatus_e afatfs_saveDirectoryEntry(afatfsFilePtr_t file, a
         return AFATFS_OPERATION_SUCCESS; // Root directories don't have a directory entry
     }
 
+    // Every change to a file ends up here, so what the directory walk found is out of date
+    afatfs.dirWalkState = AFATFS_DIR_WALK_START;
+
     result = afatfs_cacheSector(file->directoryEntryPos.sectorNumberPhysical, &sector, AFATFS_CACHE_READ | AFATFS_CACHE_WRITE, 0);
 
 #ifdef AFATFS_DEBUG_VERBOSE
@@ -1572,6 +1624,7 @@ static afatfsOperationStatus_e afatfs_appendRegularFreeClusterContinue(afatfsFil
             switch (afatfs_findClusterWithCondition(CLUSTER_SEARCH_FREE, &opState->searchCluster, afatfs.numClusters + FAT_SMALLEST_LEGAL_CLUSTER_NUMBER)) {
                 case AFATFS_FIND_CLUSTER_FOUND:
                     afatfs.lastClusterAllocated = opState->searchCluster;
+                    afatfs_freeCountAdjust(opState->searchCluster, false);
 
                     // Make the cluster available for us to write in
                     file->cursorCluster = opState->searchCluster;
@@ -2568,6 +2621,7 @@ static afatfsOperationStatus_e afatfs_ftruncateContinue(afatfsFilePtr_t file, bo
                     return status;
                 }
 
+                afatfs_freeCountAdjust(opState->currentCluster, true);
                 opState->currentCluster = nextCluster;
 
                 // Searches for unallocated regular clusters should be told about this free cluster now
@@ -2982,6 +3036,8 @@ afatfsOperationStatus_e afatfs_freeFileRelocate(uint32_t newFirstCluster, uint32
 
     if (status == AFATFS_OPERATION_SUCCESS) {
         afatfs.filesystemFull = false;
+        // The freefile may now cover clusters counted as free, left by logs deleted on a PC
+        afatfs_freeCountRestart();
     }
 
     return status;
@@ -3562,6 +3618,237 @@ uint32_t afatfs_getContiguousFreeSpace(void)
     return afatfs.freeFile.logicalSize;
 }
 
+// The count reads the whole FAT, so it runs only while asked for; stopped, it resumes where it was
+void afatfs_countFreeSpace(bool run)
+{
+    if (run && !afatfs.freeCountWanted) {
+        afatfs.freeCountDueUs = micros();
+    }
+    afatfs.freeCountWanted = run;
+}
+
+static uint32_t afatfs_freeFileClusters(void)
+{
+    return (afatfs.freeFile.logicalSize + afatfs_clusterSize() - 1) / afatfs_clusterSize();
+}
+
+/**
+ * Fill in what is known of the card's space, leaving the rest as it was: the free space once the count has finished
+ * (never, if a FAT sector could not be read), what holds the taken space once the directory walk after it has too.
+ */
+void afatfs_getSpace(afatfsSpace_t *space)
+{
+    if (afatfs.filesystemState != AFATFS_FILESYSTEM_STATE_READY
+        || afatfs.freeCountNextCluster != afatfs.numClusters + FAT_SMALLEST_LEGAL_CLUSTER_NUMBER) {
+        return;
+    }
+
+    // Counted in half-KiB sectors, which fit 32 bits up to FAT32's 2 TiB
+    space->freeKB = (afatfs.freeFile.logicalSize / AFATFS_SECTOR_SIZE + afatfs.freeCountClusters * afatfs.sectorsPerCluster) / 2;
+
+    if (afatfs.dirWalkState != AFATFS_DIR_WALK_DONE) {
+        return;
+    }
+
+    const uint32_t notTaken = afatfs.freeCountClusters + afatfs_freeFileClusters();
+    const uint32_t taken = afatfs.numClusters > notTaken ? afatfs.numClusters - notTaken : 0;
+
+    space->logTailsKB = afatfs.logTailClusters * afatfs.sectorsPerCluster / 2;
+    space->terrainKB = afatfs.terrainClusters * afatfs.sectorsPerCluster / 2;
+    space->lostKB = taken > afatfs.dirWalkClusters ? (taken - afatfs.dirWalkClusters) * afatfs.sectorsPerCluster / 2 : 0;
+}
+
+// Nothing asks the bootloader for the count
+#ifndef BOOTLOADER
+static uint32_t afatfs_divideRoundingUp(uint32_t value, uint32_t divisor)
+{
+    return value / divisor + (value % divisor != 0);
+}
+
+// One directory sector, or one link of a directory's chain, per call
+static void afatfs_dirWalkContinue(timeUs_t now)
+{
+    if (afatfs.dirWalkState == AFATFS_DIR_WALK_START) {
+        afatfs.dirWalk[0] = (afatfsDirWalkLevel_t) { .cluster = afatfs.rootDirectoryCluster };
+        afatfs.dirWalkDepth = 1;
+        afatfs.dirWalkClusters = afatfs.rootDirectoryCluster ? 1 : 0;
+        afatfs.logTailClusters = 0;
+        afatfs.terrainClusters = 0;
+        afatfs.dirWalkState = AFATFS_DIR_WALK_RUNNING;
+    }
+
+    afatfsDirWalkLevel_t *level = &afatfs.dirWalk[afatfs.dirWalkDepth - 1];
+    afatfsOperationStatus_e status;
+
+    if (level->cluster && level->sector == afatfs.sectorsPerCluster) {
+        uint32_t next;
+
+        status = afatfs_FATGetNextCluster(0, level->cluster, &next);
+        if (status == AFATFS_OPERATION_SUCCESS) {
+            afatfs.freeCountDueUs = now + AFATFS_FREE_COUNT_GAP_US;
+            if (next < FAT_SMALLEST_LEGAL_CLUSTER_NUMBER || next >= afatfs.numClusters + FAT_SMALLEST_LEGAL_CLUSTER_NUMBER) {
+                afatfs.dirWalkDepth--;
+            } else if (++afatfs.dirWalkClusters > afatfs.numClusters) {
+                // Only a directory chain that loops gets here
+                afatfs.dirWalkState = AFATFS_DIR_WALK_FAILED;
+                return;
+            } else {
+                level->cluster = next;
+                level->sector = 0;
+            }
+        }
+    } else {
+        const uint32_t physicalSector = level->cluster ? afatfs_fileClusterToPhysical(level->cluster, level->sector)
+            : afatfs.clusterStartSector - afatfs.rootDirectorySectors + level->sector;
+        fatDirectoryEntry_t *entries;
+
+        status = afatfs_cacheSector(physicalSector, (uint8_t **) &entries, AFATFS_CACHE_READ, 0);
+        if (status == AFATFS_OPERATION_SUCCESS) {
+            bool ended = false, descended = false;
+
+            for (; level->entry < AFATFS_FILES_PER_DIRECTORY_SECTOR; level->entry++) {
+                const fatDirectoryEntry_t *entry = &entries[level->entry];
+
+                if (fat_isDirectoryEntryTerminator((fatDirectoryEntry_t *) entry)) {
+                    ended = true;
+                    break;
+                }
+                // Deleted entries, long names, the volume label, "." and ".."
+                if (fat_isDirectoryEntryEmpty((fatDirectoryEntry_t *) entry) || (entry->attrib & FAT_FILE_ATTRIBUTE_VOLUME_ID) || entry->filename[0] == '.') {
+                    continue;
+                }
+
+                const uint32_t firstCluster = (afatfs.filesystemType == FAT_FILESYSTEM_TYPE_FAT32 ? (uint32_t) entry->firstClusterHigh << 16 : 0) | entry->firstClusterLow;
+
+                // The freefile by where its entry is: used up, its first cluster is the next file's.
+                // Reading a cluster past the end would stop the whole filesystem for one corrupt entry.
+                if (firstCluster < FAT_SMALLEST_LEGAL_CLUSTER_NUMBER
+                    || firstCluster >= afatfs.numClusters + FAT_SMALLEST_LEGAL_CLUSTER_NUMBER
+                    || (physicalSector == afatfs.freeFile.directoryEntryPos.sectorNumberPhysical && level->entry == afatfs.freeFile.directoryEntryPos.entryIndex)) {
+                    continue;
+                }
+
+                if (entry->attrib & FAT_FILE_ATTRIBUTE_DIRECTORY) {
+                    if (afatfs.dirWalkDepth == AFATFS_DIR_WALK_DEPTH) {
+                        afatfs.dirWalkState = AFATFS_DIR_WALK_FAILED;
+                        return;
+                    }
+                    level->entry++;
+                    afatfs.dirWalk[afatfs.dirWalkDepth++] = (afatfsDirWalkLevel_t) { .cluster = firstCluster };
+                    afatfs.dirWalkClusters++;
+                    descended = true;
+                    break;
+                }
+
+                const uint32_t clusters = afatfs_divideRoundingUp(entry->fileSize, afatfs_clusterSize());
+
+                if (memcmp(entry->filename + 8, "TER", 3) == 0) {
+                    afatfs.terrainClusters += clusters;
+                    afatfs.dirWalkClusters += clusters;
+                } else if (memcmp(entry->filename, "LOG", 3) == 0 && memcmp(entry->filename + 8, "TXT", 3) == 0) {
+                    // The blackbox takes whole superclusters from the freefile
+                    const uint32_t taken = roundUpTo(clusters, afatfs_fatEntriesPerSector());
+
+                    afatfs.logTailClusters += taken - clusters;
+                    afatfs.dirWalkClusters += taken;
+                } else {
+                    afatfs.dirWalkClusters += clusters;
+                }
+            }
+
+            afatfs.freeCountDueUs = now + AFATFS_FREE_COUNT_GAP_US;
+            if (ended) {
+                afatfs.dirWalkDepth--;
+            } else if (!descended) {
+                level->entry = 0;
+                level->sector++;
+                if (!level->cluster && level->sector == afatfs.rootDirectorySectors) {
+                    afatfs.dirWalkDepth--;
+                }
+            }
+        }
+    }
+
+    if (status == AFATFS_OPERATION_FAILURE
+        || (status == AFATFS_OPERATION_IN_PROGRESS && cmpTimeUs(now, afatfs.freeCountDueUs) > AFATFS_FREE_COUNT_TIMEOUT_US)) {
+        afatfs.dirWalkState = AFATFS_DIR_WALK_FAILED;
+    } else if (afatfs.dirWalkDepth == 0) {
+        afatfs.dirWalkState = AFATFS_DIR_WALK_DONE;
+    }
+}
+
+static void afatfs_countFreeClustersContinue(void)
+{
+    const uint32_t endCluster = afatfs.numClusters + FAT_SMALLEST_LEGAL_CLUSTER_NUMBER;
+
+    // Not asked for, given up on an unreadable FAT sector, or counted and walked
+    if (!afatfs.freeCountWanted || afatfs.freeCountNextCluster > endCluster
+        || (afatfs.freeCountNextCluster == endCluster && afatfs.dirWalkState >= AFATFS_DIR_WALK_DONE)) {
+        return;
+    }
+
+    const timeUs_t now = micros();
+
+    // Paused while files are open, so that the count never holds up a log's writes
+    bool paused = afatfs.currentDirectory.operation.operation != AFATFS_FILE_OPERATION_NONE;
+    for (int i = 0; i < AFATFS_MAX_OPEN_FILES; i++) {
+        paused |= afatfs.openFiles[i].type != AFATFS_FILE_TYPE_NONE;
+    }
+    if (paused) {
+        afatfs.freeCountDueUs = now + AFATFS_FREE_COUNT_GAP_US;
+        return;
+    }
+
+    // The freefile's own chain holds no free cluster: its FAT sectors needn't be read
+    const uint32_t freeFileEnd = afatfs.freeFile.firstCluster + afatfs_freeFileClusters();
+    if (afatfs.freeCountNextCluster >= afatfs.freeFile.firstCluster && afatfs.freeCountNextCluster < freeFileEnd) {
+        afatfs.freeCountNextCluster = MIN(freeFileEnd, endCluster);
+        return;
+    }
+
+    // A gap after each sector: terrain only takes the card from the blackbox while afatfs_isIdle()
+    if (cmpTimeUs(now, afatfs.freeCountDueUs) < 0) {
+        return;
+    }
+
+    if (afatfs.freeCountNextCluster == endCluster) {
+        afatfs_dirWalkContinue(now);
+        return;
+    }
+
+    uint32_t fatSectorIndex, fatSectorEntryIndex;
+    afatfsFATSector_t sector;
+
+    afatfs_getFATPositionForCluster(afatfs.freeCountNextCluster, &fatSectorIndex, &fatSectorEntryIndex);
+
+    switch (afatfs_cacheSector(afatfs_fatSectorToPhysical(0, fatSectorIndex), &sector.bytes, AFATFS_CACHE_READ, 0)) {
+        case AFATFS_OPERATION_SUCCESS:
+        {
+            const uint32_t entryEnd = fatSectorEntryIndex + MIN(afatfs_fatEntriesPerSector() - fatSectorEntryIndex, endCluster - afatfs.freeCountNextCluster);
+
+            for (uint32_t i = fatSectorEntryIndex; i < entryEnd; i++) {
+                const uint32_t next = afatfs.filesystemType == FAT_FILESYSTEM_TYPE_FAT16 ? sector.fat16[i] : fat32_decodeClusterNumber(sector.fat32[i]);
+
+                if (fat_isFreeSpace(next)) {
+                    afatfs.freeCountClusters++;
+                }
+            }
+            afatfs.freeCountNextCluster += entryEnd - fatSectorEntryIndex;
+            afatfs.freeCountDueUs = now + AFATFS_FREE_COUNT_GAP_US;
+        }
+        break;
+        case AFATFS_OPERATION_FAILURE:
+            afatfs.freeCountNextCluster = UINT32_MAX;
+        break;
+        default:
+            // A failed read is retried without end: give up on a FAT sector that stays unreadable
+            if (cmpTimeUs(now, afatfs.freeCountDueUs) > AFATFS_FREE_COUNT_TIMEOUT_US) {
+                afatfs.freeCountNextCluster = UINT32_MAX;
+            }
+    }
+}
+#endif
+
 /**
  * Call to set up the initial state for finding the largest block of free space on the device whose corresponding FAT
  * sectors are themselves entirely free space (so the free space has dedicated FAT sectors of its own).
@@ -3785,6 +4072,7 @@ static void afatfs_initContinue(void)
 
         case AFATFS_INITIALIZATION_DONE:
             afatfs.filesystemState = AFATFS_FILESYSTEM_STATE_READY;
+            afatfs.freeCountDueUs = micros();
         break;
     }
 }
@@ -3807,6 +4095,9 @@ NOINLINE void afatfs_poll(void)
             break;
             case AFATFS_FILESYSTEM_STATE_READY:
                 afatfs_fileOperationsPoll();
+#if defined(AFATFS_USE_FREEFILE) && !defined(BOOTLOADER)
+                afatfs_countFreeClustersContinue();
+#endif
             break;
             default:
                 ;
@@ -3835,6 +4126,7 @@ void afatfs_init(void)
     afatfs.filesystemState = AFATFS_FILESYSTEM_STATE_INITIALIZATION;
     afatfs.initPhase = AFATFS_INITIALIZATION_READ_MBR;
     afatfs.lastClusterAllocated = FAT_SMALLEST_LEGAL_CLUSTER_NUMBER;
+    afatfs_freeCountRestart();
 }
 
 /**
