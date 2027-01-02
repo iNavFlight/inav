@@ -99,6 +99,8 @@
 
 #include "build/build_config.h"
 
+#include "common/utils.h"
+
 #include "drivers/time.h"
 #include "drivers/bus_i2c.h"
 
@@ -110,6 +112,16 @@
 #define VL53L1X_MAX_RANGE_CM                                (300)
 #define VL53L1X_DETECTION_CONE_DECIDEGREES                  (270)
 #define VL53L1X_TIMING_BUDGET                               (33)
+// Starts refused in a row while the bus shows a failure (the regular one and the short retries after it) before the
+// failure is reported again. Kept low: on the H7 and AT32 a start refused with the bus busy and nothing in flight
+// counts towards the held bus detection, which reinitialises the peripheral
+#define VL53L1X_START_RETRIES                               (3)
+// Longest wait for the first ranging in VL53L1X_SensorInit
+#define VL53L1X_INIT_RANGING_TIMEOUT_MS                     (500)
+// Register value that makes the bus layer skip the register byte: the chip takes its 16 bit index in the data
+#define VL53L1X_RAW_REGISTER                                (0xFF)
+// Bit of GPIO__TIO_HV_STATUS that carries the interrupt level
+#define VL53L1X_INTERRUPT_LEVEL_BIT                         (0x01)
 
 #define VL53L1X_IMPLEMENTATION_VER_MAJOR       3
 #define VL53L1X_IMPLEMENTATION_VER_MINOR       4
@@ -449,7 +461,7 @@ static VL53L1X_ERROR VL53L1X_SetInterMeasurementInMs(busDevice_t * dev,
 /**
  * @brief This function returns the distance measured by the sensor in mm
  */
-static VL53L1X_ERROR VL53L1X_GetDistance(busDevice_t * dev, uint16_t *distance);
+// static VL53L1X_ERROR VL53L1X_GetDistance(busDevice_t * dev, uint16_t *distance);
 
 /**
  * @brief This function returns the returned signal per SPAD in kcps/SPAD.
@@ -724,11 +736,38 @@ static bool lastMeasurementIsNew = false;
 static bool isInitialized = false;
 static bool isResponding = true;
 
+// The chip has 16 bit register indexes: a read is a raw write of the index followed by a raw read, a write carries the
+// index in front of the data
+static const uint8_t dataReadyIndex[] = { GPIO__TIO_HV_STATUS >> 8, GPIO__TIO_HV_STATUS & 0xFF };
+static const uint8_t rangeIndex[] = { VL53L1_RESULT__FINAL_CROSSTALK_CORRECTED_RANGE_MM_SD0 >> 8, VL53L1_RESULT__FINAL_CROSSTALK_CORRECTED_RANGE_MM_SD0 & 0xFF };
+static const uint8_t interruptClear[] = { SYSTEM__INTERRUPT_CLEAR >> 8, SYSTEM__INTERRUPT_CLEAR & 0xFF, 0x01 };
+
+typedef enum {
+    MEASUREMENT_READY_INDEX,    // point the chip at the data ready flag
+    MEASUREMENT_READY_READ,     // read the flag
+    MEASUREMENT_READY_CHECK,    // the flag is in the buffer
+    MEASUREMENT_RANGE_INDEX,    // point the chip at the range
+    MEASUREMENT_RANGE_READ,     // read the range
+    MEASUREMENT_CLEAR,          // the range is in the buffer, clear the interrupt so the chip starts the next ranging
+    MEASUREMENT_PUBLISH,        // the interrupt is cleared, the range is a new sample
+} measurementStep_e;
+
+// State of the non-blocking measurement cycle
+static measurementStep_e measurementStep = MEASUREMENT_READY_INDEX;
+static bool transferPending = false;        // a transfer of this driver is on the bus
+static bool failureReported = false;        // the failure the bus shows for this device was handed out already
+static uint8_t refusedStarts = 0;           // starts the bus refused in a row, counted up to VL53L1X_START_RETRIES
+static uint8_t interruptPolarity = 0;       // level of GPIO__TIO_HV_STATUS bit 0 that means data ready, read at init
+
+// Targets of the non-blocking reads, filled by the bus driver in the background
+static uint8_t dataReadyByte;
+static uint8_t rangeResult[2];
+
 #define _I2CWrite(dev, data, size) \
-    (busWriteBuf(dev, 0xFF, data, size) ? 0 : -1)
+    (busWriteBuf(dev, VL53L1X_RAW_REGISTER, data, size) ? 0 : -1)
 
 #define _I2CRead(dev, data, size) \
-    (busReadBuf(dev, 0xFF, data, size) ? 0 : -1)
+    (busReadBuf(dev, VL53L1X_RAW_REGISTER, data, size) ? 0 : -1)
 
 VL53L1X_ERROR VL53L1_WriteMulti(busDevice_t * Dev, uint16_t index, uint8_t *pdata, uint32_t count) {
     int status_int;
@@ -916,13 +955,29 @@ VL53L1X_ERROR VL53L1X_SensorInit(busDevice_t * dev)
     VL53L1X_ERROR status = 0;
     uint8_t Addr = 0x00, tmp;
 
-    for (Addr = 0x2D; Addr <= 0x87; Addr++){
+    for (Addr = 0x2D; Addr <= 0x87 && status == VL53L1_ERROR_NONE; Addr++){
         status = VL53L1_WrByte(dev, Addr, VL51L1X_DEFAULT_CONFIGURATION[Addr - 0x2D]);
+    }
+    if (status != VL53L1_ERROR_NONE) {
+        return status;
     }
     status = VL53L1X_StartRanging(dev);
     tmp  = 0;
-    while(tmp==0){
-            status = VL53L1X_CheckForDataReady(dev, &tmp);
+    // A chip that stops answering or never finishes the first ranging fails the init instead of hanging the boot
+    const timeMs_t waitStartMs = millis();
+    while (status == VL53L1_ERROR_NONE && tmp == 0) {
+        if (millis() - waitStartMs >= VL53L1X_INIT_RANGING_TIMEOUT_MS) {
+            status = VL53L1_ERROR_TIME_OUT;
+            break;
+        }
+        status = VL53L1X_CheckForDataReady(dev, &tmp);
+        if (status == VL53L1_ERROR_NONE && tmp == 0) {
+            delay(1);
+        }
+    }
+    if (status != VL53L1_ERROR_NONE) {
+        VL53L1X_StopRanging(dev);
+        return status;
     }
     status = VL53L1X_ClearInterrupt(dev);
     status = VL53L1X_StopRanging(dev);
@@ -1232,16 +1287,16 @@ static VL53L1X_ERROR VL53L1X_SetInterMeasurementInMs(busDevice_t * dev, uint32_t
 //     return status;
 // }
 
-static VL53L1X_ERROR VL53L1X_GetDistance(busDevice_t * dev, uint16_t *distance)
-{
-    VL53L1X_ERROR status = 0;
-    uint16_t tmp;
+// static VL53L1X_ERROR VL53L1X_GetDistance(busDevice_t * dev, uint16_t *distance)
+// {
+//     VL53L1X_ERROR status = 0;
+//     uint16_t tmp;
 
-    status = (VL53L1_RdWord(dev,
-            VL53L1_RESULT__FINAL_CROSSTALK_CORRECTED_RANGE_MM_SD0, &tmp));
-    *distance = tmp;
-    return status;
-}
+//     status = (VL53L1_RdWord(dev,
+//             VL53L1_RESULT__FINAL_CROSSTALK_CORRECTED_RANGE_MM_SD0, &tmp));
+//     *distance = tmp;
+//     return status;
+// }
 
 // VL53L1X_ERROR VL53L1X_GetSignalPerSpad(busDevice_t * dev, uint16_t *signalRate)
 // {
@@ -1607,32 +1662,121 @@ static void vl53l1x_Init(rangefinderDev_t * rangefinder)
 {
     VL53L1X_ERROR status = VL53L1_ERROR_NONE;
     isInitialized = false;
+
+    measurementStep = MEASUREMENT_READY_INDEX;
+    transferPending = false;
+    failureReported = false;
+    refusedStarts = 0;
+    isResponding = true;
+    lastMeasurementIsNew = false;
+
     status = VL53L1X_SensorInit(rangefinder->busDev);
     if (status == VL53L1_ERROR_NONE) {
         VL53L1X_SetDistanceMode(rangefinder->busDev, 2); /* 1=short, 2=long */
         VL53L1X_SetTimingBudgetInMs(rangefinder->busDev, 33); /* in ms possible values [20, 50, 100, 200, 500] */
         VL53L1X_SetInterMeasurementInMs(rangefinder->busDev, RANGEFINDER_VL53L1X_TASK_PERIOD_MS); /* in ms, IM must be > = TB */
+        // The polarity does not change while ranging: the update cycle reads only the data ready flag
+        status = VL53L1X_GetInterruptPolarity(rangefinder->busDev, &interruptPolarity);
+    }
+    if (status == VL53L1_ERROR_NONE) {
         status = VL53L1X_StartRanging(rangefinder->busDev);
     }
     isInitialized = (status == VL53L1_ERROR_NONE);
 }
 
+// An accepted start moves the cycle on, a refused one is counted and retried by the next update. The count stops at
+// the bound: contention with no failure shown can last any number of calls
+static void noteStartResult(bool accepted, measurementStep_e nextStep)
+{
+    if (accepted) {
+        transferPending = true;
+        refusedStarts = 0;
+        measurementStep = nextStep;
+    } else if (refusedStarts < VL53L1X_START_RETRIES) {
+        refusedStarts++;
+    }
+}
+
+// Advances the measurement cycle by one bus transfer at most.
+// Returns true when it wants to be called again shortly, false when the regular task period is soon enough.
+static bool measurementCycleStep(busDevice_t * busDev)
+{
+    if (!isInitialized) {
+        return false;
+    }
+
+    // A refused start is asked about as well: the bus driver may have recorded a failure for this device (a held bus).
+    // A failure that still shows from an earlier transfer is not a new one, the start is retried on the short calls.
+    if (transferPending || refusedStarts > 0) {
+        bool busError = false;
+
+        if (busIsBusy(busDev, &busError)) {
+            return true;
+        }
+
+        const bool newFailure = busError && (transferPending || !failureReported);
+        // A start still refused after the short retries keeps the failure reported once per regular period
+        const bool retriesSpent = busError && refusedStarts >= VL53L1X_START_RETRIES;
+        if (!busError) {
+            isResponding = true;
+        }
+        transferPending = false;
+        failureReported = busError;
+
+        if (newFailure || retriesSpent) {
+            // Start over on the next regular period. A range read before the failure is dropped: the interrupt may
+            // still be latched, the next cycle then reads the same ranging again and publishes it once.
+            isResponding = false;
+            lastMeasurementIsNew = false;
+            measurementStep = MEASUREMENT_READY_INDEX;
+            refusedStarts = 0;
+            return false;
+        }
+    }
+
+    switch (measurementStep) {
+        case MEASUREMENT_READY_INDEX:
+            noteStartResult(busWriteBufStart(busDev, VL53L1X_RAW_REGISTER, dataReadyIndex, sizeof(dataReadyIndex)), MEASUREMENT_READY_READ);
+            return true;
+
+        case MEASUREMENT_READY_READ:
+            noteStartResult(busReadBufStart(busDev, VL53L1X_RAW_REGISTER, &dataReadyByte, 1), MEASUREMENT_READY_CHECK);
+            return true;
+
+        case MEASUREMENT_READY_CHECK:
+            if ((dataReadyByte & VL53L1X_INTERRUPT_LEVEL_BIT) != interruptPolarity) {
+                // Still ranging, ask again on the next regular period
+                measurementStep = MEASUREMENT_READY_INDEX;
+                return false;
+            }
+            measurementStep = MEASUREMENT_RANGE_INDEX;
+            FALLTHROUGH;
+
+        case MEASUREMENT_RANGE_INDEX:
+            noteStartResult(busWriteBufStart(busDev, VL53L1X_RAW_REGISTER, rangeIndex, sizeof(rangeIndex)), MEASUREMENT_RANGE_READ);
+            return true;
+
+        case MEASUREMENT_RANGE_READ:
+            noteStartResult(busReadBufStart(busDev, VL53L1X_RAW_REGISTER, rangeResult, sizeof(rangeResult)), MEASUREMENT_CLEAR);
+            return true;
+
+        case MEASUREMENT_CLEAR:
+            noteStartResult(busWriteBufStart(busDev, VL53L1X_RAW_REGISTER, interruptClear, sizeof(interruptClear)), MEASUREMENT_PUBLISH);
+            return true;
+
+        case MEASUREMENT_PUBLISH:
+            lastMeasurementCm = (((uint16_t)rangeResult[0] << 8) | rangeResult[1]) / 10;
+            lastMeasurementIsNew = true;
+            measurementStep = MEASUREMENT_READY_INDEX;
+            return false;
+    }
+
+    return false;
+}
+
 void vl53l1x_Update(rangefinderDev_t * rangefinder)
 {
-    uint16_t Distance;
-    uint8_t dataReady;
-
-    if (!isInitialized) {
-        return;
-    }
-
-    VL53L1X_CheckForDataReady(rangefinder->busDev, &dataReady);
-    if (dataReady != 0) {
-        VL53L1X_GetDistance(rangefinder->busDev, &Distance);
-        lastMeasurementCm = Distance / 10;
-        lastMeasurementIsNew = true;
-    }
-    VL53L1X_ClearInterrupt(rangefinder->busDev);
+    rangefinder->updatePending = measurementCycleStep(rangefinder->busDev);
 }
 
 int32_t vl53l1x_GetDistance(rangefinderDev_t *dev)
