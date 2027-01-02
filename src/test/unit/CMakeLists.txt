@@ -26,6 +26,9 @@ set_property(SOURCE adsb_unittest.cc PROPERTY extra_includes "../../lib/main/MAV
 set_property(SOURCE alignsensor_unittest.cc PROPERTY depends
     "common/maths.c" "sensors/boardalignment.c")
 
+set_property(SOURCE asyncfatfs_unittest.cc PROPERTY depends
+    "io/asyncfatfs/asyncfatfs.c" "io/asyncfatfs/fat_standard.c" "common/string_light.c")
+
 set_property(SOURCE baro_bmp388_unittest.cc PROPERTY depends "drivers/barometer/barometer_bmp388.c")
 set_property(SOURCE baro_bmp388_unittest.cc PROPERTY definitions USE_BARO_BMP388)
 
