@@ -26,10 +26,17 @@
 
 #include "stdint.h"
 
+// A value that did not get out is repeated for this many passes of ioPortExpanderSync() (100 ms each), then the current
+// state replaces it
+#define IO_PORT_EXPANDER_RETRY_MAX_AGE  3
+
 typedef struct ioPortExpanderState_s {
     uint8_t active;
     uint8_t state;
-    uint8_t shouldSync;
+    uint8_t writePending;   // a write is on the bus
+    uint8_t outState;       // port value last taken for a write: on the chip, on the bus or waiting to be repeated
+    uint8_t shouldRetry;    // outState did not get out: the start was refused or the write failed
+    uint8_t outAge;         // passes since outState was taken, saturates at IO_PORT_EXPANDER_RETRY_MAX_AGE
 } ioPortExpanderState_t;
 
 void ioPortExpanderInit(void);
