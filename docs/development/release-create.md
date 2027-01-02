@@ -36,7 +36,7 @@ This means:
 
 ### How Nightly Builds Work
 
-The `nightly-build.yml` workflow triggers on push to specific branches and uploads complete artifacts (hex files + SITL) to the `inav-nightly` repository.
+The `nightly-build.yml` workflow triggers on push to specific branches and uploads complete artifacts (hex files, .uf2 files for RP2350 targets + SITL) to the `inav-nightly` repository.
 
 **Ensure the release branch is in the workflow triggers:**
 
@@ -435,16 +435,16 @@ Run it before the freeze commit, so the verified and tagged commit already conta
 
 ## Downloading Release Artifacts
 
-### Firmware Hex Files
+### Firmware Hex / UF2 Files
 
-Firmware is available from the nightly build system:
+Firmware is available from the nightly build system. RP2350 targets (e.g. `OPENFC_LITE`, `RP2350_PICO`) publish only a `.uf2` and no `.hex`, so always download both types:
 
 ```bash
 # List recent nightlies
 gh release list --repo iNavFlight/inav-nightly --limit 5
 
-# Download hex files
-gh release download <nightly-tag> --repo iNavFlight/inav-nightly --pattern "*.hex"
+# Download hex and uf2 files
+gh release download <nightly-tag> --repo iNavFlight/inav-nightly --pattern "*.hex" --pattern "*.uf2"
 ```
 
 #### Building Firmware Locally (if needed)
@@ -473,19 +473,22 @@ Remove CI suffix and add RC number for RC releases:
 ```bash
 RC_NUM="rc2"  # Empty for final releases
 
-# Check if any .hex files exist to avoid errors with the glob
-if compgen -G "*.hex" > /dev/null; then
-  for f in *.hex; do
+# .hex for most targets, .uf2 for RP2350 targets
+shopt -s nullglob
+files=(*.hex *.uf2)
+if [ ${#files[@]} -gt 0 ]; then
+  for f in "${files[@]}"; do
+    ext="${f##*.}"
     target=$(echo "$f" | sed -E 's/inav_[0-9]+\.[0-9]+\.[0-9]+_(.*)_ci-.*/\1/')
     version=$(echo "$f" | sed -E 's/inav_([0-9]+\.[0-9]+\.[0-9]+)_.*/\1/')
     if [ -n "$RC_NUM" ]; then
-      mv "$f" "inav_${version}-${RC_NUM}_${target}.hex"
+      mv "$f" "inav_${version}-${RC_NUM}_${target}.${ext}"
     else
-      mv "$f" "inav_${version}_${target}.hex"
+      mv "$f" "inav_${version}_${target}.${ext}"
     fi
   done
 else
-  echo "No .hex files found to rename."
+  echo "No .hex or .uf2 files found to rename."
 fi
 ```
 
@@ -524,7 +527,7 @@ gh release create 9.1.0-rc1 \
   --notes-file release-notes.md \
   --prerelease \
   --draft
-gh release upload 9.1.0-rc1 firmware-dir/*.hex --repo iNavFlight/inav
+gh release upload 9.1.0-rc1 firmware-dir/*.hex firmware-dir/*.uf2 --repo iNavFlight/inav
 
 # Configurator (RC release)
 gh release create 9.1.0-rc1 \
@@ -575,7 +578,7 @@ Open INAV Configurator → Firmware Flasher tab → enable "Show unstable releas
 
 Also select a target whose name contains spaces (e.g., `MAMBAH743 2022B GYRO2`) and confirm it displays with spaces, not underscores — this validates that multi-word target names parsed correctly.
 
-If the firmware does not appear: check that filenames follow `inav_<version>-rc<n>_<TARGET>.hex` exactly (lowercase `rc`, hyphen separator). See [Asset Naming Conventions](#asset-naming-conventions).
+If the firmware does not appear: check that filenames follow `inav_<version>-rc<n>_<TARGET>.hex` (`.uf2` for RP2350 targets) exactly (lowercase `rc`, hyphen separator). See [Asset Naming Conventions](#asset-naming-conventions).
 
 ```bash
 # Step 3: Publish configurator release (only after firmware verified in flasher)
@@ -586,6 +589,8 @@ gh release edit <version> --repo iNavFlight/inav-configurator --draft=false
 
 **Firmware (RC releases):** `inav_<version>-rc<n>_<TARGET>.hex`
 **Firmware (final):** `inav_<version>_<TARGET>.hex`
+
+RP2350 targets use the same names with `.uf2` instead of `.hex` (they publish no `.hex`).
 
 **Configurator (RC releases):** `INAV-Configurator_<platform>_<version>-rc<n>.<ext>`
 **Configurator (final):** `INAV-Configurator_<platform>_<version>.<ext>`

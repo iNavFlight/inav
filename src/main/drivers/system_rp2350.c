@@ -31,12 +31,24 @@
 #include "pico/stdlib.h"
 #include "pico/time.h"
 #include "pico/unique_id.h"
+#include "pico/binary_info.h"
 #include "pico/bootrom.h"
 #include "pico/runtime_init.h"
 #include "tusb.h"
 
+#define BINARY_INFO_TAG_INAV            BINARY_INFO_MAKE_TAG('I', 'N')
+#define BINARY_INFO_INAV_CONFIG_NAME    "INAV config"
+
 // SystemCoreClock — updated by systemInit from SDK clock tree
 uint32_t SystemCoreClock = 150000000;
+
+// Settings area published in binary_info, so host tools find it without hard-coded
+// addresses (the configurator's "Full chip erase" overwrites it through the .uf2).
+// __rp2350_config_size is an absolute symbol from --defsym (cmake/rp2350.cmake).
+extern uint8_t __rp2350_config_size;
+bi_decl(bi_block_device(BINARY_INFO_TAG_INAV, BINARY_INFO_INAV_CONFIG_NAME,
+    (uint32_t)&__config_start, (uint32_t)&__rp2350_config_size, NULL,
+    BINARY_INFO_BLOCK_DEV_FLAG_READ | BINARY_INFO_BLOCK_DEV_FLAG_WRITE | BINARY_INFO_BLOCK_DEV_FLAG_PT_NONE));
 
 // ── Pre-init diagnostic blinks (run inside runtime_run_initializers) ──────────
 // Enable by defining RP2350_DIAG_BLINK at compile time (e.g. in CMakeLists.txt).
