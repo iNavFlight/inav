@@ -2787,7 +2787,7 @@ static void cliPid(char *cmdline) {
     if (len == 0) {
         printPid(DUMP_MASTER, programmingPids(0), NULL);
     } else if (sl_strncasecmp(cmdline, "reset", 5) == 0) {
-        pgResetCopy(programmingPidsMutable(0), PG_LOGIC_CONDITIONS);
+        pgResetCopy(programmingPidsMutable(0), PG_PROGRAMMING_PID);
     } else {
         enum {
             INDEX = 0,
