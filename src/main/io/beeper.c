@@ -353,6 +353,7 @@ void beeperUpdate(timeUs_t currentTimeUs)
 #ifdef USE_DSHOT
         if (isMotorProtocolDshot() && !areMotorsRunning() && beeperConfig()->dshot_beeper_enabled
             && currentTimeUs - lastDshotBeeperCommandTimeUs > getDShotBeaconGuardDelayUs()
+            && !ARMING_FLAG(ARMING_DISABLED_SERVO_TESTER) // the beacon moves the motors
             && currentBeeperEntry->sequence[beeperPos] != 0                   // added beeper timeout so dshot does not beep on "off"
             && !(getBeeperOffMask() & (1 << (currentBeeperEntry->mode - 1)))) // added beeper ignore to dshot beacon
         {

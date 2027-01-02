@@ -48,6 +48,7 @@ bool isMotorProtocolDigital(void);
 bool isMotorProtocolDshot(void);
 
 void pwmWriteServo(uint8_t index, uint16_t value);
+void pwmWriteServoTesterPulse(uint8_t index, uint16_t value);
 
 void pwmDisableMotors(void);
 void pwmEnableMotors(void);

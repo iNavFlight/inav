@@ -48,6 +48,7 @@ void pgResetFn_osdCustomElements(osdCustomElement_t *instance)
     }
 }
 
+#ifdef USE_OSD
 bool isCustomelementVisible(const osdCustomElement_t* customElement){
     if(customElement->visibility.type == CUSTOM_ELEMENT_VISIBILITY_ALWAYS){
         return true;
@@ -316,3 +317,4 @@ void customElementDrawElement(displayPort_t *osdDisplayPort, char *buff, uint8_t
 uint8_t customElementLength(uint8_t customElementIndex){
     return prevLength[customElementIndex] ? prevLength[customElementIndex] : 1;
 }
+#endif
