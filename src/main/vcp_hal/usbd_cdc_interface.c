@@ -402,6 +402,14 @@ static void TIM_Config(void)
   HAL_NVIC_EnableIRQ(TIMx_IRQn);
 }
 
+// The TIMusb period in ms (1 to 65): how long data waits before it leaves
+void CDC_SetPollingInterval(uint32_t ms)
+{
+  __HAL_TIM_SET_AUTORELOAD(&TimHandle, (ms * 1000) - 1);
+  // a counter already past the new period would otherwise run on to 65535 first
+  __HAL_TIM_SET_COUNTER(&TimHandle, 0);
+}
+
 /**
   * @brief  This function is executed in case of error occurrence.
   * @param  None

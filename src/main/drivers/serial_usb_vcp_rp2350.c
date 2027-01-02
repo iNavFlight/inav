@@ -215,6 +215,12 @@ void usbVcpInitHardware(void)
     // Nothing additional needed here.
 }
 
+void usbVcpSetLowLatency(bool lowLatency)
+{
+    // TinyUSB already runs every 1 ms (see the top of this file)
+    UNUSED(lowLatency);
+}
+
 serialPort_t *usbVcpOpen(void)
 {
     vcpPort_t *s = &vcpPort;

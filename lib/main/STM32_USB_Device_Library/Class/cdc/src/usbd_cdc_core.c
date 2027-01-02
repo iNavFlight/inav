@@ -703,11 +703,19 @@ void USBD_CDC_ReceivePacket(void *pdev)
   * @param  epnum: endpoint number
   * @retval status
   */
+/* Frames between IN transfers: CDC_IN_FRAME_INTERVAL, or fewer while the host waits on each reply */
+static volatile uint32_t cdcInFrameInterval = CDC_IN_FRAME_INTERVAL;
+
+void USBD_CDC_SetInFrameInterval(uint32_t frames)
+{
+  cdcInFrameInterval = frames;
+}
+
 uint8_t  usbd_cdc_SOF (void *pdev)
 {      
   static uint32_t FrameCount = 0;
   
-  if (FrameCount++ >= CDC_IN_FRAME_INTERVAL)
+  if (FrameCount++ >= cdcInFrameInterval)
   {
     /* Reset the frame counter */
     FrameCount = 0;

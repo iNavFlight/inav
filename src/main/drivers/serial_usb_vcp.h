@@ -29,6 +29,8 @@ typedef struct {
 
 void usbVcpInitHardware(void);
 serialPort_t *usbVcpOpen(void);
+// Replies leave on the next USB frame, for a host that waits on each of them (HITL)
+void usbVcpSetLowLatency(bool lowLatency);
 struct serialPort_s;
 uint32_t usbVcpGetBaudRate(struct serialPort_s *instance);
 portOptions_t usbVcpGetLineCoding(void);

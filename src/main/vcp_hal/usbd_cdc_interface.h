@@ -86,6 +86,7 @@ uint32_t CDC_Receive_BytesAvailable(void);
 uint8_t usbIsConfigured(void);
 uint8_t usbIsConnected(void);
 uint32_t CDC_BaudRate(void);
+void CDC_SetPollingInterval(uint32_t ms);
 uint8_t CDC_StopBits(void);
 uint8_t CDC_Parity(void);
 void CDC_SetCtrlLineStateCb(void (*cb)(void *context, uint16_t ctrlLineState), void *context);
