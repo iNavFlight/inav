@@ -265,14 +265,18 @@ bool spiTransfer(spi_type *instance, uint8_t *out, const uint8_t *in, int len)
     while (len--) {
         uint8_t b = in ? *(in++) : 0xFF;
         while (spi_i2s_flag_get(instance, SPI_I2S_TDBE_FLAG) == RESET) {
-            if ((spiTimeout--) == 0)
-                return spiTimeoutUserCallback(instance);
+            if ((spiTimeout--) == 0) {
+                spiTimeoutUserCallback(instance);
+                return false;
+            }
         }
         spi_i2s_data_transmit(instance, b);
         spiTimeout = 1000;
         while (spi_i2s_flag_get(instance, SPI_I2S_RDBF_FLAG) == RESET) {
-            if ((spiTimeout--) == 0)
-                return spiTimeoutUserCallback(instance);
+            if ((spiTimeout--) == 0) {
+                spiTimeoutUserCallback(instance);
+                return false;
+            }
         }
         b = spi_i2s_data_receive(instance);
         if (out)
