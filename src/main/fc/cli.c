@@ -1620,7 +1620,7 @@ static void printGeozones(uint8_t dumpMask, const geoZoneConfig_t *geoZone, cons
             && geoZone[i].fenceAction == defaultGeoZone->fenceAction
             && geoZone[i].vertexCount == defaultGeoZone->vertexCount;
 
-            cliDefaultPrintLinef(dumpMask, equalsDefault, format, defaultGeoZone[i].shape, defaultGeoZone[i].type, defaultGeoZone[i].minAltitude, defaultGeoZone[i].maxAltitude, defaultGeoZone[i].isSealevelRef, defaultGeoZone[i].fenceAction, defaultGeoZone[i].vertexCount);
+            cliDefaultPrintLinef(dumpMask, equalsDefault, format, i, defaultGeoZone[i].shape, defaultGeoZone[i].type, defaultGeoZone[i].minAltitude, defaultGeoZone[i].maxAltitude, defaultGeoZone[i].isSealevelRef, defaultGeoZone[i].fenceAction, defaultGeoZone[i].vertexCount);
         }
         cliDumpPrintLinef(dumpMask, equalsDefault, format, i, geoZone[i].shape, geoZone[i].type, geoZone[i].minAltitude, geoZone[i].maxAltitude, geoZone[i].isSealevelRef, geoZone[i].fenceAction, geoZone[i].vertexCount);
     }
@@ -1843,8 +1843,8 @@ static void cliGeozone(char* cmdLine)
         if ((ptr = nextArg(ptr))){
             argumentCount++;
             vertexCount = fastA2I(ptr);
-            if (vertexCount < 1 || vertexCount > MAX_VERTICES_IN_CONFIG) {
-                cliShowArgumentRangeError("vertex count", 1, MAX_VERTICES_IN_CONFIG);
+            if (vertexCount < 0 || vertexCount > MAX_VERTICES_IN_CONFIG) {
+                cliShowArgumentRangeError("vertex count", 0, MAX_VERTICES_IN_CONFIG);
                 return;
             }
         } else {
@@ -2095,9 +2095,9 @@ static void cliLed(char *cmdline)
     } else {
         ptr = cmdline;
         i = fastA2I(ptr);
-        if (i < LED_MAX_STRIP_LENGTH) {
+        if (i >= 0 && i < LED_MAX_STRIP_LENGTH) {
             ptr = nextArg(cmdline);
-            if (!parseLedStripConfig(i, ptr)) {
+            if (!ptr || !parseLedStripConfig(i, ptr)) {
                 cliShowParseError();
             }
         } else {
@@ -2130,9 +2130,9 @@ static void cliColor(char *cmdline)
     } else {
         const char *ptr = cmdline;
         const int i = fastA2I(ptr);
-        if (i < LED_CONFIGURABLE_COLOR_COUNT) {
+        if (i >= 0 && i < LED_CONFIGURABLE_COLOR_COUNT) {
             ptr = nextArg(cmdline);
-            if (!parseColor(i, ptr)) {
+            if (!ptr || !parseColor(i, ptr)) {
                 cliShowParseError();
             }
         } else {
