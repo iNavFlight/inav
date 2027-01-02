@@ -474,6 +474,8 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 [8756 - MSP2_INAV_ESC_SRXL2_CALIBRATE](#msp2_inav_esc_srxl2_calibrate)  
 [8758 - MSP2_INAV_SERIAL_PADS](#msp2_inav_serial_pads)  
 [8759 - MSP2_INAV_SET_SERIAL_PAD](#msp2_inav_set_serial_pad)  
+[8760 - MSP2_INAV_MOTOR_WIZARD_START](#msp2_inav_motor_wizard_start)  
+[8761 - MSP2_INAV_MOTOR_WIZARD_STOP](#msp2_inav_motor_wizard_stop)  
 [8768 - MSP2_MZTC_CONFIG](#msp2_mztc_config)  
 [8769 - MSP2_MZTC_STATUS](#msp2_mztc_status)  
 [8770 - MSP2_SET_MZTC_CONFIG](#msp2_set_mztc_config)  
@@ -2562,7 +2564,7 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 
 **Reply Payload:** **None**  
 
-**Notes:** Expects 16 bytes. Modifies the `motor_disarmed` array. These values are *not* saved persistently.
+**Notes:** Expects 16 bytes. Modifies the `motor_disarmed` array. These values are *not* saved persistently. Ends a running motor wizard sequence (`MSP2_INAV_MOTOR_WIZARD_START`).
 
 ## <a id="msp_set_nav_config"></a>`MSP_SET_NAV_CONFIG (215 / 0xd7)`
 
@@ -5062,6 +5064,27 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 **Reply Payload:** **None**  
 
 **Notes:** Requires USE_SERIAL_PADS. Returns an error for a pad `MSP2_INAV_SERIAL_PADS` does not list for that pin. A pad already chosen for another pin is taken from it. Takes effect after a save and reboot; a motor or servo the mixer drives on the chosen pad blocks arming with a PWM output error.
+
+## <a id="msp2_inav_motor_wizard_start"></a>`MSP2_INAV_MOTOR_WIZARD_START (8760 / 0x2238)`
+**Description:** Starts a firmware-timed sequence that twitches a single motor so it can be identified.  
+  
+**Request Payload:**
+|Field|C Type|Size (Bytes)|Units|Description|
+|---|---|---|---|---|
+| `motorIndex` | `uint8_t` | 1 | Index | Zero-based index of the motor output to twitch. |
+
+**Reply Payload:** **None**  
+
+**Notes:** Returns an error when armed, when the index is not below the mixer motor count, or when a new sequence is requested on SRXL2 motor output before every ESC is linked and past its startup (the check that also blocks arming). The firmware times the sequence itself (the motor speeds up for 300 ms to its top speed, is cut at once and rests for 300 ms) and ends it 2.4 to 3 s after the last start (3 s counted from the beginning of the spin/pause cycle in which the start arrived). To keep the motor twitching, repeat the command for the same motor at any interval shorter than 2.4 s; that restarts the time limit without disturbing the rhythm. A start for another motor replaces the running sequence. Every start resets the disarmed motor values set by `MSP_SET_MOTOR` to off, so only the selected motor moves and all motors stay off after the sequence ends. Arming and `MSP_SET_MOTOR` end it. Remove propellers first.
+
+## <a id="msp2_inav_motor_wizard_stop"></a>`MSP2_INAV_MOTOR_WIZARD_STOP (8761 / 0x2239)`
+**Description:** Ends the motor wizard sequence started by MSP2_INAV_MOTOR_WIZARD_START.  
+
+**Request Payload:** **None**  
+
+**Reply Payload:** **None**  
+
+**Notes:** Always accepted, also when no sequence is running. All motors are off afterwards.
 
 ## <a id="msp2_mztc_config"></a>`MSP2_MZTC_CONFIG (8768 / 0x2240)`
 **Description:** Reads the MassZero thermal camera configuration.  
