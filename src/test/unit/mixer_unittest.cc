@@ -208,8 +208,9 @@ static uint16_t writeMotorsNonReversibleDshot_CurrentSource(
  *              [DSHOT_3D_DEADBAND_HIGH, DSHOT_MAX_THROTTLE] from
  *              [deadband_high, maxThrottle].
  *   - reverse: motor at or below deadband_low scales into
- *              [DSHOT_MIN_THROTTLE, DSHOT_3D_DEADBAND_LOW] from
- *              [mincommand, deadband_low].
+ *              [DSHOT_3D_DEADBAND_LOW, DSHOT_MIN_THROTTLE] from
+ *              [mincommand, deadband_low]: full reverse at mincommand,
+ *              slowest reverse at deadband_low, as on the armed path.
  *   - strictly inside (deadband_low, deadband_high) -> disarm command.
  * ------------------------------------------------------------------------- */
 static uint16_t expectedScaledOutput(int16_t input, int16_t inMin, int16_t inMax, int16_t outMin, int16_t outMax)
@@ -235,7 +236,9 @@ static uint16_t expectedReverseDshot(int16_t motorValue, int16_t mincommand, int
     if (motorValue > deadbandLow) {
         return DSHOT_DISARM_COMMAND;
     }
-    return expectedScaledOutput(motorValue, mincommand, deadbandLow, DSHOT_MIN_THROTTLE, DSHOT_3D_DEADBAND_LOW);
+    int16_t value = (int16_t)scaleRangef(motorValue, mincommand, deadbandLow, DSHOT_3D_DEADBAND_LOW, DSHOT_MIN_THROTTLE);
+    value = constrain(value, DSHOT_MIN_THROTTLE, DSHOT_3D_DEADBAND_LOW);
+    return (uint16_t)value;
 }
 
 namespace {
@@ -385,13 +388,12 @@ TEST(MixerWriteMotorsDisarmed, ExactlyAtDeadbandLowScalesToMinimalReverseThrust)
 {
     // motor[i] == deadband_low must SCALE, not disarm: the live code's `<=`
     // comparison is inclusive, so exact equality belongs to the thrust side.
-    // At this exact boundary the scaled fractional position is at its
-    // maximum (denominator == numerator), so the result is exactly
-    // DSHOT_3D_DEADBAND_LOW (1047) - the minimal reverse-thrust DShot value.
+    // At this exact boundary the result is exactly DSHOT_MIN_THROTTLE (48),
+    // the slowest reverse-thrust DShot value.
     const int16_t motorValue = REV_DEADBAND_LOW;
 
     const uint16_t expected = expectedReverseDshot(motorValue, MOTOR_MINCOMMAND, REV_DEADBAND_LOW);
-    ASSERT_EQ((uint16_t)DSHOT_3D_DEADBAND_LOW, expected) << "test setup sanity check";
+    ASSERT_EQ((uint16_t)DSHOT_MIN_THROTTLE, expected) << "test setup sanity check";
 
     const uint16_t actual = writeMotorsReversibleDshot_CurrentSource(
         motorValue,
@@ -404,9 +406,20 @@ TEST(MixerWriteMotorsDisarmed, ExactlyAtDeadbandLowScalesToMinimalReverseThrust)
         MOTOR_MINCOMMAND,
         MAX_THROTTLE_VAL);
 
+    EXPECT_EQ((uint16_t)DSHOT_MIN_THROTTLE, actual)
+        << "motor[i] exactly at deadband_low must scale to the slowest reverse-thrust DShot "
+           "value (DSHOT_MIN_THROTTLE), not fall through to DSHOT_DISARM_COMMAND.";
+}
+
+TEST(MixerWriteMotorsDisarmed, MincommandScalesToFullReverseThrust)
+{
+    // The bottom of the motor test slider is full reverse, matching the
+    // armed path, which inverts the stick for DShot reverse in mixTable().
+    const uint16_t actual = calculateDisarmedReversibleMotorsDshotValue(
+        MOTOR_MINCOMMAND, REV_DEADBAND_LOW, REV_DEADBAND_HIGH, MOTOR_MINCOMMAND, MAX_THROTTLE_VAL);
+
     EXPECT_EQ((uint16_t)DSHOT_3D_DEADBAND_LOW, actual)
-        << "motor[i] exactly at deadband_low must scale to the minimal reverse-thrust DShot "
-           "value (DSHOT_3D_DEADBAND_LOW), not fall through to DSHOT_DISARM_COMMAND.";
+        << "motor[i] at mincommand must give full reverse thrust (DSHOT_3D_DEADBAND_LOW).";
 }
 
 /* ==========================================================================
