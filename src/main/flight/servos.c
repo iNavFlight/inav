@@ -488,6 +488,8 @@ static bool servoNeedsTargetTransitionPreview(const uint8_t targetChannel)
            servoProfileHasTargetInputSource(targetRules, targetChannel, INPUT_MIXER_TRANSITION);
 }
 
+#endif
+
 static int16_t applyServoOutputScaling(const uint8_t servoIndex, int32_t servoOutput)
 {
     servoOutput = ((int32_t)servoParams(servoIndex)->rate * servoOutput) / 100L;
@@ -502,6 +504,7 @@ static int16_t applyServoOutputScaling(const uint8_t servoIndex, int32_t servoOu
     return constrain(servoOutput, servoParams(servoIndex)->min, servoParams(servoIndex)->max);
 }
 
+#ifdef USE_AUTO_TRANSITION
 static bool getTargetTransitionServoPreviewOutput(const uint8_t targetChannel, const int16_t input[INPUT_SOURCE_COUNT], int16_t *output)
 {
     if (nextMixerProfileIndex < 0 ||
@@ -568,6 +571,8 @@ static bool getTargetTransitionServoPreviewMixedOutput(const uint8_t targetChann
     return true;
 }
 
+#endif
+
 static bool isStabilizedAxisInputSource(const uint8_t inputSource)
 {
     switch (inputSource) {
@@ -586,6 +591,7 @@ static bool isStabilizedAxisInputSource(const uint8_t inputSource)
     }
 }
 
+#ifdef USE_AUTO_TRANSITION
 static int getAutoTransitionServoProfileIndex(void)
 {
     if (isMultirotorTypePlatform(currentMixerConfig.platformType)) {
@@ -886,34 +892,7 @@ RP2350_FAST_CODE void servoMixer(float dT)
     }
 
     for (int i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
-
-        /*
-         * Apply servo rate
-         */
-        servo[i] = ((int32_t)servoParams(i)->rate * servo[i]) / 100L;
-
-        /*
-         * Perform acumulated servo output scaling to match servo min and max values
-         * Important: is servo rate is > 100%, total servo output might be bigger than
-         * min/max
-         */
-        if (servo[i] > 0) {
-            servo[i] = (int16_t) (servo[i] * servoMetadata[i].scaleMax);
-        } else {
-            servo[i] = (int16_t) (servo[i] * servoMetadata[i].scaleMin);
-        }
-
-        /*
-         * Add a servo midpoint to the calculation
-         */
-        servo[i] += servoParams(i)->middle;
-
-        /*
-         * Constrain servo position to min/max to prevent servo damage
-         * If servo was saturated above min/max, that means that user most probably
-         * allowed the situation when smix weight sum for an output was above 100
-         */
-        servo[i] = constrain(servo[i], servoParams(i)->min, servoParams(i)->max);
+        servo[i] = applyServoOutputScaling(i, servo[i]);
 
 #ifdef USE_AUTO_TRANSITION
         vtolTransitionServoDebugPreHandoff[i] = servo[i];
@@ -943,31 +922,105 @@ typedef enum {
     AUTOTRIM_DONE,
 } servoAutotrimState_e;
 
+/*
+ * Differential (separate PLUS and MINUS rules) is trimmed with the mean weight of both directions. With the weight
+ * of the current direction only, both ailerons would creep the same way every time the I-term changes sign.
+ * Servos that deflect to one side only (e.g. spoilers) get 0, they have to keep their rest position. The same goes for
+ * servos parked at an endpoint by fixed values without a condition (e.g. tilt servos in forward flight).
+ */
+static int getServoTrimRate(const uint8_t servoIndex, const uint8_t axis)
+{
+    bool hasAxisRule = false;
+    int plusRate = 0;
+    int minusRate = 0;
+    int fixedRate = 0;
+
+    for (int i = 0; i < servoRuleCount; i++) {
+        if (currentServoMixer[i].targetChannel != servoIndex) {
+            continue;
+        }
+        const uint8_t source = currentServoMixer[i].inputSource;
+#ifdef USE_PROGRAMMING_FRAMEWORK
+        if (!logicConditionGetValue(currentServoMixer[i].conditionId)) {
+            continue;
+        }
+        if (source == INPUT_MAX && currentServoMixer[i].conditionId >= 0) {
+            continue; // Camber, butterfly etc. do not park a servo
+        }
+#endif
+        if (source == INPUT_MAX) {
+            fixedRate += currentServoMixer[i].rate;
+        }
+        hasAxisRule |= source == axis;
+        if (source == axis || source == INPUT_STABILIZED_ROLL_PLUS + 2 * axis) {
+            plusRate += currentServoMixer[i].rate;
+        }
+        if (source == axis || source == INPUT_STABILIZED_ROLL_MINUS + 2 * axis) {
+            minusRate += currentServoMixer[i].rate;
+        }
+    }
+
+    const bool isParked = ABS(fixedRate * servoParams(servoIndex)->rate) >= 100 * 100;
+    const bool isTrimSurface = !isParked && (hasAxisRule || plusRate * minusRate > 0);
+    return isTrimSurface ? (plusRate + minusRate) / 2 : 0;
+}
+
+static int limitServoShift(const uint8_t servoIndex, const int shift)
+{
+    // An endpoint set outside of the output range (possible by MSP) must not force a shift
+    return constrain(shift, MIN(SERVO_OUTPUT_MIN - servoParams(servoIndex)->min, 0), MAX(SERVO_OUTPUT_MAX - servoParams(servoIndex)->max, 0));
+}
+
+/*
+ * The endpoints are the maximum throws, not the mechanical limits, so they move together with the midpoint.
+ * The throws do not change, the scaling factors stay valid.
+ */
+static void shiftServo(const uint8_t servoIndex, const int shift)
+{
+    servoParam_t *param = servoParamsMutable(servoIndex);
+
+    param->min += shift;
+    param->middle += shift;
+    param->max += shift;
+}
+
+/*
+ * Servo positions of the last mixer run without the stabilized axes, e.g. with flaps or camber only
+ */
+static void getServoRestPositions(int16_t restPosition[MAX_SUPPORTED_SERVOS])
+{
+    int32_t restOutput[MAX_SUPPORTED_SERVOS] = { 0 };
+
+    for (int i = 0; i < servoRuleCount; i++) {
+        if (!isStabilizedAxisInputSource(currentServoMixer[i].inputSource)) {
+            restOutput[currentServoMixer[i].targetChannel] += (int32_t)servoSpeedLimitFilter[i].state * currentServoMixer[i].rate / 100;
+        }
+    }
+    for (int i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
+        restPosition[i] = applyServoOutputScaling(i, restOutput[i]);
+    }
+}
+
 void processServoAutotrimMode(void)
 {
     static servoAutotrimState_e trimState = AUTOTRIM_IDLE;
     static timeMs_t trimStartedAt;
 
-    static int16_t servoMiddleBackup[MAX_SUPPORTED_SERVOS];
-    static int32_t servoMiddleAccum[MAX_SUPPORTED_SERVOS];
-    static int32_t servoMiddleAccumCount[MAX_SUPPORTED_SERVOS];
+    static int16_t servoShift[MAX_SUPPORTED_SERVOS];
+    static int16_t servoMiddleTrimmed[MAX_SUPPORTED_SERVOS];
+    static int32_t servoTrimAccum[MAX_SUPPORTED_SERVOS];
+    static int32_t servoTrimAccumCount;
+    static uint32_t servoSaturatedMask;
 
     if (isFwAutoModeActive(BOXAUTOTRIM)) {
         switch (trimState) {
             case AUTOTRIM_IDLE:
                 if (ARMING_FLAG(ARMED)) {
-                    for (int axis = FD_ROLL; axis <= FD_YAW; axis++) {
-                        for (int i = 0; i < servoRuleCount; i++) {
-                                // Reset servo middle accumulator
-                            const uint8_t target = currentServoMixer[i].targetChannel;
-                            const uint8_t source = currentServoMixer[i].inputSource;
-                            if (source == axis) {
-                                servoMiddleBackup[target] = servoParams(target)->middle;
-                                servoMiddleAccum[target] = 0;
-                                servoMiddleAccumCount[target] = 0;
-                            }
-                        }
+                    for (int i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
+                        servoTrimAccum[i] = 0;
                     }
+                    servoTrimAccumCount = 0;
+                    servoSaturatedMask = 0;
                     trimStartedAt = millis();
                     trimState = AUTOTRIM_COLLECTING;
                 }
@@ -978,26 +1031,40 @@ void processServoAutotrimMode(void)
 
             case AUTOTRIM_COLLECTING:
                 if (ARMING_FLAG(ARMED)) {
-                    for (int axis = FD_ROLL; axis <= FD_YAW; axis++) {
-                        for (int i = 0; i < servoRuleCount; i++) {
-                            const uint8_t target = currentServoMixer[i].targetChannel;
-                            const uint8_t source = currentServoMixer[i].inputSource;
-                            if (source == axis) {
-                                servoMiddleAccum[target] += servo[target];
-                                servoMiddleAccumCount[target]++;
-                            }
+                    int16_t restPosition[MAX_SUPPORTED_SERVOS];
+                    getServoRestPositions(restPosition);
+                    for (int i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
+                        const servoParam_t *param = servoParams(i);
+                        servoTrimAccum[i] += servo[i] - restPosition[i];
+                        // The endpoint hides a part of the trim when another input takes the servo there
+                        if (restPosition[i] != param->middle &&
+                            (MIN(servo[i], restPosition[i]) <= param->min || MAX(servo[i], restPosition[i]) >= param->max)) {
+                            servoSaturatedMask |= 1U << i;
                         }
                     }
+                    servoTrimAccumCount++;
 
                     if ((millis() - trimStartedAt) > SERVO_AUTOTRIM_TIMER_MS) {
-                        for (int axis = FD_ROLL; axis <= FD_YAW; axis++) {
-                            for (int i = 0; i < servoRuleCount; i++) {
-                                const uint8_t target = currentServoMixer[i].targetChannel;
-                                const uint8_t source = currentServoMixer[i].inputSource;
-                                if (source == axis) {
-                                    servoParamsMutable(target)->middle = servoMiddleAccum[target] / servoMiddleAccumCount[target];
-                                }
-                            }
+                        bool isShiftPossible = true;
+                        for (int i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
+                            const bool isTrimSurface = getServoTrimRate(i, FD_ROLL) ||
+                                                       getServoTrimRate(i, FD_PITCH) ||
+                                                       getServoTrimRate(i, FD_YAW);
+                            servoShift[i] = isTrimSurface ? servoTrimAccum[i] / servoTrimAccumCount : 0;
+                            const int middle = servoParams(i)->middle + servoShift[i];
+                            isShiftPossible &= limitServoShift(i, servoShift[i]) == servoShift[i] &&
+                                               (!servoShift[i] || (middle >= SERVO_AUTOTRIM_CENTER_MIN && middle <= SERVO_AUTOTRIM_CENTER_MAX)) &&
+                                               !(isTrimSurface && (servoSaturatedMask & (1U << i)));
+                        }
+                        if (!isShiftPossible) {
+                            // Surfaces would jump if only a part of the trim was moved to the midpoints. Without the limit of the
+                            // midpoint the endpoints could run into the mechanical stops over several trims.
+                            trimState = AUTOTRIM_DONE;
+                            break;
+                        }
+                        for (int i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
+                            shiftServo(i, servoShift[i]);
+                            servoMiddleTrimmed[i] = servoParams(i)->middle;
                         }
                         trimState = AUTOTRIM_SAVE_PENDING;
                         pidResetErrorAccumulators(); //Reset Iterm since new midpoints override previously acumulated errors
@@ -1021,15 +1088,11 @@ void processServoAutotrimMode(void)
         }
     }
     else {
-        // We are deactivating servo trim - restore servo midpoints
+        // We are deactivating servo trim - restore servo midpoints and endpoints, unless a new midpoint was set by MSP
         if (trimState == AUTOTRIM_SAVE_PENDING) {
-            for (int axis = FD_ROLL; axis <= FD_YAW; axis++) {
-                for (int i = 0; i < servoRuleCount; i++) {
-                    const uint8_t target = currentServoMixer[i].targetChannel;
-                    const uint8_t source = currentServoMixer[i].inputSource;
-                    if (source == axis) {
-                        servoParamsMutable(target)->middle = servoMiddleBackup[target];
-                    }
+            for (int i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
+                if (servoParams(i)->middle == servoMiddleTrimmed[i]) {
+                    shiftServo(i, -servoShift[i]);
                 }
             }
         }
@@ -1079,23 +1142,22 @@ void processContinuousServoAutotrim(const float dT)
 
                     if (fabsf(axisIterm) > SERVO_AUTOTRIM_UPDATE_SIZE && itermIsStable) {
                         const int8_t ItermUpdate = axisIterm > 0.0f ? SERVO_AUTOTRIM_UPDATE_SIZE : -SERVO_AUTOTRIM_UPDATE_SIZE;
-                        for (int i = 0; i < servoRuleCount; i++) {
-#ifdef USE_PROGRAMMING_FRAMEWORK
-                            if (!logicConditionGetValue(currentServoMixer[i].conditionId)) {
-                                continue;
+                        bool isMiddleUpdated = false;
+                        for (int i = 0; i < MAX_SUPPORTED_SERVOS; i++) {
+                            const int16_t middle = servoParams(i)->middle;
+                            if (middle < SERVO_AUTOTRIM_CENTER_MIN || middle > SERVO_AUTOTRIM_CENTER_MAX) {
+                                continue; // Would jump to the limit in flight
                             }
-#endif
-                            const uint8_t target = currentServoMixer[i].targetChannel;
-                            const uint8_t source = currentServoMixer[i].inputSource;
-                            if (source == axis) {
-                                // Convert axis I-term to servo PWM and add to midpoint
-                                const float mixerRate = currentServoMixer[i].rate / 100.0f;
-                                const float servoRate = servoParams(target)->rate / 100.0f;
-                                servoParamsMutable(target)->middle += (int16_t)(ItermUpdate * mixerRate * servoRate);
-                                servoParamsMutable(target)->middle = constrain(servoParamsMutable(target)->middle, SERVO_AUTOTRIM_CENTER_MIN, SERVO_AUTOTRIM_CENTER_MAX);
-                                }
+                            // Convert axis I-term to servo PWM and add to midpoint
+                            const float mixerRate = getServoTrimRate(i, axis) / 100.0f;
+                            const float servoRate = servoParams(i)->rate / 100.0f;
+                            const int16_t update = ItermUpdate * mixerRate * servoRate;
+                            shiftServo(i, limitServoShift(i, constrain(middle + update, SERVO_AUTOTRIM_CENTER_MIN, SERVO_AUTOTRIM_CENTER_MAX) - middle));
+                            isMiddleUpdated |= servoParams(i)->middle != middle;
                         }
-                        pidReduceErrorAccumulators(ItermUpdate, axis);
+                        if (isMiddleUpdated) {
+                            pidReduceErrorAccumulators(ItermUpdate, axis);
+                        }
                     }
                 }
                 servoMiddleUpdateCount++;
