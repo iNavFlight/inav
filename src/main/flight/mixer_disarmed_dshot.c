@@ -26,9 +26,15 @@ uint16_t calculateDisarmedReversibleMotorsDshotValue(
     int16_t motorValue,
     int16_t deadbandLow,
     int16_t deadbandHigh,
+    int16_t neutral,
     int16_t mincommand,
     int16_t maxThrottle)
 {
+    // neutral can be configured outside the deadband, and configurators without 3D support in
+    // their motor test use mincommand as the stop value
+    if (motorValue == neutral || motorValue <= mincommand) {
+        return DSHOT_DISARM_COMMAND;
+    }
     if (motorValue >= deadbandHigh) {
         if (maxThrottle <= deadbandHigh) {
             return DSHOT_MAX_THROTTLE; // zero-width range would divide by zero
@@ -37,11 +43,8 @@ uint16_t calculateDisarmedReversibleMotorsDshotValue(
         return constrain(scaled, DSHOT_3D_DEADBAND_HIGH, DSHOT_MAX_THROTTLE);
     }
     if (motorValue <= deadbandLow) {
-        if (deadbandLow <= mincommand) {
-            return DSHOT_MIN_THROTTLE; // zero-width range would divide by zero
-        }
         // DShot 3D reverse runs from 48 (slowest) to 1047 (fastest), so the value just below
-        // the deadband is the slowest reverse and mincommand is full reverse, as when armed
+        // the deadband is the slowest reverse and the speed rises towards mincommand, as when armed
         int32_t scaled = (int32_t)scaleRangef(motorValue, mincommand, deadbandLow, DSHOT_3D_DEADBAND_LOW, DSHOT_MIN_THROTTLE);
         return constrain(scaled, DSHOT_MIN_THROTTLE, DSHOT_3D_DEADBAND_LOW);
     }

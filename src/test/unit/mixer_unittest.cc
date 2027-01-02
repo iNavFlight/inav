@@ -133,6 +133,7 @@ static uint16_t writeMotorsReversibleDshot_CurrentSource(
     int16_t throttleRangeMax,
     int16_t deadbandLow,       // reversibleMotorsConfig()->deadband_low
     int16_t deadbandHigh,      // reversibleMotorsConfig()->deadband_high
+    int16_t neutral,           // reversibleMotorsConfig()->neutral
     int16_t mincommand,        // motorConfig()->mincommand
     int16_t maxThrottle)       // getMaxThrottle()
 {
@@ -144,7 +145,7 @@ static uint16_t writeMotorsReversibleDshot_CurrentSource(
         // throttleRangeMin/Max are stale. Infer direction directly from
         // motor[i] against the ESC's real 3D deadband instead.
         motorOutput = calculateDisarmedReversibleMotorsDshotValue(
-            motorValue, deadbandLow, deadbandHigh, mincommand, maxThrottle);
+            motorValue, deadbandLow, deadbandHigh, neutral, mincommand, maxThrottle);
     } else if (reversibleMotorsThrottleState == MOTOR_DIRECTION_FORWARD) {
         motorOutput = handleOutputScaling_CurrentSource(
             motorValue,
@@ -209,8 +210,10 @@ static uint16_t writeMotorsNonReversibleDshot_CurrentSource(
  *              [deadband_high, maxThrottle].
  *   - reverse: motor at or below deadband_low scales into
  *              [DSHOT_3D_DEADBAND_LOW, DSHOT_MIN_THROTTLE] from
- *              [mincommand, deadband_low]: full reverse at mincommand,
- *              slowest reverse at deadband_low, as on the armed path.
+ *              [mincommand, deadband_low]: slowest reverse at deadband_low,
+ *              rising towards mincommand, as on the armed path.
+ *   - at or below mincommand, or exactly at neutral -> disarm command. This
+ *     takes precedence over the scaling above.
  *   - strictly inside (deadband_low, deadband_high) -> disarm command.
  * ------------------------------------------------------------------------- */
 static uint16_t expectedScaledOutput(int16_t input, int16_t inMin, int16_t inMax, int16_t outMin, int16_t outMax)
@@ -258,6 +261,7 @@ namespace {
  */
 constexpr int16_t REV_DEADBAND_LOW = 1406;
 constexpr int16_t REV_DEADBAND_HIGH = 1514;
+constexpr int16_t REV_NEUTRAL = 1460;
 constexpr int16_t MOTOR_MINCOMMAND = 1000;
 constexpr int16_t MAX_THROTTLE_VAL = 2000;
 constexpr int16_t THROTTLE_DEADBAND_HIGH = 1550; // PWM_RANGE_MIDDLE(1500) + mid_throttle_deadband(50)
@@ -290,6 +294,7 @@ TEST(MixerWriteMotorsDisarmed, ForwardValueAboveDeadbandHighIsScaledCorrectly)
         MAX_THROTTLE_VAL,
         REV_DEADBAND_LOW,
         REV_DEADBAND_HIGH,
+        REV_NEUTRAL,
         MOTOR_MINCOMMAND,
         MAX_THROTTLE_VAL);
 
@@ -321,6 +326,7 @@ TEST(MixerWriteMotorsDisarmed, ReverseValueProducesReverseThrust)
         MAX_THROTTLE_VAL,
         REV_DEADBAND_LOW,
         REV_DEADBAND_HIGH,
+        REV_NEUTRAL,
         MOTOR_MINCOMMAND,
         MAX_THROTTLE_VAL);
 
@@ -335,7 +341,7 @@ TEST(MixerWriteMotorsDisarmed, DeadbandZoneStillProducesDisarmCommand)
     // motor value squarely inside (deadband_low, deadband_high) must still
     // disarm the motor regardless of which direction it's evaluated from.
     // This held both before and after the fix.
-    const int16_t motorValue = 1460; // == reversibleMotorsConfig()->neutral
+    const int16_t motorValue = 1500; // not neutral, which stops before the deadband is checked
 
     ASSERT_EQ((uint16_t)DSHOT_DISARM_COMMAND, expectedForwardDshot(motorValue, REV_DEADBAND_HIGH, MAX_THROTTLE_VAL));
     ASSERT_EQ((uint16_t)DSHOT_DISARM_COMMAND, expectedReverseDshot(motorValue, MOTOR_MINCOMMAND, REV_DEADBAND_LOW));
@@ -348,6 +354,7 @@ TEST(MixerWriteMotorsDisarmed, DeadbandZoneStillProducesDisarmCommand)
         MAX_THROTTLE_VAL,
         REV_DEADBAND_LOW,
         REV_DEADBAND_HIGH,
+        REV_NEUTRAL,
         MOTOR_MINCOMMAND,
         MAX_THROTTLE_VAL);
 
@@ -376,6 +383,7 @@ TEST(MixerWriteMotorsDisarmed, ExactlyAtDeadbandHighScalesToMinimalForwardThrust
         MAX_THROTTLE_VAL,
         REV_DEADBAND_LOW,
         REV_DEADBAND_HIGH,
+        REV_NEUTRAL,
         MOTOR_MINCOMMAND,
         MAX_THROTTLE_VAL);
 
@@ -403,6 +411,7 @@ TEST(MixerWriteMotorsDisarmed, ExactlyAtDeadbandLowScalesToMinimalReverseThrust)
         MAX_THROTTLE_VAL,
         REV_DEADBAND_LOW,
         REV_DEADBAND_HIGH,
+        REV_NEUTRAL,
         MOTOR_MINCOMMAND,
         MAX_THROTTLE_VAL);
 
@@ -411,24 +420,48 @@ TEST(MixerWriteMotorsDisarmed, ExactlyAtDeadbandLowScalesToMinimalReverseThrust)
            "value (DSHOT_MIN_THROTTLE), not fall through to DSHOT_DISARM_COMMAND.";
 }
 
-TEST(MixerWriteMotorsDisarmed, MincommandScalesToFullReverseThrust)
+static uint16_t disarmedOutput(int16_t motorValue, int16_t neutral)
 {
-    // The bottom of the motor test slider is full reverse, matching the
-    // armed path, which inverts the stick for DShot reverse in mixTable().
-    const uint16_t actual = calculateDisarmedReversibleMotorsDshotValue(
-        MOTOR_MINCOMMAND, REV_DEADBAND_LOW, REV_DEADBAND_HIGH, MOTOR_MINCOMMAND, MAX_THROTTLE_VAL);
+    return calculateDisarmedReversibleMotorsDshotValue(
+        motorValue, REV_DEADBAND_LOW, REV_DEADBAND_HIGH, neutral, MOTOR_MINCOMMAND, MAX_THROTTLE_VAL);
+}
 
-    EXPECT_EQ((uint16_t)DSHOT_3D_DEADBAND_LOW, actual)
-        << "motor[i] at mincommand must give full reverse thrust (DSHOT_3D_DEADBAND_LOW).";
+TEST(MixerWriteMotorsDisarmed, MincommandAndBelowStop)
+{
+    // Configurators without 3D support in the Mixer Wizard send mincommand as stop.
+    EXPECT_EQ((uint16_t)DSHOT_DISARM_COMMAND, disarmedOutput(MOTOR_MINCOMMAND, REV_NEUTRAL));
+    EXPECT_EQ((uint16_t)DSHOT_DISARM_COMMAND, disarmedOutput(0, REV_NEUTRAL));
+}
+
+TEST(MixerWriteMotorsDisarmed, StopFollowsConfiguredMincommand)
+{
+    const int16_t mincommand = 1100;
+    EXPECT_EQ((uint16_t)DSHOT_DISARM_COMMAND, calculateDisarmedReversibleMotorsDshotValue(
+        mincommand, REV_DEADBAND_LOW, REV_DEADBAND_HIGH, REV_NEUTRAL, mincommand, MAX_THROTTLE_VAL));
+    EXPECT_NE((uint16_t)DSHOT_DISARM_COMMAND, calculateDisarmedReversibleMotorsDshotValue(
+        mincommand + 1, REV_DEADBAND_LOW, REV_DEADBAND_HIGH, REV_NEUTRAL, mincommand, MAX_THROTTLE_VAL));
+}
+
+TEST(MixerWriteMotorsDisarmed, JustAboveMincommandIsNearlyFullReverse)
+{
+    const uint16_t actual = disarmedOutput(MOTOR_MINCOMMAND + 1, REV_NEUTRAL);
+    EXPECT_LE(actual, DSHOT_3D_DEADBAND_LOW);
+    EXPECT_GE(actual, DSHOT_3D_DEADBAND_LOW - 3);
+}
+
+TEST(MixerWriteMotorsDisarmed, NeutralOutsideDeadbandStops)
+{
+    for (const int16_t neutral : {(int16_t)1300, REV_DEADBAND_LOW, REV_DEADBAND_HIGH, (int16_t)1600}) {
+        EXPECT_EQ((uint16_t)DSHOT_DISARM_COMMAND, disarmedOutput(neutral, neutral)) << "neutral=" << neutral;
+        EXPECT_NE((uint16_t)DSHOT_DISARM_COMMAND, disarmedOutput(1200, neutral)) << "neutral=" << neutral;
+        EXPECT_NE((uint16_t)DSHOT_DISARM_COMMAND, disarmedOutput(1700, neutral)) << "neutral=" << neutral;
+    }
 }
 
 /* ==========================================================================
- * Degenerate-config guards inside calculateDisarmedReversibleMotorsDshotValue:
- * reachable via valid-looking CLI configuration (min_command/3d_deadband_low/
- * 3d_deadband_high/max_throttle are independently settable), these guards
- * prevent scaleRangef()'s denominator (srcMax - srcMin) from becoming zero
- * or negative. Calls the reproduction function directly with the degenerate
- * parameter combinations, exactly as the task spec requests.
+ * Degenerate configs: min_command/3d_deadband_low/3d_deadband_high/
+ * max_throttle are independently settable, so either scaling range can have
+ * zero or negative width. scaleRangef() must never be reached with one.
  * ========================================================================== */
 
 TEST(MixerWriteMotorsDisarmed, ForwardDegenerateConfigMaxThrottleAtDeadbandHighReturnsMaxThrottle)
@@ -441,28 +474,24 @@ TEST(MixerWriteMotorsDisarmed, ForwardDegenerateConfigMaxThrottleAtDeadbandHighR
     const int16_t motorValue = 2000; // >= deadbandHigh
 
     const uint16_t actual = calculateDisarmedReversibleMotorsDshotValue(
-        motorValue, REV_DEADBAND_LOW, deadbandHigh, MOTOR_MINCOMMAND, maxThrottle);
+        motorValue, REV_DEADBAND_LOW, deadbandHigh, REV_NEUTRAL, MOTOR_MINCOMMAND, maxThrottle);
 
     EXPECT_EQ((uint16_t)DSHOT_MAX_THROTTLE, actual)
         << "Degenerate config (deadband_high >= max_throttle) must not divide by a "
            "zero/negative-width range - it must clamp to DSHOT_MAX_THROTTLE instead.";
 }
 
-TEST(MixerWriteMotorsDisarmed, ReverseDegenerateConfigDeadbandLowAtMincommandReturnsMinThrottle)
+TEST(MixerWriteMotorsDisarmed, DegenerateConfigNoReverseRangeStops)
 {
-    // Degenerate config: deadband_low <= mincommand (here, equal), so the
-    // reverse-scaling source range [mincommand, deadbandLow] has zero width.
-    // Must clamp to DSHOT_MIN_THROTTLE instead of dividing by zero.
-    const int16_t deadbandLow = 1000;
-    const int16_t mincommand = 1000;
-    const int16_t motorValue = 1000; // <= deadbandLow
+    for (const int16_t mincommand : {REV_DEADBAND_LOW, (int16_t)(REV_DEADBAND_LOW + 20)}) {
+        for (const int16_t motorValue : {(int16_t)1000, REV_DEADBAND_LOW, mincommand, (int16_t)(mincommand + 1)}) {
+            const uint16_t actual = calculateDisarmedReversibleMotorsDshotValue(
+                motorValue, REV_DEADBAND_LOW, REV_DEADBAND_HIGH, REV_NEUTRAL, mincommand, MAX_THROTTLE_VAL);
 
-    const uint16_t actual = calculateDisarmedReversibleMotorsDshotValue(
-        motorValue, deadbandLow, REV_DEADBAND_HIGH, mincommand, MAX_THROTTLE_VAL);
-
-    EXPECT_EQ((uint16_t)DSHOT_MIN_THROTTLE, actual)
-        << "Degenerate config (deadband_low <= mincommand) must not divide by a "
-           "zero/negative-width range - it must clamp to DSHOT_MIN_THROTTLE instead.";
+            EXPECT_EQ((uint16_t)DSHOT_DISARM_COMMAND, actual)
+                << "mincommand=" << mincommand << " motor=" << motorValue;
+        }
+    }
 }
 
 /* ==========================================================================
@@ -491,6 +520,7 @@ TEST(MixerWriteMotorsArmedRegression, ForwardPathUnaffected)
         MAX_THROTTLE_VAL,
         REV_DEADBAND_LOW,
         REV_DEADBAND_HIGH,
+        REV_NEUTRAL,
         MOTOR_MINCOMMAND,
         MAX_THROTTLE_VAL);
 
@@ -515,6 +545,7 @@ TEST(MixerWriteMotorsArmedRegression, BackwardPathUnaffected)
         THROTTLE_DEADBAND_LOW,
         REV_DEADBAND_LOW,
         REV_DEADBAND_HIGH,
+        REV_NEUTRAL,
         MOTOR_MINCOMMAND,
         MAX_THROTTLE_VAL);
 
@@ -721,6 +752,7 @@ TEST(SourceSync, WriteMotorsReversibleDshotBranchMatchesLiveSource)
         "motor[i], "
         "reversibleMotorsConfig()->deadband_low, "
         "reversibleMotorsConfig()->deadband_high, "
+        "reversibleMotorsConfig()->neutral, "
         "motorConfig()->mincommand, "
         "getMaxThrottle() "
         "); "

@@ -382,6 +382,7 @@ void FAST_CODE writeMotors(void)
                         motor[i],
                         reversibleMotorsConfig()->deadband_low,
                         reversibleMotorsConfig()->deadband_high,
+                        reversibleMotorsConfig()->neutral,
                         motorConfig()->mincommand,
                         getMaxThrottle()
                     );

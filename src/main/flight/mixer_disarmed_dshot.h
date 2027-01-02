@@ -23,5 +23,6 @@ uint16_t calculateDisarmedReversibleMotorsDshotValue(
     int16_t motorValue,
     int16_t deadbandLow,
     int16_t deadbandHigh,
+    int16_t neutral,
     int16_t mincommand,
     int16_t maxThrottle);
