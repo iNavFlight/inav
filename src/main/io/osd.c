@@ -227,7 +227,7 @@ typedef struct osdMapData_s {
 
 static osdMapData_t osdMapData;
 
-static displayPort_t *osdDisplayPort;
+STATIC_UNIT_TESTED displayPort_t *osdDisplayPort;
 static bool osdDisplayIsReady = false;
 #if defined(USE_CANVAS)
 static displayCanvas_t osdCanvas;
@@ -6579,11 +6579,21 @@ textAttributes_t osdGetSystemMessage(char *buff, size_t buff_size, bool isCenter
     return elemAttr;
 }
 
-void osdDrawCustomItem(uint8_t item){
+void osdDrawCustomItem(uint8_t item)
+{
+    if (!osdDisplayPort) {
+        return;
+    }
+
     osdDrawSingleElement(item);
 }
 
-void osdEraseCustomItem(uint8_t item){
+void osdEraseCustomItem(uint8_t item)
+{
+    if (!osdDisplayPort) {
+        return;
+    }
+
     uint8_t customElementIndex = 0;
 
     uint16_t pos = osdLayoutsConfig()->item_pos[currentLayout][item];
