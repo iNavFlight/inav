@@ -42,6 +42,10 @@ set_property(SOURCE compass_orientation_unittest.cc PROPERTY depends
     "common/maths.c" "sensors/compass_orientation.c")
 set_property(SOURCE compass_orientation_unittest.cc PROPERTY definitions USE_MAG USE_MAG_CALIBRATION_ORIENTATION)
 
+set_property(SOURCE compass_refused_start_unittest.cc PROPERTY depends
+    "sensors/compass.c" "common/maths.c" "common/calibration.c" "sensors/compass_orientation.c")
+set_property(SOURCE compass_refused_start_unittest.cc PROPERTY definitions USE_MAG_CALIBRATION_ORIENTATION)
+
 set_property(SOURCE failsafe_gps_fix_estimation_unittest.cc PROPERTY depends
     "flight/failsafe.c")
 set_property(SOURCE failsafe_gps_fix_estimation_unittest.cc PROPERTY definitions USE_GPS_FIX_ESTIMATION)
