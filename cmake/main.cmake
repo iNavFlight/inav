@@ -33,6 +33,16 @@ else()
     )
 endif()
 
+# Warnings re-checked by the LTO link step. -Wstrict-prototypes is C-only and
+# not accepted by lto1.
+set(MAIN_LINK_WARNING_OPTIONS
+    -Wall
+    -Wextra
+    -Wunsafe-loop-optimizations
+    -Wdouble-promotion
+    -Werror=switch
+)
+
 macro(main_sources var) # list-var src-1...src-n
     set(${var} ${ARGN})
     list(TRANSFORM ${var} PREPEND "${MAIN_SRC_DIR}/")

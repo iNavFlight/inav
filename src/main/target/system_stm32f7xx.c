@@ -91,6 +91,7 @@
 
 #define PLL_M     8
 #define PLL_P     RCC_PLLP_DIV2 /* 2 */
+#define PLL_R     2   // reset value, PLLR output (DSI) unused
 
 #define PLL_SAIN  384
 #define PLL_SAIQ  7
@@ -179,6 +180,9 @@
       RCC_OscInitStruct.PLL.PLLN = PLL_N;
       RCC_OscInitStruct.PLL.PLLP = PLL_P;
       RCC_OscInitStruct.PLL.PLLQ = PLL_Q;
+#if defined(RCC_PLLCFGR_PLLR)
+      RCC_OscInitStruct.PLL.PLLR = PLL_R;
+#endif
 
       ret = HAL_RCC_OscConfig(&RCC_OscInitStruct);
       if (ret != HAL_OK)

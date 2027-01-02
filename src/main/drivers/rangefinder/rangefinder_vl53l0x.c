@@ -256,7 +256,7 @@ static measurementSteps_e measSteps = MEASUREMENT_START;
 
 static uint8_t readReg(busDevice_t * busDev, uint8_t reg)
 {
-    uint8_t byte;
+    uint8_t byte = 0;
     isResponding = busRead(busDev, reg, &byte);
     return byte;
 }

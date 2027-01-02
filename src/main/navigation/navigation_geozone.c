@@ -509,7 +509,7 @@ static bool calcLinePolygonIntersection(fpVector3_t *intersect, const fpVector3_
 
 	fpVector3_t tmp;	
 	if (calcIntersectionLinePlane(&tmp, &dir, pos2, &normale, &p1)) {
-		if (isPointInPloygon((fpVector2_t*)&tmp, vertices, verticesNum)) {
+		if (isPointInPloygon(&tmp.xy, vertices, verticesNum)) {
 			memcpy(intersect, &tmp, sizeof(fpVector3_t));
 			return true;
 		}
@@ -591,11 +591,11 @@ static bool calcLineCylinderIntersection(fpVector3_t* intersection, float* dista
 	fpVector3_t intersect;
 
 	fpVector2_t i1, i2;
-	if (!calcLineCircleIntersection(&i1, &i2, (fpVector2_t*)startPos, (fpVector2_t*)endPos, (fpVector2_t*)circleCenter, radius)) {
+	if (!calcLineCircleIntersection(&i1, &i2, &startPos->xy, &endPos->xy, &circleCenter->xy, radius)) {
 		return false;
 	}
 
-	if (calculateDistance2((fpVector2_t*)startPos, &i1) < calculateDistance2((fpVector2_t*)startPos, &i2)) {
+	if (calculateDistance2(&startPos->xy, &i1) < calculateDistance2(&startPos->xy, &i2)) {
 		intersect.x = i1.x;
 		intersect.y = i1.y;
 	} else {
@@ -603,8 +603,8 @@ static bool calcLineCylinderIntersection(fpVector3_t* intersection, float* dista
 		intersect.y = i2.y;
 	}
 
-	float dist1 = calculateDistance2((fpVector2_t*)endPos, (fpVector2_t*)&intersect);
-	float dist2 = calculateDistance2((fpVector2_t*)startPos, (fpVector2_t*)endPos);
+	float dist1 = calculateDistance2(&endPos->xy, &intersect.xy);
+	float dist2 = calculateDistance2(&startPos->xy, &endPos->xy);
 	fpVector2_t p4, p5, p6, p7;
 	p4.x = 0;
 	p4.y = endPos->z;
@@ -633,7 +633,7 @@ static bool calcLineCylinderIntersection(fpVector3_t* intersection, float* dista
 		fpVector3_t normal = calcPlaneNormalFromPoints(circleCenter, &p1, &p2);
 
 		if (calcIntersectionLinePlane(&intersectCap, &dir, endPos, &normal, circleCenter)
-			&& isPointInCircle((fpVector2_t*)&intersectCap, (fpVector2_t*)circleCenter, radius)
+			&& isPointInCircle(&intersectCap.xy, &circleCenter->xy, radius)
 			&& isInFront(startPos, &intersectCap, endPos)) {
 			float distanceCap = calculateDistance3(startPos, &intersectCap);
 			if (distanceCap < distToIntersection) {
@@ -651,7 +651,7 @@ static bool calcLineCylinderIntersection(fpVector3_t* intersection, float* dista
 		fpVector3_t normal = calcPlaneNormalFromPoints(&p3, &p1, &p2);
 
 		if (calcIntersectionLinePlane(&intersectCap, &dir, startPos, &normal, &p3)
-			&& isPointInCircle((fpVector2_t*)&intersectCap, (fpVector2_t*)circleCenter, radius)
+			&& isPointInCircle(&intersectCap.xy, &circleCenter->xy, radius)
 			&& isInFront(startPos, &intersectCap, endPos)) {
 			float distanceCap = calculateDistance3(startPos, &intersectCap);
 			if (distanceCap < distToIntersection) {
@@ -745,7 +745,7 @@ static bool isPointOnBorder(geoZoneRuntimeConfig_t *zone, const fpVector3_t *pos
     bool isOnBorder = false;
     for (uint8_t i = 0; i < zone->config.vertexCount; i++) {
         current = &zone->verticesLocal[i];
-        if (isPointOnLine2(prev, current, (fpVector2_t*)pos)) {
+        if (isPointOnLine2(prev, current, &pos->xy)) {
             isOnBorder = true;
             break;
         }
@@ -772,9 +772,9 @@ static bool isInGeozone(geoZoneRuntimeConfig_t *zone, const fpVector3_t *pos, bo
 
     bool isIn2D = false;
     if (zone->config.shape == GEOZONE_SHAPE_POLYGON) {
-        isIn2D = isPointInPloygon((fpVector2_t*)pos, zone->verticesLocal, zone->config.vertexCount) || isPointOnBorder(zone, pos);
+        isIn2D = isPointInPloygon(&pos->xy, zone->verticesLocal, zone->config.vertexCount) || isPointOnBorder(zone, pos);
     } else { // cylindric
-        isIn2D = isPointInCircle((fpVector2_t*)pos, &zone->verticesLocal[0], zone->radius);
+        isIn2D = isPointInCircle(&pos->xy, &zone->verticesLocal[0], zone->radius);
     }
 
     if (isIn2D && !ignoreAltitude) {
@@ -1023,7 +1023,7 @@ static int32_t calcBounceCourseForZone(geoZoneRuntimeConfig_t *zone, fpVector3_t
         fpVector2_t *p2;
         for (uint8_t i = 0; i < zone->config.vertexCount; i++) {
             p2 = &zone->verticesLocal[i];
-            if (calcLineLineIntersection(&intersect, p1, p2, (fpVector2_t*)&navGetCurrentActualPositionAndVelocity()->pos, (fpVector2_t*)prevPoint, true)) {
+            if (calcLineLineIntersection(&intersect, p1, p2, &navGetCurrentActualPositionAndVelocity()->pos.xy, &prevPoint->xy, true)) {
                 found = true;
                 break;
             }
@@ -1033,9 +1033,9 @@ static int32_t calcBounceCourseForZone(geoZoneRuntimeConfig_t *zone, fpVector3_t
         if (!found) {
             return -1;
         } 
-        course = calcBouceCoursePolygon(DECIDEGREES_TO_CENTIDEGREES(gpsSol.groundCourse), (fpVector2_t*)&navGetCurrentActualPositionAndVelocity()->pos, &intersect, p1, p2);
+        course = calcBouceCoursePolygon(DECIDEGREES_TO_CENTIDEGREES(gpsSol.groundCourse), &navGetCurrentActualPositionAndVelocity()->pos.xy, &intersect, p1, p2);
     } else if (zone->config.shape == GEOZONE_SHAPE_CIRCULAR) {
-        course = calcBouceCourseCircle(DECIDEGREES_TO_CENTIDEGREES(gpsSol.groundCourse), (fpVector2_t*)&navGetCurrentActualPositionAndVelocity()->pos, (fpVector2_t*)intersection, &zone->verticesLocal[0]);
+        course = calcBouceCourseCircle(DECIDEGREES_TO_CENTIDEGREES(gpsSol.groundCourse), &navGetCurrentActualPositionAndVelocity()->pos.xy, &intersection->xy, &zone->verticesLocal[0]);
     }
     return course;
 }
@@ -1182,8 +1182,8 @@ static int8_t calcRthCourse(fpVector3_t* waypoints, const fpVector3_t* point, fp
                         uint8_t sectionCount = (uint8_t)(dist / MAX_DISTANCE_FLY_OVER_POINTS);
                         float dist = MAX_DISTANCE_FLY_OVER_POINTS;
                         for (uint8_t k = 0; k < sectionCount; k++) {
-                            fpVector3_t flyOverPoint;
-                            calcPointOnLine((fpVector2_t*)&flyOverPoint, prev, current, dist);
+                            fpVector2_t flyOverPoint;
+                            calcPointOnLine(&flyOverPoint, prev, current, dist);
                             fpVector3_t maxFo = { .x = flyOverPoint.x, .y = flyOverPoint.y, .z = zMax };
                             if (checkPathPointOrSetAlt(&maxFo)) {
                                 if (!initPathPoint(pathPoints, maxFo, &pathPointCount)) {
@@ -1222,7 +1222,7 @@ static int8_t calcRthCourse(fpVector3_t* waypoints, const fpVector3_t* point, fp
             
             float currentDist = FLT_MAX;
             if (isPointDirectReachable(&current->point, &pathPoints[i].point)) {
-                float dist2D = calculateDistance2((fpVector2_t*)&current->point, (fpVector2_t*)&pathPoints[i].point);
+                float dist2D = calculateDistance2(&current->point.xy, &pathPoints[i].point.xy);
                 float distAlt = ABS(current->point.z - pathPoints[i].point.z);
                 currentDist = current->distance + dist2D + 2 * distAlt;
             }
@@ -1405,8 +1405,8 @@ static void updateZoneInfos(void)
             fpVector2_t* current = NULL;
             for (uint8_t j = 0; j < activeGeoZones[i].config.vertexCount; j++) {         
                 current = &activeGeoZones[i].verticesLocal[j];
-                fpVector2_t pos = calcNearestPointOnLine(prev, current, (fpVector2_t*)&navGetCurrentActualPositionAndVelocity()->pos);
-                float dist = calculateDistance2((fpVector2_t*)&navGetCurrentActualPositionAndVelocity()->pos, &pos);
+                fpVector2_t pos = calcNearestPointOnLine(prev, current, &navGetCurrentActualPositionAndVelocity()->pos.xy);
+                float dist = calculateDistance2(&navGetCurrentActualPositionAndVelocity()->pos.xy, &pos);
                 if (dist < nearestDistanceToBorder) {
                     nearestDistanceToBorder = dist;
                     nearestBorderPoint.x = pos.x;
@@ -1419,12 +1419,13 @@ static void updateZoneInfos(void)
                 prev = current;
             }
         } else if (activeGeoZones[i].config.shape == GEOZONE_SHAPE_CIRCULAR) {
-            float dist = fabsf(calculateDistance2((fpVector2_t*)&navGetCurrentActualPositionAndVelocity()->pos, &activeGeoZones[i].verticesLocal[0]) - activeGeoZones[i].radius);
+            float dist = fabsf(calculateDistance2(&navGetCurrentActualPositionAndVelocity()->pos.xy, &activeGeoZones[i].verticesLocal[0]) - activeGeoZones[i].radius);
             if (dist < nearestDistanceToBorder) {
                 nearestDistanceToBorder = dist;
-                int32_t directionToBorder = calculateBearingToDestination((fpVector3_t*)&activeGeoZones[i].verticesLocal[0]);
+                const fpVector3_t center = { .x = activeGeoZones[i].verticesLocal[0].x, .y = activeGeoZones[i].verticesLocal[0].y, .z = 0 };
+                int32_t directionToBorder = calculateBearingToDestination(&center);
 
-                if (isPointInCircle((fpVector2_t*)&navGetCurrentActualPositionAndVelocity()->pos, &activeGeoZones[i].verticesLocal[0], activeGeoZones[i].radius)) {
+                if (isPointInCircle(&navGetCurrentActualPositionAndVelocity()->pos.xy, &activeGeoZones[i].verticesLocal[0], activeGeoZones[i].radius)) {
                     directionToBorder = wrap_36000(directionToBorder + 18000);
                 }
                 geozone.directionToNearestZone = directionToBorder;
@@ -1546,13 +1547,13 @@ void performeFenceAction(geoZoneRuntimeConfig_t *zone, fpVector3_t *intersection
                 fpVector3_t refPoint;
                 int32_t course = calcBounceCourseForZone(zone, &prevPoint, intersection);
                 calculateFarAwayTarget(&refPoint, course, geoZoneConfig()->fenceDetectionDistance * 2);
-                if (isPointRightFromLine((fpVector2_t*)&navGetCurrentActualPositionAndVelocity()->pos, (fpVector2_t*)&prevPoint, (fpVector2_t*)&refPoint)) {
+                if (isPointRightFromLine(&navGetCurrentActualPositionAndVelocity()->pos.xy, &prevPoint.xy, &refPoint.xy)) {
                     geozone.loiterDir = 1; // Right
                 } else {
                     geozone.loiterDir = -1; // Left
                 }
             } else if (zone->config.shape == GEOZONE_SHAPE_CIRCULAR) {
-                if (isPointRightFromLine((fpVector2_t*)&navGetCurrentActualPositionAndVelocity()->pos, (fpVector2_t*)&prevPoint, &zone->verticesLocal[0])) {
+                if (isPointRightFromLine(&navGetCurrentActualPositionAndVelocity()->pos.xy, &prevPoint.xy, &zone->verticesLocal[0])) {
                     geozone.loiterDir = -1; // Left
                 } else {
                     geozone.loiterDir = 1; // Right
@@ -1714,7 +1715,7 @@ static void geoZoneInit(void)
 
         geoZoneRuntimeConfig_t *zone = &activeGeoZones[activeGeoZonesCount];
         zone->config = safeHomeGeozoneConfig;
-        zone->verticesLocal = (fpVector2_t*)&posControl.safehomeState.nearestSafeHome;
+        zone->verticesLocal = &posControl.safehomeState.nearestSafeHome.xy;
         zone->radius = navConfig()->general.safehome_max_distance;
         zone->isInfZone = true;
         zone->enable = true;

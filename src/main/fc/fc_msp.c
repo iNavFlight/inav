@@ -2349,8 +2349,7 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
         break;
 
     case MSP_SET_ADJUSTMENT_RANGE:
-        sbufReadU8Safe(&tmp_u8, src);
-        if ((dataSize >= 7) && (tmp_u8 < MAX_ADJUSTMENT_RANGE_COUNT)) {
+        if ((dataSize >= 7) && sbufReadU8Safe(&tmp_u8, src) && (tmp_u8 < MAX_ADJUSTMENT_RANGE_COUNT)) {
             adjustmentRange_t *adjRange = adjustmentRangesMutable(tmp_u8);
             tmp_u8 = sbufReadU8(src);
             if (tmp_u8 < MAX_SIMULTANEOUS_ADJUSTMENT_COUNT) {
@@ -2645,8 +2644,7 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
         break;
 
     case MSP_SET_SERVO_MIX_RULE:
-        sbufReadU8Safe(&tmp_u8, src);
-        if ((dataSize >= 9) && (tmp_u8 < MAX_SERVO_RULES)) {
+        if ((dataSize >= 9) && sbufReadU8Safe(&tmp_u8, src) && (tmp_u8 < MAX_SERVO_RULES)) {
             const uint8_t targetChannel = sbufReadU8(src);
             const uint8_t inputSource = sbufReadU8(src);
             if (targetChannel >= MAX_SUPPORTED_SERVOS || !servoMixerInputSupported(inputSource)) {
@@ -2664,8 +2662,7 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
         break;
 
     case MSP2_INAV_SET_SERVO_MIXER:
-        sbufReadU8Safe(&tmp_u8, src);
-        if ((dataSize >= 7) && (tmp_u8 < MAX_SERVO_RULES)) {
+        if ((dataSize >= 7) && sbufReadU8Safe(&tmp_u8, src) && (tmp_u8 < MAX_SERVO_RULES)) {
             const uint8_t targetChannel = sbufReadU8(src);
             const uint8_t inputSource = sbufReadU8(src);
             if (targetChannel >= MAX_SUPPORTED_SERVOS || !servoMixerInputSupported(inputSource)) {
@@ -2686,8 +2683,7 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
         break;
 #ifdef USE_PROGRAMMING_FRAMEWORK
     case MSP2_INAV_SET_LOGIC_CONDITIONS:
-        sbufReadU8Safe(&tmp_u8, src);
-        if ((dataSize >= 15) && (tmp_u8 < MAX_LOGIC_CONDITIONS)) {
+        if ((dataSize >= 15) && sbufReadU8Safe(&tmp_u8, src) && (tmp_u8 < MAX_LOGIC_CONDITIONS)) {
             logicConditionsMutable(tmp_u8)->enabled = sbufReadU8(src);
             logicConditionsMutable(tmp_u8)->activatorId = sbufReadU8(src);
             logicConditionsMutable(tmp_u8)->operation = sbufReadU8(src);
@@ -2701,8 +2697,7 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
         break;
 
     case MSP2_INAV_SET_PROGRAMMING_PID:
-        sbufReadU8Safe(&tmp_u8, src);
-        if ((dataSize >= 20) && (tmp_u8 < MAX_PROGRAMMING_PID_COUNT)) {
+        if ((dataSize >= 20) && sbufReadU8Safe(&tmp_u8, src) && (tmp_u8 < MAX_PROGRAMMING_PID_COUNT)) {
             programmingPidsMutable(tmp_u8)->enabled = sbufReadU8(src);
             programmingPidsMutable(tmp_u8)->setpoint.type = sbufReadU8(src);
             programmingPidsMutable(tmp_u8)->setpoint.value = sbufReadU32(src);
@@ -2873,8 +2868,7 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
         break;
 #endif
     case MSP2_COMMON_SET_MOTOR_MIXER:
-        sbufReadU8Safe(&tmp_u8, src);
-        if ((dataSize >= 9) && (tmp_u8 < MAX_SUPPORTED_MOTORS)) {
+        if ((dataSize >= 9) && sbufReadU8Safe(&tmp_u8, src) && (tmp_u8 < MAX_SUPPORTED_MOTORS)) {
             primaryMotorMixerMutable(tmp_u8)->throttle = constrainf(sbufReadU16(src) / 1000.0f, 0.0f, 4.0f) - 2.0f;
             primaryMotorMixerMutable(tmp_u8)->roll = constrainf(sbufReadU16(src) / 1000.0f, 0.0f, 4.0f) - 2.0f;
             primaryMotorMixerMutable(tmp_u8)->pitch = constrainf(sbufReadU16(src) / 1000.0f, 0.0f, 4.0f) - 2.0f;
@@ -3210,7 +3204,9 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
 
 #ifdef USE_OSD
     case MSP_SET_OSD_CONFIG:
-        sbufReadU8Safe(&tmp_u8, src);
+        if (!sbufReadU8Safe(&tmp_u8, src)) {
+            return MSP_RESULT_ERROR;
+        }
         // set all the other settings
         if ((int8_t)tmp_u8 == -1) {
             if (dataSize >= 10) {
@@ -3241,8 +3237,7 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
 
     case MSP2_INAV_OSD_UPDATE_POSITION: {
         if (dataSize >= 3) {
-            uint8_t item;
-            sbufReadU8Safe(&item, src);
+            const uint8_t item = sbufReadU8(src);
             if (item >= OSD_ITEM_COUNT) {
                 return MSP_RESULT_ERROR;
             }
@@ -3607,8 +3602,7 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
         break;
 
     case MSP_SET_RSSI_CONFIG:
-        sbufReadU8Safe(&tmp_u8, src);
-        if ((dataSize >= 1) && (tmp_u8 <= MAX_SUPPORTED_RC_CHANNEL_COUNT)) {
+        if ((dataSize >= 1) && sbufReadU8Safe(&tmp_u8, src) && (tmp_u8 <= MAX_SUPPORTED_RC_CHANNEL_COUNT)) {
             rxConfigMutable()->rssi_channel = tmp_u8;
             rxUpdateRSSISource();
         } else {
@@ -4143,8 +4137,7 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
 #endif
 #ifdef USE_PROGRAMMING_FRAMEWORK
     case MSP2_INAV_SET_CUSTOM_OSD_ELEMENTS:
-        sbufReadU8Safe(&tmp_u8, src);
-        if ((dataSize >= (OSD_CUSTOM_ELEMENT_TEXT_SIZE - 1) + (CUSTOM_ELEMENTS_PARTS * 3) + 4) && (tmp_u8 < MAX_CUSTOM_ELEMENTS)) {
+        if ((dataSize >= (OSD_CUSTOM_ELEMENT_TEXT_SIZE - 1) + (CUSTOM_ELEMENTS_PARTS * 3) + 4) && sbufReadU8Safe(&tmp_u8, src) && (tmp_u8 < MAX_CUSTOM_ELEMENTS)) {
             for (int i = 0; i < CUSTOM_ELEMENTS_PARTS; i++) {
                 uint8_t type = sbufReadU8(src);
                 if (type >= CUSTOM_ELEMENT_TYPE_END)

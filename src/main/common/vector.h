@@ -23,18 +23,21 @@
 #include "common/maths.h"
 
 typedef union {
-    float v[3];
-    struct {
-       float x,y,z;
-    };
-} fpVector3_t;
-
-typedef union {
     float v[2];
     struct {
        float x,y;
     };
 } fpVector2_t;
+
+// v[] must stay the first member: positional and { 0 } initializers
+// initialize only the first member of a union.
+typedef union {
+    float v[3];
+    struct {
+       float x,y,z;
+    };
+    fpVector2_t xy;     // x,y as a 2D vector; use &vec.xy instead of casting
+} fpVector3_t;
 
 typedef struct {
     float m[3][3];
