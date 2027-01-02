@@ -401,6 +401,8 @@ bool pidInitFilters(void)
         return false;
     }
 
+    assignFilterApplyFn(pidProfile()->dterm_lpf_type, pidProfile()->dterm_lpf_hz, &dTermLpfFilterApplyFn);
+
     for (int axis = 0; axis < 3; ++ axis) {
         initFilter(pidProfile()->dterm_lpf_type, &pidState[axis].dtermLpfState, pidProfile()->dterm_lpf_hz, refreshRate);
     }
@@ -506,6 +508,26 @@ float getTotalRateTarget(void)
 float getAxisIterm(uint8_t axis)
 {
     return pidState[axis].errorGyroIf;
+}
+
+// With the level loop on and the stick centred a big rate target is the loop's correction, not an input to hold I for
+static bool fwItermLockBigInput(flight_dynamics_index_t axis, float rateTarget, float maxRate)
+{
+    if (fabsf(rateTarget) <= maxRate * FW_ITERM_LOCK_BIG_STICK) {
+        return false;
+    }
+
+    if (axis != FD_YAW && (FLIGHT_MODE(ANGLE_MODE) || FLIGHT_MODE(HORIZON_MODE) || FLIGHT_MODE(ANGLEHOLD_MODE))
+        && !isFlightAxisAngleOverrideActive(axis) && !isFlightAxisRateOverrideActive(axis)) {
+#ifdef USE_PROGRAMMING_FRAMEWORK
+        const int16_t stick = getRcCommandOverride(rcCommand, axis);
+#else
+        const int16_t stick = rcCommand[axis];
+#endif
+        return ABS(stick) > 500 * FW_ITERM_LOCK_BIG_STICK;
+    }
+
+    return true;
 }
 
 #ifdef USE_AUTO_TRANSITION
@@ -1068,7 +1090,7 @@ static void applyAutoTransitionTargetItermLock(autoTransitionTargetPidState_t *p
     const float dampingFactor = attenuation(rateTarget, maxRate * targetPidProfile->fwItermLockRateLimit / 100.0f);
     const bool errorThresholdReached = fabsf(rateError) > maxRate * targetPidProfile->fwItermLockEngageThreshold / 100.0f;
 
-    if (fabsf(rateTarget) > maxRate * FW_ITERM_LOCK_BIG_STICK) {
+    if (fwItermLockBigInput(axis, rateTarget, maxRate)) {
         pidState->attenuation.targetOverThresholdTimeMs = pidLoopNowMs;
     }
 
@@ -1678,8 +1700,8 @@ static void iTermLockApply(pidState_t *pidState, const float rateTarget, const f
     //Check if error rate is above threshold. With default values, this is above 10% of max rate
     const bool errorThresholdReached = fabsf(rateError) > maxRate * pidProfile()->fwItermLockEngageThreshold / 100.0f;
 
-    //When abs of rate target is above 20% of max rate, we start tracking time
-    if (fabsf(rateTarget) > maxRate * FW_ITERM_LOCK_BIG_STICK) {
+    //When abs of rate target is above 20% of max rate, from the stick in the level modes, we start tracking time
+    if (fwItermLockBigInput(pidState->axis, rateTarget, maxRate)) {
         pidState->attenuation.targetOverThresholdTimeMs = pidLoopNowMs;
     }
 
@@ -1700,7 +1722,7 @@ static void iTermLockApply(pidState_t *pidState, const float rateTarget, const f
     pidState->attenuation.aD = dampingFactor;
 }
 
-static void NOINLINE pidApplyFixedWingRateController(pidState_t *pidState, float dT, float dT_inv)
+static RP2350_FAST_CODE void NOINLINE pidApplyFixedWingRateController(pidState_t *pidState, float dT, float dT_inv)
 {
     const float rateTarget = getFlightAxisRateOverride(pidState->axis, pidState->rateTarget);
 
@@ -1720,8 +1742,8 @@ static void NOINLINE pidApplyFixedWingRateController(pidState_t *pidState, float
     }
 
     // The lock holds the I-term at whatever it had when the stick went out. Built in a motion the pilot did not ask
-    // for, it can stand against the stick and eat the feed-forward that is left: then it fades while the stick is out.
-    // Only for the inputs the lock counts as big, so a small correction keeps the trim, and not on yaw, whose rate
+    // for, it can stand against the stick and eat the feed-forward that is left: then it fades. Only above the lock's
+    // 20 % of the maximum rate, stick or level loop, so a small correction keeps the trim, and not on yaw, whose rate
     // target in a banked turn is the turn's and its I-term the rudder trim
     if (pidState->axis != FD_YAW && pidState->errorGyroIf * rateTarget < 0.0f
         && fabsf(rateTarget) > currentControlProfile->stabilized.rates[pidState->axis] * 10.0f * FW_ITERM_LOCK_BIG_STICK) {
@@ -2278,7 +2300,8 @@ void pidInit(void)
         usedPidControllerType = pidProfile()->pidControllerType;
     }
 
-    assignFilterApplyFn(pidProfile()->dterm_lpf_type, pidProfile()->dterm_lpf_hz, &dTermLpfFilterApplyFn);
+    // Rebuild filter state for the active profile, it may have changed since boot
+    pidInitFilters();
 
     if (usedPidControllerType == PID_TYPE_PIFF) {
         pidControllerApplyFn = pidApplyFixedWingRateController;

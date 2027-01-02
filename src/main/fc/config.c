@@ -105,9 +105,9 @@ PG_RESET_TEMPLATE(featureConfig_t, featureConfig,
 
 // Keep PG version split because USE_AUTO_TRANSITION changes the stored layout only on >512 KB targets.
 #ifdef USE_AUTO_TRANSITION
-PG_REGISTER_WITH_RESET_TEMPLATE(systemConfig_t, systemConfig, PG_SYSTEM_CONFIG, 12);
+PG_REGISTER_WITH_RESET_TEMPLATE(systemConfig_t, systemConfig, PG_SYSTEM_CONFIG, 13);
 #else
-PG_REGISTER_WITH_RESET_TEMPLATE(systemConfig_t, systemConfig, PG_SYSTEM_CONFIG, 8);
+PG_REGISTER_WITH_RESET_TEMPLATE(systemConfig_t, systemConfig, PG_SYSTEM_CONFIG, 9);
 #endif
 
 PG_RESET_TEMPLATE(systemConfig_t, systemConfig,
@@ -131,7 +131,10 @@ PG_RESET_TEMPLATE(systemConfig_t, systemConfig,
     .vtolMcThrReservePercent = SETTING_VTOL_MC_THR_RESERVE_PERCENT_DEFAULT,
 #endif
     .craftName = SETTING_NAME_DEFAULT,
-    .pilotName = SETTING_NAME_DEFAULT
+    .pilotName = SETTING_NAME_DEFAULT,
+#ifdef USE_CPU_OVERCLOCK
+    .cpuOverclock = CPU_OVERCLOCK_DEFAULT,
+#endif
 );
 
 #ifdef USE_I2C
@@ -158,10 +161,6 @@ PG_RESET_TEMPLATE(adcChannelConfig_t, adcChannelConfig,
         [ADC_AIRSPEED]  = AIRSPEED_ADC_CHANNEL,
     }
 );
-
-#define SAVESTATE_NONE 0
-#define SAVESTATE_SAVEONLY 1
-#define SAVESTATE_SAVEANDNOTIFY 2
 
 static uint8_t saveState = SAVESTATE_NONE;
 
@@ -310,7 +309,7 @@ void validateAndFixConfig(void)
     }
 #endif
 
-    if (settingsValidate(NULL)) {
+    if (settingsValidate(NULL) && servoMixerRulesValid()) {
         DISABLE_ARMING_FLAG(ARMING_DISABLED_INVALID_SETTING);
     } else {
         ENABLE_ARMING_FLAG(ARMING_DISABLED_INVALID_SETTING);
@@ -441,9 +440,6 @@ void ensureEEPROMContainsValidData(void)
  */
 void saveConfigAndNotify(void)
 {
-#ifdef USE_OSD
-    osdStartedSaveProcess();
-#endif
     saveState = SAVESTATE_SAVEANDNOTIFY;
 }
 
@@ -463,13 +459,12 @@ void processDelayedSave(void)
 {
     if (saveState == SAVESTATE_SAVEANDNOTIFY) {
         processSaveConfigAndNotify();
-        saveState = SAVESTATE_NONE;
     } else if (saveState == SAVESTATE_SAVEONLY) {
         suspendRxSignal();
         writeEEPROM();
         resumeRxSignal();
-        saveState = SAVESTATE_NONE;
     }
+    saveState = SAVESTATE_NONE;
 }
 
 uint8_t getConfigProfile(void)

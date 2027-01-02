@@ -45,7 +45,8 @@ typedef enum {
     GYRO_LSM6DXX,
     GYRO_ICM45686,
     GYRO_ICM40609D,
-    GYRO_FAKE
+    GYRO_FAKE,
+    GYRO_ICM56686
 } gyroSensor_e;
 
 typedef enum {

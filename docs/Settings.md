@@ -92,6 +92,7 @@ Selection of acc hardware. See Wiki Sensor auto detect and hardware failure dete
 | ICM45686 |  |
 | ICM40609D |  |
 | FAKE |  |
+| ICM56686 |  |
 
 ---
 
@@ -645,6 +646,19 @@ Blackbox logging rate numerator. Use num/denom settings to decide if a frame sho
 
 ---
 
+### cpu_overclock
+
+Runs the RP2350 above its rated 150 MHz: 192MHZ with the core voltage raised from 1.10 V to 1.15 V, 240MHZ with 1.20 V. This is outside the manufacturer's specification, a chip that does not hold it can freeze or miscompute in flight. If the boot self-test fails, the board starts at 150 MHz and `status` reports it. Defaults to OFF unless the target sets its own default (CPU_OVERCLOCK_DEFAULT). Requires a reboot.
+
+| Allowed Values |  |
+| --- | --- |
+| OFF |  |
+| 192MHZ |  |
+| 240MHZ |  |
+| _target default_ | Default |
+
+---
+
 ### crsf_use_legacy_baro_packet
 
 CRSF telemetry: If `ON`, send altitude about start point in GPS telemetry packet. If `OFF`, GPS has ASL altitude, altitude about start point in separate packet. Default: 'OFF'
@@ -968,13 +982,13 @@ Dterm low pass filter cutoff frequency. Default setting is very conservative and
 
 ### dterm_lpf_type
 
-Defines the type of stage 1 D-term LPF filter. Possible values: `PT1`, `BIQUAD`, `PT2`, `PT3`.
+Defines the type of stage 1 D-term LPF filter. Possible values: `PT1`, `BIQUAD`, `PT2`, `PT3`, `LULU`.
 
 | Allowed Values |  |
 | --- | --- |
 | PT1 |  |
-| BIQUAD |  |
-| PT2 | Default |
+| BIQUAD | Default |
+| PT2 |  |
 | PT3 |  |
 | LULU |  |
 
@@ -3966,7 +3980,7 @@ P gain of auto speed PID controller.
 
 ### nav_fw_bank_angle
 
-Maximum sustained roll angle when turning in GPS assisted modes: the target bank that turn and loiter radii are planned for. Corrections may exceed it temporarily; the absolute ceiling remains max_angle_inclination_rll
+Maximum sustained roll angle when turning in GPS assisted modes: the target bank that turn and loiter radii are planned for. Wind corrections on turn arcs and the loiter circle may exceed it by a fixed reserve of 40 % more lateral acceleration (e.g. 35° -> about 44°), never above max_angle_inclination_rll
 
 | Default | Min | Max |
 | --- | --- | --- |
