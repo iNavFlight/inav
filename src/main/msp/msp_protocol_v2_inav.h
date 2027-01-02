@@ -166,6 +166,8 @@
 #define MSP2_INAV_ESC_SRXL2_STATUS              0x2233
 #define MSP2_INAV_ESC_SRXL2_CALIBRATE           0x2234
 
+#define MSP2_INAV_MAG_LEARN                     0x2235  //out message  in-flight compass offset learning: state of the current or last flight
+
 // MassZero Thermal Camera. Payload layouts are documented in msp/msp_mztc.h.
 #define MSP2_MZTC_CONFIG                        0x2240  //out message
 #define MSP2_MZTC_STATUS                        0x2241  //out message
