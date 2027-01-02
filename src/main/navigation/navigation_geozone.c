@@ -1594,10 +1594,12 @@ static void endFenceAction(void)
             break;
     }
 
+    // A position hold and an RTH fly no send to: they hand on the altitude the aircraft has
+    const bool sendToEnded = actionState != GEOZONE_ACTION_STATE_POSHOLD && actionState != GEOZONE_ACTION_STATE_RTH;
     actionState = GEOZONE_ACTION_STATE_NONE;
 
     if (IS_RC_MODE_ACTIVE(BOXNAVALTHOLD) || IS_RC_MODE_ACTIVE(BOXNAVCRUISE)){
-        setDesiredPosition(&posControl.sendTo.targetPos, 0, NAV_POS_UPDATE_Z);
+        setDesiredPosition(sendToEnded ? &posControl.sendTo.targetPos : &navGetCurrentActualPositionAndVelocity()->pos, 0, NAV_POS_UPDATE_Z);
     }
 
     abortSendTo();
