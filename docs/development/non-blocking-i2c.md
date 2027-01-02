@@ -157,6 +157,13 @@ Converted so far:
   now takes `up_delay` plus one 1 ms step instead of `2 * up_delay`, because
   the blocking cycle spent its second half idle. For the default
   oversampling that is about 24 ms per sample instead of 46 ms.
+* **BMP085 / BMP180**: command mode, two phases like the SPL06. `start_ut`
+  fires the temperature conversion, the two result bytes are read after
+  `ut_delay` (6 ms), then `start_up` fires the pressure conversion (OSS 3)
+  and the three result bytes are read after `up_delay` (27 ms). A sample takes
+  `ut_delay + up_delay` plus two 1 ms steps, about 35 ms instead of 33 ms.
+  Detection and the calibration PROM read stay blocking; a PROM read that is
+  not acknowledged fails the detection.
 
 The remaining barometer drivers are untouched and still block.
 
