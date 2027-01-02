@@ -87,6 +87,7 @@ typedef enum {
     DEBUG_ESC,
     DEBUG_FW_TURN,
     DEBUG_MAG,
+    DEBUG_VTOL_WEATHERVANE,
     DEBUG_COUNT // also update debugModeNames in cli.c
 } debugType_e;
 
