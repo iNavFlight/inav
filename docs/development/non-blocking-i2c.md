@@ -174,6 +174,19 @@ byte is read first; the six data bytes only when `DRDY` confirms a fresh
 sample, otherwise `read()` reports the miss as before. A sample costs three
 task runs about 1 ms apart, then the task sleeps for the rest of the period.
 
+AK8963 runs in single measurement mode, two transfers per sample: `ST1`, the
+data and `ST2` in one 8 byte read, then the `CNTL` write that triggers the
+next measurement. The trigger goes out whether `DRDY` was set or not, so a
+lost trigger or a power cycle of the sensor costs one missed sample instead
+of leaving the chip in power-down. A mode may only be set from power-down,
+so the trigger must not reach a chip that is still measuring. The
+measurement takes at most 9 ms: at the 10 or 40 Hz task rate it is done
+before the next sample, and the first sample comes after the 500 ms of
+`flashLedsAndBeep()` that follow the init. After a bus error the next
+sample waits a full period too. At
+400 kHz the read is about 250 µs on the bus and the write about 80 µs; a
+sample costs three task runs about 1 ms apart.
+
 ## Converting a driver
 
 1. Replace the bus access in the periodic measurement path with a static
