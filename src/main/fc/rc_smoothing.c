@@ -75,7 +75,7 @@ static int32_t applyRcUpdateFrequencyMedianFilter(int32_t newReading)
     return medianFilterReady ? quickMedianFilter9(filterSamples) : newReading;
 }
 
-void rcInterpolationApply(bool isRXDataNew, timeUs_t currentTimeUs)
+RP2350_FAST_CODE void rcInterpolationApply(bool isRXDataNew, timeUs_t currentTimeUs)
 {
     // Compute the RC update frequency
     static timeUs_t previousRcData;

@@ -48,6 +48,10 @@ set_property(SOURCE compass_refused_start_unittest.cc PROPERTY definitions USE_M
 set_property(SOURCE compass_ist8310_unittest.cc PROPERTY depends "drivers/compass/compass_ist8310.c")
 set_property(SOURCE compass_ist8310_unittest.cc PROPERTY definitions USE_MAG_IST8310)
 
+set_property(SOURCE failsafe_gps_fix_estimation_unittest.cc PROPERTY depends
+    "flight/failsafe.c")
+set_property(SOURCE failsafe_gps_fix_estimation_unittest.cc PROPERTY definitions USE_GPS_FIX_ESTIMATION)
+
 set_property(SOURCE filter_unittest.cc PROPERTY depends
     "common/filter.c" "common/lulu.c" "common/maths.c")
 
@@ -188,6 +192,12 @@ set_property(SOURCE canard_unittest.cc PROPERTY extra_includes
     "drivers/dronecan/libcanard"
     "../../lib/main/Dronecan/dsdlc_generated/include")
 set_property(SOURCE canard_unittest.cc PROPERTY definitions USE_DRONECAN CANARD_ENABLE_TAO_OPTION=0 CANARD_INTERNAL=)
+
+set_property(SOURCE osd_null_displayport_unittest.cc PROPERTY depends
+    "io/osd.c" "io/osd_utils.c" "common/maths.c" "common/filter.c" "common/lulu.c"
+    "common/typeconversion.c" "common/string_light.c" "common/printf.c" "common/olc.c")
+set_property(SOURCE osd_null_displayport_unittest.cc PROPERTY definitions
+    USE_OSD FC_VERSION_MAJOR=10 FC_VERSION_MINOR=0 FC_VERSION_PATCH_LEVEL=0)
 
 set_property(SOURCE osd_unittest.cc PROPERTY depends "io/osd_utils.c" "io/displayport_msp_osd.c" "common/typeconversion.c")
 set_property(SOURCE osd_unittest.cc PROPERTY definitions OSD_UNIT_TEST USE_MSP_DISPLAYPORT)
