@@ -864,7 +864,7 @@ bool checkCrsfTelemetryState(void)
  */
 void handleCrsfTelemetry(timeUs_t currentTimeUs)
 {
-    static uint32_t crsfLastCycleTime;
+    static timeUs_t crsfLastCycleTime;
 
     if (!crsfTelemetryEnabled) {
         return;
