@@ -3,8 +3,8 @@
 How a driver starts an I2C transfer without waiting for it, how the platform
 drivers carry it to the end, and what happens when it fails. This document
 covers the bus layer, the barometer and the compass, the first sensors
-converted to it. The other sensor layers (pitot, rangefinder) follow in
-later changes.
+converted to it, and the LM75 temperature sensor. The other sensor layers
+(pitot, rangefinder) follow in later changes.
 
 ## Why
 
@@ -173,6 +173,40 @@ Converted so far: QMC5883L and QMC5883P, two transfers per sample. The status
 byte is read first; the six data bytes only when `DRDY` confirms a fresh
 sample, otherwise `read()` reports the miss as before. A sample costs three
 task runs about 1 ms apart, then the task sleeps for the rest of the period.
+
+## LM75 temperature sensor (`drivers/temperature/lm75.c`, `sensors/temperature.c`)
+
+`temperatureDev_t` has two hooks: `readStart()` starts the two-byte read of
+the temperature register and returns `false` when the bus is busy, `read()`
+only parses the result. The bytes land in the bus device's scratchpad, so
+each of the up to eight chips has its own buffer; it is allocated at
+detection.
+
+The temperature task is a protothread at 100 Hz. For every LM75 slot it
+starts the read, leaves with `ptWait()` until `busIsBusy()` reports the
+transfer over and parses on that run, so a sensor costs two task runs instead
+of a blocked CPU for the length of the transfer; on the synchronous platforms
+the start call completes the transfer and the sensor is parsed on the same
+run. A start refused because another device holds the bus is retried on the
+following runs while no more than 20 ms have passed, which at the 10 ms task
+period means the run after 20 ms gives up without asking the bus again; after
+that, and after a failed transfer (NACK, bus error), the sensor is reported
+invalid for this round and keeps its last value. The 100 ms pause between two
+rounds is unchanged, a round itself is one task run longer for every LM75
+read.
+
+A slot can be reconfigured over MSP while its read waits. The task checks the
+slot again before every retry of a refused start and before it parses: when
+the slot no longer points at the chip being read, a transfer already on the
+bus is still waited for, its result is dropped and the slot is reported
+invalid for this round. The new configuration is read on the next round.
+
+The wait for the end of a transfer has no timeout of its own: `busIsBusy()`
+runs the stuck detection described above, which at one look per 10 ms clears
+a stuck transfer after about 100 ms.
+
+Detection stays blocking and needs an acknowledged read, since `read()` alone
+cannot tell whether a chip is there.
 
 ## Converting a driver
 

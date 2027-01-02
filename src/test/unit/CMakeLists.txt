@@ -80,6 +80,10 @@ set_property(SOURCE telemetry_hott_unittest.cc PROPERTY depends
 set_property(SOURCE telemetry_msp_shared_unittest.cc PROPERTY depends
     "telemetry/msp_shared.c" "common/streambuf.c")
 
+set_property(SOURCE temperature_lm75_unittest.cc PROPERTY depends
+    "sensors/temperature.c" "drivers/temperature/lm75.c")
+set_property(SOURCE temperature_lm75_unittest.cc PROPERTY definitions USE_I2C)
+
 set_property(SOURCE time_unittest.cc PROPERTY depends "drivers/time.c")
 
 set_property(SOURCE typeconversion_unittest.cc PROPERTY depends "common/typeconversion.c")
