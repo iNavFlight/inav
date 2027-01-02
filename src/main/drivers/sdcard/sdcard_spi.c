@@ -451,7 +451,7 @@ static sdcardOperationStatus_e sdcardSpi_endWriteBlocks(void)
  *
  * Returns true if the card is ready to accept commands.
  */
-static bool sdcardSpi_poll(void)
+RP2350_FAST_CODE static bool sdcardSpi_poll(void)
 {
     if (sdcard.dev == NULL) {
         return false;
