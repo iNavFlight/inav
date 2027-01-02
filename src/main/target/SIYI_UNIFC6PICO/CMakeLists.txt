@@ -1,0 +1,1 @@
+target_stm32h743xi(SIYI_UNIFC6PICO HSE_MHZ 16)

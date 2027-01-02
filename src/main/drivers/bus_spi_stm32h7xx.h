@@ -46,6 +46,8 @@
 #define SPI_PIN_AF_SPI1_PB4    GPIO_AF5_SPI1   // MISO
 #define SPI_PIN_AF_SPI1_PB5    GPIO_AF5_SPI1   // MOSI
 #define SPI_PIN_AF_SPI1_PD7    GPIO_AF5_SPI1   // MOSI
+#define SPI_PIN_AF_SPI1_PG9    GPIO_AF5_SPI1   // MISO
+#define SPI_PIN_AF_SPI1_PG11   GPIO_AF5_SPI1   // SCK
 
 /* SPI2 — all data pins use AF5 */
 #define SPI_PIN_AF_SPI2_PA9    GPIO_AF5_SPI2   // SCK
