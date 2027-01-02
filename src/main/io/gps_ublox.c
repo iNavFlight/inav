@@ -88,6 +88,23 @@ static const char * baudInitDataNMEA[GPS_BAUDRATE_COUNT] = {
 
 static ubx_nav_sig_info satelites[UBLOX_MAX_SIGNALS] = {};
 
+// From MON-VER, where a dual band receiver names itself (FWVER=SPGL1L5)
+static bool ubxDualBand = false;
+
+// Which GNSS keys the firmware has, read before the configuration is built from them
+static uint16_t ubxGnss10Keys;
+static bool ubxGnss10KeysRead = false;
+// MON-GNSS has answered since the constellations were configured
+static bool ubxGnssAnswered = false;
+// The selection the receiver was last configured with
+static uint8_t ubxGnssSent = 0;
+
+// From the MON-VER extensions (MOD=NEO-F10N), empty when not reported
+static char ubxModuleName[UBLOX_MODULE_NAME_LEN] = "";
+
+// SBAS, QZSS and NavIC, which the receiver lists in MON-VER but not in MON-GNSS
+static uint8_t ubxExtendedGnss = 0;
+
 // MON-RF noise value (noisePerMS) reported by UBX-MON-RF as U2 at payload offset 0x10
 static uint16_t monRfNoisePerMs = 0;
 static uint16_t monAgcCount = 0;
@@ -216,6 +233,22 @@ uint8_t gpsUbloxMaxGnss(void)
     return ubx_capabilities.capMaxGnss;
 }
 
+// The MON-GNSS masks as the receiver reports them: bit 0 GPS, 1 Glonass, 2 Beidou, 3 Galileo
+uint8_t gpsUbloxSupportedGnss(void)
+{
+    return ubx_capabilities.supported;
+}
+
+const char * gpsUbloxModuleName(void)
+{
+    return ubxModuleName;
+}
+
+uint8_t gpsUbloxExtendedGnss(void)
+{
+    return ubxExtendedGnss;
+}
+
 timeMs_t gpsUbloxCapLastUpdate(void)
 {
     return gpsState.lastCapaUpdMs;
@@ -272,6 +305,19 @@ static void pollGnssCapabilities(void)
     send_buffer.message.header.msg_class = CLASS_MON;
     send_buffer.message.header.msg_id = MSG_MON_GNSS;
     send_buffer.message.header.length = 0;
+    sendConfigMessageUBLOX();
+}
+
+static void pollGnss10Keys(void)
+{
+    const uint32_t key = UBLOX_CFG_SIGNAL_ALL;
+
+    send_buffer.message.header.msg_class = CLASS_CFG;
+    send_buffer.message.header.msg_id = MSG_CFG_VALGET;
+    send_buffer.message.header.length = 8;
+    // Version 0, the RAM layer, from the first item
+    memset(send_buffer.message.payload.bytes, 0, 4);
+    memcpy(send_buffer.message.payload.bytes + 4, &key, sizeof(key));
     sendConfigMessageUBLOX();
 }
 
@@ -356,6 +402,42 @@ static int configureGNSS_SBAS(ubx_gnss_element_t * gnss_block)
     return 1;
 }
 
+static uint8_t ubloxGnssSelected(void)
+{
+    uint8_t gnss = UBX_MON_GNSS_GPS_MASK;
+    if (gpsState.gpsConfig->ubloxUseGalileo) {
+        gnss |= UBX_MON_GNSS_GALILEO_MASK;
+    }
+    if (gpsState.gpsConfig->ubloxUseBeidou) {
+        gnss |= UBX_MON_GNSS_BEIDOU_MASK;
+    }
+    if (gpsState.gpsConfig->ubloxUseGlonass) {
+        gnss |= UBX_MON_GNSS_GLONASS_MASK;
+    }
+    return gnss;
+}
+
+// 0 until the receiver has answered for the present selection, or the old answer would pass for the new one
+uint8_t gpsUbloxEnabledGnss(void)
+{
+    return ubxGnssAnswered && ubxGnssSent == ubloxGnssSelected() ? ubx_capabilities.enabledGnss : 0;
+}
+
+// The constellations the receiver runs otherwise than the settings say, by its own last MON-GNSS answer
+uint8_t gpsUbloxGnssNotAsSet(void)
+{
+    const uint8_t enabled = gpsUbloxEnabledGnss();
+
+    return enabled ? (ubloxGnssSelected() ^ enabled) & ubx_capabilities.supported : 0;
+}
+
+// The selected constellations the receiver has. The count it reports is no limit: an M10 that says 3 runs all four
+static uint8_t ubloxGnssToEnable(void)
+{
+    // Until MON-GNSS answers, the selection goes out as it is
+    return ubx_capabilities.supported ? ubloxGnssSelected() & ubx_capabilities.supported : ubloxGnssSelected();
+}
+
 static int configureGNSS_GALILEO(ubx_gnss_element_t * gnss_block)
 {
     if (!gpsUbloxHasGalileo()) {
@@ -369,7 +451,7 @@ static int configureGNSS_GALILEO(ubx_gnss_element_t * gnss_block)
     // 0x10 = Galileo E5a // off by default
     // 0x20 = Galileo E5b // off by default
     gnss_block->sigCfgMask = 0x01;
-    if (gpsState.gpsConfig->ubloxUseGalileo) {
+    if (ubloxGnssToEnable() & UBX_MON_GNSS_GALILEO_MASK) {
         gnss_block->enabled = 1;
         gnss_block->resTrkCh = 4;
     } else {
@@ -393,7 +475,7 @@ static int configureGNSS_BEIDOU(ubx_gnss_element_t * gnss_block)
     // 0x10 = BeiDou B2I // off by default
     // 0x80 = BeiDou B2A // off by default
     gnss_block->sigCfgMask = 0x01;
-    if (gpsState.gpsConfig->ubloxUseBeidou) {
+    if (ubloxGnssToEnable() & UBX_MON_GNSS_BEIDOU_MASK) {
         gnss_block->enabled = 1;
         gnss_block->resTrkCh = 4;
     } else {
@@ -435,7 +517,7 @@ static int configureGNSS_GLONASS(ubx_gnss_element_t * gnss_block)
     // 0x01 = GLONASS L1
     // 0x10 = GLONASS L2 // off by default
     gnss_block->sigCfgMask = 0x01;
-    if (gpsState.gpsConfig->ubloxUseGlonass) {
+    if (ubloxGnssToEnable() & UBX_MON_GNSS_GLONASS_MASK) {
         gnss_block->enabled = 1;
         gnss_block->resTrkCh = 4;
     } else {
@@ -446,34 +528,45 @@ static int configureGNSS_GLONASS(ubx_gnss_element_t * gnss_block)
     return 1;
 }
 
-static void configureGNSS10(void)
+// Sent on its own: a receiver without NavIC rejects any message holding its keys
+static void configureNAVIC(void)
 {
-        ubx_config_data8_payload_t gnssConfigValues[] = {
-            // SBAS
-            {UBLOX_CFG_SIGNAL_SBAS_ENA, gpsState.gpsConfig->sbasMode == SBAS_NONE ? 0 : 1},
-            {UBLOX_CFG_SIGNAL_SBAS_L1CA_ENA, gpsState.gpsConfig->sbasMode == SBAS_NONE ? 0 : 1},
+    ubx_config_data8_payload_t navicValues[] = {
+        {UBLOX_CFG_NAVIC_ENA, gpsState.gpsConfig->ubloxUseNavic},
+        {UBLOX_CFG_NAVIC_L5_ENA, gpsState.gpsConfig->ubloxUseNavic}
+    };
 
-            // Galileo
-            {UBLOX_CFG_SIGNAL_GAL_ENA, gpsState.gpsConfig->ubloxUseGalileo},
-            {UBLOX_CFG_SIGNAL_GAL_E1_ENA, gpsState.gpsConfig->ubloxUseGalileo},
+    ubloxSendSetCfgBytes(navicValues, 2);
+}
 
-            // Beidou
-            // M10 can't use BDS_B1I and Glonass together. Instead, use BDS_B1C
-            {UBLOX_CFG_SIGNAL_BDS_ENA, gpsState.gpsConfig->ubloxUseBeidou},
-            {UBLOX_CFG_SIGNAL_BDS_B1_ENA, gpsState.gpsConfig->ubloxUseBeidou && ! gpsState.gpsConfig->ubloxUseGlonass},
-            {UBLOX_CFG_SIGNAL_BDS_B1C_ENA, gpsState.gpsConfig->ubloxUseBeidou && gpsState.gpsConfig->ubloxUseGlonass},
+static void configureGNSS10(bool enablesOnly)
+{
+    ubx_config_data8_payload_t pairs[UBLOX_GNSS10_KEY_COUNT];
+    uint16_t known = ubxGnss10KeysRead ? ubxGnss10Keys : UBLOX_GNSS10_ALL_KEYS;
 
-            // Should be enabled with GPS
-            {UBLOX_CFG_QZSS_ENA, 1},
-            {UBLOX_CFG_QZSS_L1CA_ENA, 1},
-            {UBLOX_CFG_QZSS_L1S_ENA, 1},
+    // Without the list, MON-GNSS says whether Glonass exists; an empty mask means it never answered
+    if (!ubxGnss10KeysRead && ubx_capabilities.supported && !gpsUbloxHasGlonass()) {
+        known &= ~((1 << UBLOX_GNSS10_GLO) | (1 << UBLOX_GNSS10_GLO_L1));
+    }
+    if (!ubxGnss10KeysRead && !ubxDualBand) {
+        known &= ~UBLOX_GNSS10_L5_KEYS;
+    }
 
-            // Glonass
-            {UBLOX_CFG_GLO_ENA, gpsState.gpsConfig->ubloxUseGlonass},
-            {UBLOX_CFG_GLO_L1_ENA, gpsState.gpsConfig->ubloxUseGlonass}
-        };
+    const int count = ubloxGnss10Pairs(pairs, ubloxGnssToEnable(), gpsState.gpsConfig->sbasMode != SBAS_NONE,
+        known, enablesOnly);
+    ubloxSendSetCfgBytes(pairs, count);
+}
 
-        ubloxSendSetCfgBytes(gnssConfigValues, 12);
+static bool ubloxHasGpsL5(void)
+{
+    return ubxGnss10KeysRead ? (ubxGnss10Keys & (1 << UBLOX_GNSS10_GPS_L5)) : ubxDualBand;
+}
+
+// GPS L5 is broadcast unhealthy while pre-operational; the key is only in app note UBX-21038688, so it goes alone
+static void configureGpsL5Health(void)
+{
+    ubx_config_data8_payload_t pair = { UBLOX_CFG_SIGNAL_L5_HEALTH_OVERRIDE, 1 };
+    ubloxSendSetCfgBytes(&pair, 1);
 }
 
 static void configureGNSS(void)
@@ -766,6 +859,32 @@ static bool gpsParseFrameUBLOX(void)
                         break;
                     }
                 }
+
+                // Whole 30-byte extensions only, or the last one is read past the payload
+                for (int j = 40; j + 30 <= _payload_length; j += 30) {
+                    const char * line = (const char *)(_buffer.bytes + j);
+
+                    const char * mod = sl_strnstr(line, "MOD=", 30);
+                    if (mod) {
+                        const char * name = mod + 4;
+                        const size_t room = (size_t)(line + 30 - name);
+                        strncpy(ubxModuleName, name, MIN(room, (size_t)(UBLOX_MODULE_NAME_LEN - 1)));
+                        ubxModuleName[UBLOX_MODULE_NAME_LEN - 1] = '\0';
+                    }
+
+                    if (sl_strnstr(line, "L1L5", 30)) {
+                        ubxDualBand = true;
+                    }
+                    if (sl_strnstr(line, "SBAS", 30)) {
+                        ubxExtendedGnss |= UBLOX_EXT_GNSS_SBAS;
+                    }
+                    if (sl_strnstr(line, "QZSS", 30)) {
+                        ubxExtendedGnss |= UBLOX_EXT_GNSS_QZSS;
+                    }
+                    if (sl_strnstr(line, "NAVIC", 30)) {
+                        ubxExtendedGnss |= UBLOX_EXT_GNSS_NAVIC;
+                    }
+                }
             }
         }
         break;
@@ -777,7 +896,14 @@ static bool gpsParseFrameUBLOX(void)
                 ubx_capabilities.enabledGnss = _buffer.gnss.enabled;
                 ubx_capabilities.capMaxGnss = _buffer.gnss.maxConcurrent;
                 gpsState.lastCapaUpdMs = millis();
+                ubxGnssAnswered = true;
             }
+        }
+        break;
+    case MSG_CFG_VALGET:
+        if (_class == CLASS_CFG) {
+            ubxGnss10Keys = ubloxGnss10KeysFromValget(_buffer.bytes, _payload_length);
+            ubxGnss10KeysRead = true;
         }
         break;
     case MSG_MON_RF:
@@ -960,6 +1086,42 @@ static uint16_t hz2rate(uint8_t hz)
 static uint8_t ubloxSatInfoRate(void)
 {
     return MAX(1, (gpsState.gpsConfig->ubloxNavHz + 1) / 2);
+}
+
+// The constellations alone, also when the selection changes later
+STATIC_PROTOTHREAD(gpsConfigureGnss)
+{
+    static uint8_t selected;
+
+    ptBegin(gpsConfigureGnss);
+
+    selected = ubloxGnssSelected();
+    // Until the receiver has replied, a MON-GNSS answer still describes the previous selection
+    ubxGnssSent = 0;
+
+    if (gpsState.hwVersion >= UBX_HW_VERSION_UBLOX8) {
+        gpsSetProtocolTimeout(GPS_SHORT_TIMEOUT);
+        if (gpsState.hwVersion >= UBX_HW_VERSION_UBLOX10 && ubloxVersionGT(23, 1)) {
+            configureGNSS10(false);
+        } else {
+            configureGNSS();
+        }
+        ptWaitTimeout((_ack_state == UBX_ACK_GOT_ACK || _ack_state == UBX_ACK_GOT_NAK), GPS_CFG_CMD_TIMEOUT_MS);
+
+        // An M10 or F10 that doesn't take the combination, such as B1I next to Glonass: the constellations alone
+        if (_ack_state == UBX_ACK_GOT_NAK && _ack_waiting_msg != MSG_CFG_GNSS) {
+            gpsSetProtocolTimeout(GPS_SHORT_TIMEOUT);
+            configureGNSS10(true);
+            ptWaitTimeout((_ack_state == UBX_ACK_GOT_ACK || _ack_state == UBX_ACK_GOT_NAK), GPS_CFG_CMD_TIMEOUT_MS);
+        }
+
+        // The user's settings stay as they are: the next MON-GNSS answer says what the receiver runs
+        ubxGnssAnswered = false;
+        gpsState.lastCapaPoolMs = millis() - (GPS_CAPA_INTERVAL - UBLOX_GNSS_RESTART_MS);
+    }
+    ubxGnssSent = selected;
+
+    ptEnd(0);
 }
 
 STATIC_PROTOTHREAD(gpsConfigure)
@@ -1166,17 +1328,23 @@ STATIC_PROTOTHREAD(gpsConfigure)
         }
 
         if ( use_VALSET && (gpsState.hwVersion >= UBX_HW_VERSION_UBLOX10) ) {
-            configureGNSS10();
-        } else {
-            configureGNSS();
+            pollGnss10Keys();
+            ptWaitTimeout((ubxGnss10KeysRead || _ack_state == UBX_ACK_GOT_NAK), GPS_CFG_CMD_TIMEOUT_MS);
+
+            // Before the signals, whose change restarts the receiver's GNSS
+            if (ubloxHasGpsL5()) {
+                gpsSetProtocolTimeout(GPS_SHORT_TIMEOUT);
+                configureGpsL5Health();
+                ptWaitTimeout((_ack_state == UBX_ACK_GOT_ACK || _ack_state == UBX_ACK_GOT_NAK), GPS_CFG_CMD_TIMEOUT_MS);
+            }
         }
 
-        ptWaitTimeout((_ack_state == UBX_ACK_GOT_ACK || _ack_state == UBX_ACK_GOT_NAK), GPS_CFG_CMD_TIMEOUT_MS);
+        ptSpawn(gpsConfigureGnss);
 
-        if(_ack_state == UBX_ACK_GOT_NAK) {
-            gpsConfigMutable()->ubloxUseGalileo = SETTING_GPS_UBLOX_USE_GALILEO_DEFAULT;
-            gpsConfigMutable()->ubloxUseBeidou = SETTING_GPS_UBLOX_USE_BEIDOU_DEFAULT;
-            gpsConfigMutable()->ubloxUseGlonass = SETTING_GPS_UBLOX_USE_GLONASS_DEFAULT;
+        if (ubloxVersionGT(23, 1) && (ubxExtendedGnss & UBLOX_EXT_GNSS_NAVIC)) {
+            gpsSetProtocolTimeout(GPS_SHORT_TIMEOUT);
+            configureNAVIC();
+            ptWaitTimeout((_ack_state == UBX_ACK_GOT_ACK || _ack_state == UBX_ACK_GOT_NAK), GPS_CFG_CMD_TIMEOUT_MS);
         }
     }
 
@@ -1257,6 +1425,11 @@ STATIC_PROTOTHREAD(gpsProtocolStateThread)
 
     // Attempt to detect GPS hw version
     gpsState.hwVersion = UBX_HW_VERSION_UNKNOWN;
+    ubxDualBand = false;
+    ubxGnss10KeysRead = false;
+    ubxGnssAnswered = false;
+    ubxModuleName[0] = '\0';
+    ubxExtendedGnss = 0;
     gpsState.autoConfigStep = 0;
 
     // Configure GPS module if enabled
@@ -1268,7 +1441,9 @@ STATIC_PROTOTHREAD(gpsProtocolStateThread)
         } while(gpsState.autoConfigStep < GPS_VERSION_RETRY_TIMES && gpsState.hwVersion == UBX_HW_VERSION_UNKNOWN);
 
         gpsState.autoConfigStep = 0;
+        // Or a count left by a swapped receiver ends the poll below before the new one answers
         ubx_capabilities.supported = ubx_capabilities.enabledGnss = ubx_capabilities.defaultGnss = 0;
+        ubx_capabilities.capMaxGnss = 0;
         // M7 and earlier will never get pass this step, so skip it (#9440).
         // UBLOX documents that this is M8N and later
         if (gpsState.hwVersion > UBX_HW_VERSION_UBLOX7) {
@@ -1291,7 +1466,13 @@ STATIC_PROTOTHREAD(gpsProtocolStateThread)
     while (1) {
         ptSemaphoreWait(semNewDataReady);
         gpsProcessNewSolutionData(false);
-       
+
+        // A changed selection goes out at once, so it can be tried before it is saved
+        if (gpsState.gpsConfig->autoConfig && ubxGnssSent != ubloxGnssSelected() && !ARMING_FLAG(ARMED)) {
+            ptSpawn(gpsConfigureGnss);
+            gpsSetProtocolTimeout(gpsState.baseTimeoutMs);
+        }
+
         bool gnssPolled=false;
         if (gpsState.gpsConfig->autoConfig) {
             if ((millis() - gpsState.lastCapaPoolMs) > GPS_CAPA_INTERVAL) {

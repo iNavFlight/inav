@@ -2036,7 +2036,7 @@ Navigation update rate for UBLOX receivers. M9 modules limit satellite tracking 
 
 ### gps_ublox_use_beidou
 
-Enable use of Beidou satellites. This is at the expense of other regional constellations, so benefit may also be regional. Requires gps hardware support [OFF/ON].
+Enable use of Beidou satellites. This is at the expense of other regional constellations, so benefit may also be regional. Requires gps hardware support. On an M10 the signal depends on `gps_ublox_use_glonass`, see [GPS constellations](GPS%20constellations.md) [OFF/ON].
 
 | Default | Min | Max |
 | --- | --- | --- |
@@ -2056,7 +2056,17 @@ Enable use of Galileo satellites. This is at the expense of other regional const
 
 ### gps_ublox_use_glonass
 
-Enable use of Glonass satellites. This is at the expense of other regional constellations, so benefit may also be regional. Requires gps haardware support [OFF/ON].
+Enable use of Glonass satellites. This is at the expense of other regional constellations, so benefit may also be regional. Requires gps hardware support. On an M10 this moves Beidou from B1I to B1C, which only its newer satellites send, see [GPS constellations](GPS%20constellations.md) [OFF/ON].
+
+| Default | Min | Max |
+| --- | --- | --- |
+| OFF | OFF | ON |
+
+---
+
+### gps_ublox_use_navic
+
+Enable use of NavIC satellites, the Indian regional system, on receivers that have it, such as the u-blox F10. They are only visible over India and the region around it. Receivers without NavIC ignore this setting [OFF/ON].
 
 | Default | Min | Max |
 | --- | --- | --- |

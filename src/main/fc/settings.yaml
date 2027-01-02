@@ -1896,14 +1896,19 @@ groups:
         field: ubloxUseGalileo
         type: bool
       - name: gps_ublox_use_beidou
-        description: "Enable use of Beidou satellites. This is at the expense of other regional constellations, so benefit may also be regional. Requires gps hardware support [OFF/ON]."
+        description: "Enable use of Beidou satellites. This is at the expense of other regional constellations, so benefit may also be regional. Requires gps hardware support. On an M10 the signal depends on `gps_ublox_use_glonass`, see [GPS constellations](GPS%20constellations.md) [OFF/ON]."
         default_value: ON
         field: ubloxUseBeidou
         type: bool
       - name: gps_ublox_use_glonass
-        description: "Enable use of Glonass satellites. This is at the expense of other regional constellations, so benefit may also be regional. Requires gps haardware support [OFF/ON]."
+        description: "Enable use of Glonass satellites. This is at the expense of other regional constellations, so benefit may also be regional. Requires gps hardware support. On an M10 this moves Beidou from B1I to B1C, which only its newer satellites send, see [GPS constellations](GPS%20constellations.md) [OFF/ON]."
         default_value: OFF
         field: ubloxUseGlonass
+        type: bool
+      - name: gps_ublox_use_navic
+        description: "Enable use of NavIC satellites, the Indian regional system, on receivers that have it, such as the u-blox F10. They are only visible over India and the region around it. Receivers without NavIC ignore this setting [OFF/ON]."
+        default_value: OFF
+        field: ubloxUseNavic
         type: bool
       - name: gps_min_sats
         description: "Minimum number of GPS satellites in view to acquire GPS_FIX and consider GPS position valid. Some GPS receivers appeared to be very inaccurate with low satellite count."
