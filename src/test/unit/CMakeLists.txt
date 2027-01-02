@@ -271,6 +271,8 @@ set_property(SOURCE pitotmeter_virtual_validity_unittest.cc PROPERTY definitions
 
 set_property(SOURCE pitotmeter_failed_hw_validity_unittest.cc PROPERTY depends "sensors/pitotmeter.c" "common/maths.c" "common/filter.c" "common/calibration.c" "common/lulu.c")
 set_property(SOURCE pitotmeter_failed_hw_validity_unittest.cc PROPERTY definitions USE_PITOT USE_PITOT_VIRTUAL USE_WIND_ESTIMATOR USE_GPS)
+set_property(SOURCE pitotmeter_calibration_unittest.cc PROPERTY depends "sensors/pitotmeter.c" "common/maths.c" "common/filter.c" "common/calibration.c" "common/lulu.c")
+set_property(SOURCE pitotmeter_calibration_unittest.cc PROPERTY definitions USE_PITOT USE_PITOT_VIRTUAL USE_WIND_ESTIMATOR USE_GPS)
 
 set_property(SOURCE pitotmeter_msp_timeout_unittest.cc PROPERTY depends "sensors/pitotmeter.c" "drivers/pitotmeter/pitotmeter_msp.c" "common/maths.c" "common/filter.c" "common/calibration.c" "common/lulu.c")
 set_property(SOURCE pitotmeter_msp_timeout_unittest.cc PROPERTY definitions USE_PITOT USE_PITOT_MSP USE_PITOT_VIRTUAL USE_WIND_ESTIMATOR)
