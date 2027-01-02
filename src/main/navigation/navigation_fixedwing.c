@@ -1407,7 +1407,10 @@ static void calculateVirtualPositionTarget_FW(float trackingPeriod, timeDelta_t 
         const bool turnCapped = turnStartDistance > maxLeadDistance;
         turnStartDistance = MIN(turnStartDistance, maxLeadDistance);
         DEBUG_SET(DEBUG_FW_TURN, 0, lrintf(turnRadius));        // FLY_BY planning radius while approaching
-        if (posControl.wpDistance < turnStartDistance) {
+        // Landing legs are short: right after TURN the aircraft can be inside FINAL_APPROACH's lead while flying away from it
+        const bool cornerCutAllowed = posControl.navState != NAV_STATE_FW_LANDING_APPROACH
+            || fwIsOnCourseForCornerCut(posControl.actualState.cog, posControl.activeWaypoint.bearing);
+        if (cornerCutAllowed && posControl.wpDistance < turnStartDistance) {
             posControl.flags.wpTurnSmoothingActive = true;
             fwTurn.arc.flyByCappedLatch = turnCapped; // capped corner cut -> the arc coordinator flies it direct instead
         }

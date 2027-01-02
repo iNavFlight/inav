@@ -433,3 +433,25 @@ TEST(NavFwTurnMathUnittest, CornerEntryTangency)
     // Near-parallel fallback (outside the planner's 30..150 deg range): exactly zero, which must still engage
     EXPECT_GE(cornerEntryAlongCm(px, py, 22500, px - 5000.0f, py + 9000.0f, 22700, r), 0.0f);
 }
+
+TEST(NavFwTurnMathUnittest, CutsTheCornerOnlyOnCourseForTheLeg)
+{
+    EXPECT_TRUE(fwIsOnCourseForCornerCut(13000, 13000));
+    EXPECT_TRUE(fwIsOnCourseForCornerCut(13000 + 9000, 13000));
+    EXPECT_TRUE(fwIsOnCourseForCornerCut(13000 - 9000, 13000));
+    EXPECT_FALSE(fwIsOnCourseForCornerCut(13000 + 9001, 13000));
+    EXPECT_FALSE(fwIsOnCourseForCornerCut(13000 - 9001, 13000));
+
+    // Course reversed against the base leg right after TURN
+    EXPECT_FALSE(fwIsOnCourseForCornerCut(31700, 13000));
+}
+
+TEST(NavFwTurnMathUnittest, CornerCutCourseWrapsAroundNorth)
+{
+    EXPECT_TRUE(fwIsOnCourseForCornerCut(35500, 1000));
+    EXPECT_TRUE(fwIsOnCourseForCornerCut(1000, 35500));
+    EXPECT_TRUE(fwIsOnCourseForCornerCut(-500, 35500));
+    EXPECT_FALSE(fwIsOnCourseForCornerCut(18000, 0));
+    EXPECT_FALSE(fwIsOnCourseForCornerCut(0, 18000));
+    EXPECT_FALSE(fwIsOnCourseForCornerCut(26000, 1000));
+}
