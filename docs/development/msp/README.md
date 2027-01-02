@@ -3819,25 +3819,29 @@ When the MSP JSON specification changes, bump `msp_messages.json` version:
 | `extFlags` | `uint8_t` | 1 | - | (If `HITL_EXTENDED_FLAGS`) Additional flags (upper 8 bits) |
   
 **Reply Payload:**
-|Field|C Type|Size (Bytes)|Description|
-|---|---|---|---|
-| `stabilizedRoll` | `uint16_t` | 2 | Stabilized Roll command output (-500 to 500) |
-| `stabilizedPitch` | `uint16_t` | 2 | Stabilized Pitch command output (-500 to 500) |
-| `stabilizedYaw` | `uint16_t` | 2 | Stabilized Yaw command output (-500 to 500) |
-| `stabilizedThrottle` | `uint16_t` | 2 | Stabilized Throttle command output (-500 to 500 if armed, else -500) |
-| `debugFlags` | `uint8_t` | 1 | Packed flags: Debug index (0-7), Platform type, Armed state, OSD feature status |
-| `debugValue` | `uint32_t` | 4 | Current debug value (`debug[simulatorData.debugIndex]`) |
-| `attitudeRoll` | `int16_t` | 2 | Current estimated Roll (deci-deg) |
-| `attitudePitch` | `int16_t` | 2 | Current estimated Pitch (deci-deg) |
-| `attitudeYaw` | `int16_t` | 2 | Current estimated Yaw (deci-deg) |
-| `osdHeader` | `uint8_t` | 1 | OSD RLE Header (255) |
-| `osdRows` | `uint8_t` | 1 | (If OSD supported) Number of OSD rows |
-| `osdCols` | `uint8_t` | 1 | (If OSD supported) Number of OSD columns |
-| `osdStartY` | `uint8_t` | 1 | (If OSD supported) Starting row for RLE data |
-| `osdStartX` | `uint8_t` | 1 | (If OSD supported) Starting column for RLE data |
-| `osdRleData` | `uint8_t[]` | array | (If OSD supported) Run-length encoded OSD character data. Terminated by `[0, 0]` |
+|Field|C Type|Size (Bytes)|Units|Description|
+|---|---|---|---|---|
+| `stabilizedRoll` | `uint16_t` | 2 | - | Stabilized Roll command output (-500 to 500) |
+| `stabilizedPitch` | `uint16_t` | 2 | - | Stabilized Pitch command output (-500 to 500) |
+| `stabilizedYaw` | `uint16_t` | 2 | - | Stabilized Yaw command output (-500 to 500) |
+| `stabilizedThrottle` | `uint16_t` | 2 | - | Stabilized Throttle command output (-500 to 500 if armed, else -500) |
+| `debugFlags` | `uint8_t` | 1 | - | Packed flags: Debug index (0-7), Platform type, Armed state, OSD feature status |
+| `debugValue` | `uint32_t` | 4 | - | Current debug value (`debug[simulatorData.debugIndex]`) |
+| `attitudeRoll` | `int16_t` | 2 | - | Current estimated Roll (deci-deg) |
+| `attitudePitch` | `int16_t` | 2 | - | Current estimated Pitch (deci-deg) |
+| `attitudeYaw` | `int16_t` | 2 | - | Current estimated Yaw (deci-deg) |
+| `motorCount` | `uint8_t` | 1 | - | (If `HITL_OUTPUTS` and simulator version 3) Number of motor outputs that follow |
+| `motorOutputs` | `uint16_t[]` | array | PWM | (If `HITL_OUTPUTS` and simulator version 3) Motor outputs, as `MSP_MOTOR` gives them |
+| `servoCount` | `uint8_t` | 1 | - | (If `HITL_OUTPUTS` and simulator version 3) Number of servo outputs that follow, from index 0 to the highest one the mixer drives |
+| `servoOutputs` | `uint16_t[]` | array | PWM | (If `HITL_OUTPUTS` and simulator version 3) Servo outputs, as `MSP_SERVO` gives them |
+| `osdHeader` | `uint8_t` | 1 | - | OSD RLE Header (255) |
+| `osdRows` | `uint8_t` | 1 | - | (If OSD supported) Number of OSD rows |
+| `osdCols` | `uint8_t` | 1 | - | (If OSD supported) Number of OSD columns |
+| `osdStartY` | `uint8_t` | 1 | - | (If OSD supported) Starting row for RLE data |
+| `osdStartX` | `uint8_t` | 1 | - | (If OSD supported) Starting column for RLE data |
+| `osdRleData` | `uint8_t[]` | array | - | (If OSD supported) Run-length encoded OSD character data. Terminated by `[0, 0]` |
 
-**Notes:** Requires `USE_SIMULATOR`. Complex message handling state changes for enabling/disabling HITL. Sensor data is injected directly. OSD data is sent using a custom RLE scheme. See `simulatorData` struct and associated code for details.
+**Notes:** Requires `USE_SIMULATOR`. Complex message handling state changes for enabling/disabling HITL. Sensor data is injected directly. OSD data is sent using a custom RLE scheme. See `simulatorData` struct and associated code for details. With `HITL_OUTPUTS` (simulator version 3) the reply carries the mixer's motor and servo outputs before the OSD data; neither count reaches 255, the OSD header. In simulator version 3 the request's flags are a `uint16_t` and `HITL_OUTPUTS` is its bit 15 (the version 2 `extFlags` byte does not enable it).
 
 ## <a id="msp2_inav_servo_mixer"></a>`MSP2_INAV_SERVO_MIXER (8224 / 0x2020)`
 **Description:** Retrieves the custom servo mixer rules, including programming framework condition IDs, for primary and secondary mixer profiles. Supersedes `MSP_SERVO_MIX_RULES`.  
