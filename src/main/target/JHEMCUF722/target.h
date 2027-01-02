@@ -75,13 +75,11 @@
 #define IMU_ICM42605_ALIGN   CW90_DEG
 #define ICM42605_SPI_BUS     BUS_SPI1
 #define ICM42605_CS_PIN      PA4
-#define ICM42605_EXTI_PIN    PC3   
 
 #define USE_IMU_BMI270
 #define IMU_BMI270_ALIGN     CW90_DEG
 #define BMI270_SPI_BUS       BUS_SPI1
 #define BMI270_CS_PIN        PA4
-#define BMI270_EXTI_PIN      PC3   
 
 #define USE_IMU_MPU6000
 #define IMU_MPU6000_ALIGN    CW90_DEG
