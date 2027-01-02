@@ -25,8 +25,9 @@ terrain data are unavailable or a read error occurs, the feature is automaticall
 Use only quality SD cards from reputable brands. Note that some combinations of flight controllers and SD cards can cause issues, 
 so if you experience any problems, try a different card before troubleshooting further.
 
-For proper operation, the SD card must be prepared in advance. It is recommended to create a **partition with a maximum size
-of 4 GB** and format it to FAT32. 
+For proper operation, the SD card must be prepared in advance. Format it as **FAT32** with the official
+[SD Memory Card Formatter](https://www.sdcard.org/downloads/formatter/) from the SD Association. Use a card of **32 GB or
+smaller** (SDHC) — the formatter gives larger (SDXC) cards exFAT, which iNav cannot read.
 
 # Data Generation and Copying
 
@@ -38,7 +39,7 @@ The generated `.TER` files use an iNav-specific format and are **not compatible 
 installation to avoid file system errors.**
 
 The generator always produces **30 m resolution** data, which is the only resolution iNav supports — there is no resolution setting to choose.
-The generated files are then copied to the SD card into the root directory structure.
+The generated files are then copied into the root directory of the **freshly formatted card**.
 
 For example
 ```
@@ -52,7 +53,7 @@ SDCARD:\
 └── N50E016.TER
 ```
 
-Copying can be done via **iNav MSC (Mass Storage Class)** is not recommended.
+Copying via **iNav MSC (Mass Storage Class)** is not recommended.
 
 > **Important:** The `.TER` file covering your **home position** (the location where you arm) must always be present on the SD
 > card. The terrain system first reads the ground elevation at the home position to establish an altitude reference. Until this
@@ -94,7 +95,7 @@ stability and reliability of the terrain feature.
   - Check that the `.TER` file covering your **home position** exists on the SD card — see note in *Data Generation and Copying* above
 - Feature disables itself mid-flight:
   - The terrain subsystem disables itself on any SD card read failure. This is most commonly caused by a slow or low-quality SD card. Replace the card with a branded, high-speed card
-  - Ensure the SD card partition is ≤ 4 GB and formatted FAT32. Larger partitions or exFAT formatting can cause intermittent read failures
+  - Ensure the SD card is formatted FAT32 — exFAT is not supported. Reformat it with the [SD Memory Card Formatter](https://www.sdcard.org/downloads/formatter/) and recopy the terrain files
 - Value appears but is clearly wrong:
   - Reformat the SD card and recopy the terrain files. A corrupted or partially overwritten FAT32 filesystem can produce plausible but incorrect altitude values
   - The displayed value is altitude **above terrain at the current GPS position**, not distance to the nearest object below the aircraft. Trees, buildings, and local obstacles are not accounted for
