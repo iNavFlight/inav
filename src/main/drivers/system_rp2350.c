@@ -43,7 +43,8 @@
 uint32_t SystemCoreClock = 150000000;
 
 // Settings area published in binary_info, so host tools find it without hard-coded
-// addresses (the configurator's "Full chip erase" overwrites it through the .uf2).
+// addresses. The generated .uf2 does not cover it; the configurator's "Full chip erase"
+// appends 0xFF blocks for it to the .uf2 before copying.
 // __rp2350_config_size is an absolute symbol from --defsym (cmake/rp2350.cmake).
 extern uint8_t __rp2350_config_size;
 bi_decl(bi_block_device(BINARY_INFO_TAG_INAV, BINARY_INFO_INAV_CONFIG_NAME,

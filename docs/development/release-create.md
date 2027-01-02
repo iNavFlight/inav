@@ -527,7 +527,9 @@ gh release create 9.1.0-rc1 \
   --notes-file release-notes.md \
   --prerelease \
   --draft
-gh release upload 9.1.0-rc1 firmware-dir/*.hex firmware-dir/*.uf2 --repo iNavFlight/inav
+shopt -s nullglob   # RP2350 targets have only a .uf2, so either glob may match nothing
+FIRMWARE=(firmware-dir/*.hex firmware-dir/*.uf2)
+[ ${#FIRMWARE[@]} -gt 0 ] && gh release upload 9.1.0-rc1 "${FIRMWARE[@]}" --repo iNavFlight/inav
 
 # Configurator (RC release)
 gh release create 9.1.0-rc1 \
