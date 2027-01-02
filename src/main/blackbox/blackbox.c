@@ -540,6 +540,14 @@ static const blackboxSimpleFieldDefinition_t blackboxSlowFields[] = {
     {"terrainAGL",                -1, SIGNED,   PREDICT(0),             ENCODING(SIGNED_VB)},
     {"terrainAMSL",               -1, SIGNED,   PREDICT(0),             ENCODING(SIGNED_VB)},
 #endif
+    {"uplinkLQ",              -1, UNSIGNED, PREDICT(0),      ENCODING(UNSIGNED_VB)},
+    {"downlinkLQ",            -1, UNSIGNED, PREDICT(0),      ENCODING(UNSIGNED_VB)},
+    {"uplinkRSSI",            -1, SIGNED,   PREDICT(0),      ENCODING(SIGNED_VB)},
+    {"uplinkSNR",             -1, SIGNED,   PREDICT(0),      ENCODING(SIGNED_VB)},
+    {"rfMode",                -1, UNSIGNED, PREDICT(0),      ENCODING(UNSIGNED_VB)},
+    {"uplinkTXPower",         -1, UNSIGNED, PREDICT(0),      ENCODING(UNSIGNED_VB)},
+    {"downlinkTXPower",       -1, UNSIGNED, PREDICT(0),      ENCODING(UNSIGNED_VB)},
+    {"activeAntenna",         -1, UNSIGNED, PREDICT(0),      ENCODING(UNSIGNED_VB)},
 };
 
 #define BLACKBOX_FIRST_HEADER_SENDING_STATE BLACKBOX_STATE_SEND_HEADER
@@ -659,6 +667,14 @@ typedef struct blackboxSlowState_s {
 #ifdef USE_DRONECAN
     uint32_t droneCANBusOffCount;
 #endif
+    uint8_t uplinkLQ;
+    uint8_t downlinkLQ;
+    int16_t uplinkRSSI;
+    int8_t uplinkSNR;
+    uint8_t rfMode;
+    uint16_t uplinkTXPower;
+    uint16_t downlinkTXPower;
+    uint8_t activeAntenna;
 } __attribute__((__packed__)) blackboxSlowState_t; // We pack this struct so that padding doesn't interfere with memcmp()
 
 //From rc_controls.c
@@ -1499,6 +1515,15 @@ static void writeSlowFrame(void)
     blackboxWriteSignedVB(slowHistory.terrainAMSL);
 #endif
 
+    blackboxWriteUnsignedVB(slowHistory.uplinkLQ);
+    blackboxWriteUnsignedVB(slowHistory.downlinkLQ);
+    blackboxWriteSignedVB(slowHistory.uplinkRSSI);
+    blackboxWriteSignedVB(slowHistory.uplinkSNR);
+    blackboxWriteUnsignedVB(slowHistory.rfMode);
+    blackboxWriteUnsignedVB(slowHistory.uplinkTXPower);
+    blackboxWriteUnsignedVB(slowHistory.downlinkTXPower);
+    blackboxWriteUnsignedVB(slowHistory.activeAntenna);
+
     blackboxSlowFrameIterationTimer = 0;
 }
 
@@ -1603,6 +1628,15 @@ RP2350_FAST_CODE static void loadSlowState(blackboxSlowState_t *slow)
     slow->terrainAGL = terrainGetLastDistanceCm();
     slow->terrainAMSL = terrainGetLastAMSL();
 #endif
+
+    slow->uplinkLQ = rxLinkStatistics.uplinkLQ;
+    slow->downlinkLQ = rxLinkStatistics.downlinkLQ;
+    slow->uplinkRSSI = rxLinkStatistics.uplinkRSSI;
+    slow->uplinkSNR = rxLinkStatistics.uplinkSNR;
+    slow->rfMode = rxLinkStatistics.rfMode;
+    slow->uplinkTXPower = rxLinkStatistics.uplinkTXPower;
+    slow->downlinkTXPower = rxLinkStatistics.downlinkTXPower;
+    slow->activeAntenna = rxLinkStatistics.activeAntenna;
 }
 
 /**
