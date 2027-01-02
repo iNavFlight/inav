@@ -32,6 +32,8 @@
 #define ICM42686P_WHO_AM_I_CONST            (0x44)
 #define ICM42688P_WHO_AM_I_CONST            (0x47)
 #define ICM45686_WHO_AM_I_CONST             (0xE9)
+#define ICM45605_WHO_AM_I_CONST             (0xE5)
+#define ICM45685_WHO_AM_I_CONST             (0xD7)
 #define ICM40609D_WHO_AM_I_CONST            (0x3B)
 
 
