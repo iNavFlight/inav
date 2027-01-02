@@ -135,8 +135,9 @@ bool spiInitDevice(SPIDevice device, bool leadingEdge);
     // At each spiDataReadyRequest() the device's reg and the len bytes after it are read. One
     // device per bus. False if the bus can not do reads of that length
     bool spiDataReadyInit(const struct busDevice_s *dev, uint8_t reg, uint8_t len, spiDataReadyCallback_t callback, void *arg);
-    // From the device's data-ready interrupt
-    void spiDataReadyRequest(const struct busDevice_s *dev);
+    // From the device's data-ready interrupt. A request that finds the bus taken starts its read
+    // when the bus is let go if laterIfBusy, else it is dropped
+    void spiDataReadyRequest(const struct busDevice_s *dev, bool laterIfBusy);
     // The main loop's transfers on a bus take turns with those reads
     void spiBusAcquire(SPIDevice device);
     void spiBusRelease(SPIDevice device);

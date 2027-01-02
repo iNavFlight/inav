@@ -373,6 +373,107 @@ static bool icm45686ReadTemperature(gyroDev_t *gyro, int16_t * temp)
     return true;
 }
 
+#if defined(USE_GYRO_FIFO)
+#define ICM456XX_FIFO_COUNT_0                   0x12
+#define ICM456XX_FIFO_CONFIG0                   0x1D
+#define ICM456XX_FIFO_MODE_BYPASS               (0x00 << 6)
+#define ICM456XX_FIFO_MODE_STOP_ON_FULL         (0x02 << 6)
+#define ICM456XX_FIFO_DEPTH_2K                  0x07
+#define ICM456XX_FIFO_CONFIG1_0                 0x1E
+#define ICM456XX_FIFO_CONFIG1_1                 0x1F
+#define ICM456XX_FIFO_CONFIG2                   0x20
+#define ICM456XX_FIFO_FLUSH                     (1 << 7)
+#define ICM456XX_FIFO_WR_WM_GT_TH               (1 << 3)
+#define ICM456XX_FIFO_CONFIG3                   0x21
+#define ICM456XX_FIFO_GYRO_EN                   (1 << 2)
+#define ICM456XX_FIFO_IF_EN                     (1 << 0)
+#define ICM456XX_FIFO_CONFIG4                   0x22
+#define ICM456XX_FIFO_HEADER_EXT                (1 << 7)
+#define ICM456XX_FIFO_HEADER_ACCEL              (1 << 6)
+#define ICM456XX_FIFO_HEADER_GYRO               (1 << 5)
+#define ICM456XX_FIFO_HEADER_20                 (1 << 4)
+#define ICM456XX_FIFO_INVALID_SAMPLE            (-32768)
+// Header, gyro X, Y, Z little-endian, 8 bit temperature
+#define ICM456XX_FIFO_GYRO_PACKET_SIZE          8
+#define ICM456XX_FIFO_FLUSH_WAIT_US             1000
+
+static void icm45686FifoFlush(gyroDev_t *gyro)
+{
+    busDevice_t *dev = gyro->busDev;
+    busWrite(dev, ICM456XX_FIFO_CONFIG2, ICM456XX_FIFO_FLUSH | ICM456XX_FIFO_WR_WM_GT_TH);
+    // TDK's driver waits for the bit to clear, polling no sooner than 10 us: the gyro task keeps the bus meanwhile, up to 1 ms
+    const timeUs_t start = micros();
+    uint8_t config2;
+    do {
+        delayMicroseconds(10);
+    } while (busRead(dev, ICM456XX_FIFO_CONFIG2, &config2) && (config2 & ICM456XX_FIFO_FLUSH) && cmpTimeUs(micros(), start) < ICM456XX_FIFO_FLUSH_WAIT_US);
+}
+
+// In the order of TDK's driver: set up with the FIFO off and in bypass
+static void icm45686FifoStart(gyroDev_t *gyro, bool withAccAndTemp, uint8_t samples)
+{
+    UNUSED(withAccAndTemp);
+    busDevice_t *dev = gyro->busDev;
+
+    busWrite(dev, ICM456XX_FIFO_CONFIG3, 0);
+    busWrite(dev, ICM456XX_FIFO_CONFIG0, ICM456XX_FIFO_MODE_BYPASS | ICM456XX_FIFO_DEPTH_2K);
+    // The threshold counts packets and takes effect when its high byte is written
+    busWrite(dev, ICM456XX_FIFO_CONFIG1_0, samples);
+    busWrite(dev, ICM456XX_FIFO_CONFIG1_1, 0);
+    // The interrupt again at every sample while `samples` or more are queued: a read that fell behind catches up, a dropped edge comes again
+    busWrite(dev, ICM456XX_FIFO_CONFIG2, ICM456XX_FIFO_WR_WM_GT_TH);
+    busWrite(dev, ICM456XX_FIFO_CONFIG4, 0);
+    busWrite(dev, ICM456XX_FIFO_CONFIG3, ICM456XX_FIFO_GYRO_EN);
+    // Not stream mode: there the last packet counted must stay unread (errata AN-000364, in TDK's driver)
+    busWrite(dev, ICM456XX_FIFO_CONFIG0, ICM456XX_FIFO_MODE_STOP_ON_FULL | ICM456XX_FIFO_DEPTH_2K);
+    busWrite(dev, ICM456XX_FIFO_CONFIG3, ICM456XX_FIFO_GYRO_EN | ICM456XX_FIFO_IF_EN);
+    busWrite(dev, ICM456XX_INT1_CONFIG0, ICM456XX_INT1_STATUS_EN_FIFO_THS);
+    icm45686FifoFlush(gyro);
+}
+
+static gyroFifoPacket_e icm45686FifoParse(const uint8_t *packet, bool withAccAndTemp, int16_t *gyro, int16_t *acc, int16_t *temp)
+{
+    UNUSED(withAccAndTemp);
+    UNUSED(acc);
+    UNUSED(temp);
+    const uint8_t header = packet[0];
+
+    // An extended header only comes with the external sensors, off here: taken as no packet
+    if (header & ICM456XX_FIFO_HEADER_EXT) {
+        return GYRO_FIFO_PACKET_EMPTY;
+    }
+    if ((header & (ICM456XX_FIFO_HEADER_ACCEL | ICM456XX_FIFO_HEADER_GYRO | ICM456XX_FIFO_HEADER_20)) != ICM456XX_FIFO_HEADER_GYRO) {
+        return GYRO_FIFO_PACKET_UNEXPECTED;
+    }
+    gyro[X] = int16_val_little_endian(&packet[1], 0);
+    gyro[Y] = int16_val_little_endian(&packet[1], 1);
+    gyro[Z] = int16_val_little_endian(&packet[1], 2);
+    if (gyro[X] == ICM456XX_FIFO_INVALID_SAMPLE || gyro[Y] == ICM456XX_FIFO_INVALID_SAMPLE || gyro[Z] == ICM456XX_FIFO_INVALID_SAMPLE) {
+        return GYRO_FIFO_PACKET_INVALID;
+    }
+    return GYRO_FIFO_PACKET_SAMPLE;
+}
+
+// FIFO_COUNT: packets, little-endian
+static uint16_t icm45686FifoCount(const uint8_t *data, uint8_t packetLen)
+{
+    UNUSED(packetLen);
+    return data[0] | (data[1] << 8);
+}
+
+static const gyroDataReadyFifo_t icm45686Fifo = {
+    .countReg = ICM456XX_FIFO_COUNT_0 | 0x80,
+    .countLen = 2,
+    .packetLen = 0,
+    .gyroOnlyPacketLen = ICM456XX_FIFO_GYRO_PACKET_SIZE,
+    .exactReads = true,
+    .count = icm45686FifoCount,
+    .start = icm45686FifoStart,
+    .flush = icm45686FifoFlush,
+    .parse = icm45686FifoParse,
+};
+#endif
+
 #if defined(USE_SPI_DATA_READY)
 // From ACCEL_DATA_X1_UI: accelerometer X, Y, Z, gyro X, Y, Z and temperature, little-endian
 static void icm45686DataReadyParse(const uint8_t *data, bool withAccAndTemp, int16_t *gyro, int16_t *acc, int16_t *temp)
@@ -398,6 +499,9 @@ static const gyroDataReadyDriver_t icm45686DataReady = {
     .parse = icm45686DataReadyParse,
     .registerRead = icm45686GyroRead,
     .tested = false,                    // not run on hardware yet
+#if defined(USE_GYRO_FIFO)
+    .fifo = &icm45686Fifo,
+#endif
 };
 #endif
 
