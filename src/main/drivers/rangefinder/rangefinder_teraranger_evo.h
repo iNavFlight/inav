@@ -24,6 +24,10 @@
 #pragma once
 
 #define RANGEFINDER_TERA_EVO_TASK_PERIOD_MS 70
+// Starts refused in a row while the bus shows a failure (the regular one and the short retries after it) before the
+// failure is reported again. Kept low: on the H7 and AT32 a start refused with the bus busy and nothing in flight
+// counts towards the held bus detection, which reinitialises the peripheral
+#define RANGEFINDER_TERA_EVO_START_RETRIES 3
 #define RANGEFINDER_TERA_EVO_MAX_RANGE_CM 600 // max distance depends on model https://www.terabee.com/sensors-modules/lidar-tof-range-finders/#individual-distance-measurement-sensors
 
 bool teraRangerDetect(rangefinderDev_t *dev);
