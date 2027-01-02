@@ -31,6 +31,9 @@ set_property(SOURCE alignsensor_unittest.cc PROPERTY depends
 
 set_property(SOURCE baro_bmp388_unittest.cc PROPERTY depends "drivers/barometer/barometer_bmp388.c")
 set_property(SOURCE baro_bmp388_unittest.cc PROPERTY definitions USE_BARO_BMP388)
+set_property(SOURCE baro_dps310_unittest.cc PROPERTY depends
+    "drivers/barometer/barometer_dps310.c" "common/maths.c")
+set_property(SOURCE baro_dps310_unittest.cc PROPERTY definitions USE_BARO_DPS310 USE_BARO_SPL06)
 
 set_property(SOURCE battery_ina226_unittest.cc PROPERTY depends
     "sensors/battery.c" "drivers/ina226.c" "common/filter.c" "common/lulu.c" "common/maths.c")
