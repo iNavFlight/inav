@@ -12,6 +12,8 @@
 #if defined(USE_TELEMETRY) && defined(USE_TELEMETRY_MAVLINK)
 
 #ifdef USE_MAVLINK_MSP_TUNNEL
+STATIC_ASSERT(MSP_SERVO_MIXER_REPLY_SIZE <= MAVLINK_TUNNEL_MSP_REPLY_BUF_SIZE, servo_mixer_reply_exceeds_mavlink_tunnel_buffer);
+
 static void mavlinkReleaseTunnelOwnerIfIdle(uint8_t ingressPortIndex)
 {
     if (mavTunnelMspPorts[ingressPortIndex].c_state == MSP_IDLE) {
