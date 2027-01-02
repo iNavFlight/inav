@@ -292,12 +292,12 @@ void osdShowEEPROMSavedNotification(void) {
 
 bool osdDisplayIsPAL(void)
 {
-    return osdDisplayPort && displayScreenSize(osdDisplayPort) == VIDEO_BUFFER_CHARS_PAL;
+    return displayScreenSize(osdDisplayPort) == VIDEO_BUFFER_CHARS_PAL;
 }
 
 bool osdDisplayIsHD(void)
 {
-    return osdDisplayPort && displayScreenSize(osdDisplayPort) >= VIDEO_BUFFER_CHARS_HDZERO;
+    return displayScreenSize(osdDisplayPort) >= VIDEO_BUFFER_CHARS_HDZERO;
 }
 
 bool osdIsNotMetric(void) {
@@ -1133,11 +1133,6 @@ static void osdUpdateBatteryCapacityOrVoltageTextAttributes(textAttributes_t *at
 
 void osdCrosshairPosition(uint8_t *x, uint8_t *y)
 {
-    if (!osdDisplayPort) {
-        *x = 0;
-        *y = 0;
-        return;
-    }
     *x = osdDisplayPort->cols / 2;
     *y = osdDisplayPort->rows / 2;
     *y -= osdConfig()->horizon_offset; // positive horizon_offset moves the HUD up, negative moves down
@@ -6026,10 +6021,6 @@ static void osdRefresh(timeUs_t currentTimeUs)
 void osdUpdate(timeUs_t currentTimeUs)
 {
     static uint32_t counter = 0;
-
-    if (!osdDisplayPort) {
-        return;
-    }
 
     // don't touch buffers if DMA transaction is in progress
     if (displayIsTransferInProgress(osdDisplayPort)) {

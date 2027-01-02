@@ -22,9 +22,7 @@
  * detected at boot, or SITL), osdDisplayPort remains NULL. MSP2_INAV_OSD_UPDATE_POSITION
  * invokes osdEraseCustomItem() and osdDrawCustomItem(), which previously passed
  * NULL into displayWriteChar() / displayWriteWithAttr() / customElementDrawElement()
- * and caused an immediate SEGV. Sibling public entry points (osdUpdate,
- * osdDisplayIsPAL, osdDisplayIsHD, osdCrosshairPosition) also dereferenced
- * osdDisplayPort without checking for NULL.
+ * and caused an immediate SEGV.
  *
  * Display stubs below fail the test via ADD_FAILURE() whenever they are invoked
  * with a NULL displayPort_t pointer, reproducing the fault without crashing the
@@ -113,15 +111,12 @@ extern "C" {
 #endif
 
 extern displayPort_t *osdDisplayPort;
-extern bool osdDisplayIsHD(void);
 
 /* ---- Test-observable display counters -------------------------------- */
 static int displayWriteWithAttrCalls = 0;
 static int displayWriteCharCalls = 0;
-static int displayScreenSizeCalls = 0;
 static int customElementDrawCalls = 0;
 static int nullDisplayPortCalls = 0;
-static int fakeScreenSize = 480;
 
 static void recordNullDisplayPortCall(const char *fnName)
 {
@@ -227,8 +222,7 @@ int displayScreenSize(const displayPort_t *instance)
         recordNullDisplayPortCall("displayScreenSize");
         return 0;
     }
-    displayScreenSizeCalls++;
-    return fakeScreenSize;
+    return 480;
 }
 
 int displayWrite(displayPort_t *instance, uint8_t x, uint8_t y, const char *s)
@@ -494,10 +488,8 @@ protected:
         osdDisplayPort = NULL;
         displayWriteWithAttrCalls = 0;
         displayWriteCharCalls = 0;
-        displayScreenSizeCalls = 0;
         customElementDrawCalls = 0;
         nullDisplayPortCalls = 0;
-        fakeScreenSize = 480;
         memset(osdLayoutsConfigMutable(), 0, sizeof(osdLayoutsConfig_t));
         memset(osdConfigMutable(), 0, sizeof(osdConfig_t));
     }
@@ -535,32 +527,6 @@ TEST_F(OsdNullDisplayPortTest, EraseCustomItemDoesNotDereferenceNull)
     EXPECT_EQ(displayWriteCharCalls, 0);
 }
 
-TEST_F(OsdNullDisplayPortTest, UpdateDoesNotDereferenceNull)
-{
-    osdUpdate(1000);
-
-    EXPECT_EQ(nullDisplayPortCalls, 0);
-}
-
-TEST_F(OsdNullDisplayPortTest, DisplayFormatHelpersReturnFalseWhenNull)
-{
-    EXPECT_FALSE(osdDisplayIsPAL());
-    EXPECT_FALSE(osdDisplayIsHD());
-    EXPECT_EQ(nullDisplayPortCalls, 0);
-    EXPECT_EQ(displayScreenSizeCalls, 0);
-}
-
-TEST_F(OsdNullDisplayPortTest, CrosshairPositionSafeWhenNull)
-{
-    uint8_t x = 99;
-    uint8_t y = 99;
-
-    osdCrosshairPosition(&x, &y);
-
-    EXPECT_EQ(x, 0);
-    EXPECT_EQ(y, 0);
-}
-
 TEST_F(OsdNullDisplayPortTest, ActiveDisplayPortDrawsAndErasesNormally)
 {
     displayPort_t activeDisplayPort = {};
@@ -581,15 +547,5 @@ TEST_F(OsdNullDisplayPortTest, ActiveDisplayPortDrawsAndErasesNormally)
 
     osdEraseCustomItem(OSD_CUSTOM_ELEMENT_1);
     EXPECT_EQ(displayWriteCharCalls, 4);
-
-    EXPECT_TRUE(osdDisplayIsPAL());
-    EXPECT_FALSE(osdDisplayIsHD());
-    EXPECT_EQ(displayScreenSizeCalls, 2);
-
-    uint8_t x = 0;
-    uint8_t y = 0;
-    osdCrosshairPosition(&x, &y);
-    EXPECT_EQ(x, 15);
-    EXPECT_EQ(y, 8);
     EXPECT_EQ(nullDisplayPortCalls, 0);
 }

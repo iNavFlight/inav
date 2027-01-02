@@ -3213,20 +3213,17 @@ static mspResult_e mspFcProcessInCommand(uint16_t cmdMSP, sbuf_t *src)
             }
 
             uint16_t pos = sbufReadU16(src);
-            const bool hasDisplayPort = (osdGetDisplayPort() != NULL);
 
-            if (hasDisplayPort) {
-                osdEraseCustomItem(item);
-            }
+            osdEraseCustomItem(item);
             osdLayoutsConfigMutable()->item_pos[getCurrentLayout()][item] = pos | (1 << 13);
-            if (hasDisplayPort) {
-                osdDrawCustomItem(item);
-            }
+            osdDrawCustomItem(item);
 
             return MSP_RESULT_ACK;
-        } else {
+
+        } else{
             return MSP_RESULT_ERROR;
         }
+
     }
 
 
