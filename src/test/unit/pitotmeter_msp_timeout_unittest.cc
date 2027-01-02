@@ -68,6 +68,7 @@ extern "C" {
     bool ms4525Detect(pitotDev_t *) { return false; }
     bool ms5525Detect(pitotDev_t *) { return false; }
     bool dlvrDetect(pitotDev_t *) { return false; }
+    bool busIsBusy(const busDevice_t *, bool *error) { *error = false; return false; }   // the MSP pitot has no readStart, never reached
     float _logf(float x) { return logf(x); }
     bool feature(uint32_t) { return false; }
     void sensorsSet(uint32_t) {}
@@ -95,7 +96,7 @@ protected:
             if (sensorAlive && t % 100 == 0) {
                 send(pressurePa);
             }
-            pitotUpdate();
+            pitotUpdate(micros());
         }
     }
 

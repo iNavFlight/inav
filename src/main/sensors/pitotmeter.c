@@ -203,10 +203,13 @@ bool pitotDetect(pitotDev_t *dev, uint8_t pitotHardwareToUse)
     return true;
 }
 
+STATIC_UNIT_TESTED void pitotResetNonBlockingRead(void);
+
 bool pitotInit(void)
 {
     if (!pitotDetect(&pitot.dev, pitotmeterConfig()->pitot_hardware)) return false;
 
+    pitotResetNonBlockingRead();
     return true;
 }
 
@@ -233,6 +236,171 @@ static void performPitotCalibrationCycle(void)
     }
 }
 
+// Delay until the next run of the task, set by the non-blocking read. pitotUpdate() starts every run with the regular
+// period, which is what the blocking drivers, HITL and the virtual pitot keep
+static uint32_t pitotNextRunUs = PITOT_UPDATE_PERIOD_US;
+// Start of the current task run as the scheduler counts it, the base of every delay handed back to it
+static timeUs_t pitotRunStartUs;
+
+// A refused start or transfer is retried after PITOT_READ_RETRY_US until about one regular period of bus failures in a
+// row, then at the regular period: a bus that stays unusable (held line, failed peripheral, a device that stalls every
+// transfer) must not keep the task at 1 kHz
+#define PITOT_BUS_FAILURE_FAST_RETRIES  (PITOT_UPDATE_PERIOD_US / PITOT_READ_RETRY_US)
+
+typedef enum {
+    PITOT_READ_TRIGGER = 0,     // start() has to be issued
+    PITOT_READ_WAIT,            // the measurement was triggered, the sensor delay is not over yet
+    PITOT_READ_SAMPLE,          // the sample is fetched over one or more readStart() transfers
+} pitotReadPhase_e;
+
+// State of the non-blocking read, see pitotDev_t.readStart
+static struct {
+    pitotReadPhase_e phase;
+    timeUs_t triggeredUs;       // when start() was accepted, the sensor delay runs from here
+    timeUs_t sampleStartedUs;   // when the first transfer of the previous sample was attempted, the sample rate runs from here
+    uint8_t busFailures;        // refused starts and transfers and failed transfers since the last transfer that completed
+    bool transferPending;       // a transfer started by readStart() is on the bus
+    bool lastTransferStarted;   // the transfer in flight is the last one of the sample
+} pitotRead;
+
+STATIC_UNIT_TESTED void pitotResetNonBlockingRead(void)
+{
+    pitotRead.phase = PITOT_READ_TRIGGER;
+    pitotRead.triggeredUs = 0;
+    pitotRead.sampleStartedUs = 0;
+    pitotRead.busFailures = 0;
+    pitotRead.transferPending = false;
+    pitotRead.lastTransferStarted = false;
+}
+
+/*
+ * A refused start or transfer, or a transfer that failed. Only a transfer that completes proves the bus works and clears
+ * the count: an accepted start does not, a device that stalls every transfer gets its starts accepted all the time.
+ */
+static void pitotCountBusFailure(void)
+{
+    if (pitotRead.busFailures < PITOT_BUS_FAILURE_FAST_RETRIES) {
+        pitotRead.busFailures++;
+    }
+}
+
+// The bus refused a start or a transfer: come back soon, or at the regular period once the bus keeps failing
+static void pitotRetryRefused(void)
+{
+    pitotCountBusFailure();
+    pitotNextRunUs = (pitotRead.busFailures < PITOT_BUS_FAILURE_FAST_RETRIES) ? PITOT_READ_RETRY_US : PITOT_UPDATE_PERIOD_US;
+}
+
+/*
+ * Schedule the first transfer of the next sample: once the sensor delay since the trigger is over, and not before one
+ * regular period since the previous sample began, so samples start at PITOT_UPDATE_RATE_HZ however long the transfers
+ * of the previous one took. Both terms are bounded, a time stamp from long ago cannot turn into a long wait.
+ * PITOT_SCHEDULE_SLACK_US on the sensor delay keeps a run that starts a little early from finding the conversion not
+ * over; one that is earlier still is scheduled again for the rest of the delay, not for a full retry period.
+ */
+static void pitotScheduleSampleRead(void)
+{
+    const timeDelta_t untilConverted = MIN(cmpTimeUs(pitotRead.triggeredUs + pitot.dev.delay, pitotRunStartUs), (timeDelta_t)pitot.dev.delay) + PITOT_SCHEDULE_SLACK_US;
+    const timeDelta_t untilPeriod = MIN(cmpTimeUs(pitotRead.sampleStartedUs + PITOT_UPDATE_PERIOD_US, pitotRunStartUs), (timeDelta_t)PITOT_UPDATE_PERIOD_US);
+
+    pitotNextRunUs = MAX(MAX(untilConverted, untilPeriod), (timeDelta_t)PITOT_SCHEDULE_SLACK_US);
+}
+
+/*
+ * Trigger the next measurement. start() is non-blocking and refuses when it cannot start the transfer: another device
+ * holds the bus, or the bus driver failed to start it (a held line, a peripheral that had to be reset). The trigger is
+ * then retried, otherwise the next read would find no measurement and the sample be lost. The outcome of an accepted
+ * start is not waited for, a NACKed trigger shows up as a stale or zero reading that get() rejects.
+ */
+static void pitotTriggerMeasurement(void)
+{
+    pitotRead.phase = PITOT_READ_TRIGGER;
+
+    if (!pitot.dev.start(&pitot.dev)) {
+        pitotRetryRefused();
+        return;
+    }
+
+    if (pitot.lastSeenHealthyMs == 0) {
+        // As on the blocking path: a sensor that took its first trigger counts as healthy until its first sample is due
+        pitot.lastSeenHealthyMs = millis();
+    }
+
+    pitotRead.triggeredUs = pitotRunStartUs;   // a few us before the trigger went out, well inside the margin of delay
+    pitotRead.phase = PITOT_READ_WAIT;
+    pitotScheduleSampleRead();
+}
+
+/*
+ * One step of the non-blocking read. Returns true when this run handled a sample (parsed or rejected by get()), so
+ * calculate() follows. Every other run only moves the read on; pitotNextRunUs says when the task comes back.
+ */
+static bool pitotReadNonBlocking(void)
+{
+    switch (pitotRead.phase) {
+    case PITOT_READ_TRIGGER:
+        pitotTriggerMeasurement();
+        return false;
+
+    case PITOT_READ_WAIT:
+        // The sensor delay is a hard minimum. A run that came early anyway is scheduled again for the rest of it
+        if (cmpTimeUs(pitotRunStartUs, pitotRead.triggeredUs) < (timeDelta_t)pitot.dev.delay) {
+            pitotScheduleSampleRead();
+            return false;
+        }
+        pitotRead.phase = PITOT_READ_SAMPLE;
+        pitotRead.sampleStartedUs = pitotRunStartUs;
+        pitotRead.transferPending = false;
+        pitotRead.lastTransferStarted = false;
+        FALLTHROUGH;
+
+    case PITOT_READ_SAMPLE:
+        if (pitotRead.transferPending) {
+            bool busError = false;
+
+            if (pitot.dev.busDev && busIsBusy(pitot.dev.busDev, &busError) && !busError) {
+                pitotNextRunUs = PITOT_READ_RETRY_US;   // still on the bus
+                return false;
+            }
+
+            if (busError) {
+                // The sample is lost and the sensor has no measurement to deliver any more, trigger a new one
+                pitotCountBusFailure();
+                pitotRead.transferPending = false;
+                pitotTriggerMeasurement();
+                return false;
+            }
+
+            pitotRead.busFailures = 0;             // the transfer completed, the bus works
+
+            if (pitotRead.lastTransferStarted) {
+                // The last transfer of the sample is complete, get() only parses it. Only a parsed sample counts as
+                // healthy, a rejected one is followed by a new measurement all the same
+                pitotRead.transferPending = false;
+                if (pitot.dev.get(&pitot.dev)) {
+                    pitot.lastSeenHealthyMs = millis();
+                }
+                pitotTriggerMeasurement();
+                return true;
+            }
+        }
+
+        // Next transfer of the sample, or its first one
+        const busReadStepResult_e result = pitot.dev.readStart(&pitot.dev, !pitotRead.transferPending);
+        if (result == BUS_READ_STEP_BUSY) {
+            pitotRetryRefused();
+            return false;
+        }
+
+        pitotRead.transferPending = true;
+        pitotRead.lastTransferStarted = (result == BUS_READ_STEP_LAST);
+        pitotNextRunUs = PITOT_READ_RETRY_US;   // wait for the transfer
+        return false;
+    }
+
+    return false;
+}
+
 STATIC_PROTOTHREAD(pitotThread)
 {
     ptBegin(pitotThread);
@@ -250,19 +418,28 @@ STATIC_PROTOTHREAD(pitotThread)
     }
 
     while(1) {
-        if (pitot.lastSeenHealthyMs == 0) {
-            if (pitot.dev.start(&pitot.dev)) {
-                pitot.lastSeenHealthyMs = millis();
+        if (pitot.dev.readStart) {
+            // Non-blocking driver: the sample arrives over one or more bus transfers spread across runs
+            if (!pitotReadNonBlocking()) {
+                ptYield();                      // no sample handled this run, keep the last airspeed
+                continue;
             }
         }
-
-        if ((millis() - pitot.lastSeenHealthyMs) >= US2MS(pitot.dev.delay)) {
-            if (pitot.dev.get(&pitot.dev)) {    // read current data
-                pitot.lastSeenHealthyMs = millis();
+        else {
+            if (pitot.lastSeenHealthyMs == 0) {
+                if (pitot.dev.start(&pitot.dev)) {
+                    pitot.lastSeenHealthyMs = millis();
+                }
             }
 
-            if (pitot.dev.start(&pitot.dev)) {  // init for next read
-                pitot.lastSeenHealthyMs = millis();
+            if ((millis() - pitot.lastSeenHealthyMs) >= US2MS(pitot.dev.delay)) {
+                if (pitot.dev.get(&pitot.dev)) {    // read current data
+                    pitot.lastSeenHealthyMs = millis();
+                }
+
+                if (pitot.dev.start(&pitot.dev)) {  // init for next read
+                    pitot.lastSeenHealthyMs = millis();
+                }
             }
         }
 
@@ -358,8 +535,11 @@ static float getVirtualAirspeedEstimate(void)
     return pidProfile()->fixedWingReferenceAirspeed; //float cm/s
 }
 
-void pitotUpdate(void)
+uint32_t pitotUpdate(timeUs_t currentTimeUs)
 {
+    pitotRunStartUs = currentTimeUs;
+    pitotNextRunUs = PITOT_UPDATE_PERIOD_US;
+
 #ifdef USE_SIMULATOR
     if (SIMULATOR_HAS_OPTION(HITL_AIRSPEED)) {
         if (!SIMULATOR_HAS_OPTION(HITL_PITOT_FAILURE)) {
@@ -380,6 +560,8 @@ void pitotUpdate(void)
 
     // Check pitot airspeed validity and cache result for external use
     pitotAirspeedValidCached = checkPitotAirspeedValidity();
+
+    return pitotNextRunUs;
 }
 
 static bool isGpsVelocityUsable(void)

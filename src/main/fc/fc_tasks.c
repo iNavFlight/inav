@@ -221,17 +221,12 @@ void taskUpdateBaro(timeUs_t currentTimeUs)
 #ifdef USE_PITOT
 void taskUpdatePitot(timeUs_t currentTimeUs)
 {
-    UNUSED(currentTimeUs);
-
     if (!sensors(SENSOR_PITOT)) {
         return;
     }
 
-    pitotUpdate();
-
-    // if (pitotIsHealthy()) {
-        // updatePositionEstimator_PitotTopic(currentTimeUs);
-    // }
+    // A non-blocking read asks for the time of its next step, otherwise the regular period is restored
+    rescheduleTask(TASK_SELF, pitotUpdate(currentTimeUs));
 }
 #endif
 
@@ -634,7 +629,7 @@ cfTask_t cfTasks[TASK_COUNT] = {
     [TASK_PITOT] = {
         .taskName = "PITOT",
         .taskFunc = taskUpdatePitot,
-        .desiredPeriod = TASK_PERIOD_MS(20),
+        .desiredPeriod = TASK_PERIOD_HZ(PITOT_UPDATE_RATE_HZ),
         .staticPriority = TASK_PRIORITY_MEDIUM,
     },
 #endif
