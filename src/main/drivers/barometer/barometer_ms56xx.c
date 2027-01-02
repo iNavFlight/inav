@@ -112,7 +112,7 @@ static bool ms56xx_get_up(baroDev_t *baro)
 }
 
 #ifdef USE_BARO_MS5611
-STATIC_UNIT_TESTED bool ms5611_calculate(baroDev_t *baro, int32_t *pressure, int32_t *temperature)
+STATIC_UNIT_TESTED bool ms5611_calculate(baroDev_t *baro, float *pressure, int32_t *temperature)
 {
     UNUSED(baro);
     uint32_t press;
@@ -148,7 +148,7 @@ STATIC_UNIT_TESTED bool ms5611_calculate(baroDev_t *baro, int32_t *pressure, int
 #endif
 
 #ifdef USE_BARO_MS5607
-STATIC_UNIT_TESTED bool ms5607_calculate(baroDev_t *baro, int32_t *pressure, int32_t *temperature)
+STATIC_UNIT_TESTED bool ms5607_calculate(baroDev_t *baro, float *pressure, int32_t *temperature)
 {
     UNUSED(baro);
     uint32_t press;

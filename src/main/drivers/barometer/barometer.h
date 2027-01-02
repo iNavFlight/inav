@@ -21,7 +21,7 @@
 
 struct baroDev_s;
 typedef bool (*baroOpFuncPtr)(struct baroDev_s * baro);
-typedef bool (*baroCalculateFuncPtr)(struct baroDev_s * baro, int32_t *pressure, int32_t *temperature);
+typedef bool (*baroCalculateFuncPtr)(struct baroDev_s * baro, float *pressure, int32_t *temperature);   // Pa, centidegrees
 
 /*
  * Measurement cycle driven by baroUpdate(): start_ut -> (ut_delay) -> read_ut -> get_ut -> start_up -> (up_delay) -> read_up -> get_up -> calculate

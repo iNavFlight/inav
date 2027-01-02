@@ -27,7 +27,7 @@
 #include "drivers/barometer/barometer_fake.h"
 
 
-static int32_t fakePressure;
+static float fakePressure;
 static int32_t fakeTemperature;
 
 
@@ -37,7 +37,7 @@ static bool fakeBaroStartGet(baroDev_t * baro)
     return true;
 }
 
-static bool fakeBaroCalculate(baroDev_t * baro, int32_t *pressure, int32_t *temperature)
+static bool fakeBaroCalculate(baroDev_t * baro, float *pressure, int32_t *temperature)
 {
     UNUSED(baro);
     if (pressure)
@@ -47,7 +47,7 @@ static bool fakeBaroCalculate(baroDev_t * baro, int32_t *pressure, int32_t *temp
     return true;
 }
 
-void fakeBaroSet(int32_t pressure, int32_t temperature)
+void fakeBaroSet(float pressure, int32_t temperature)
 {
     fakePressure = pressure;
     fakeTemperature = temperature;

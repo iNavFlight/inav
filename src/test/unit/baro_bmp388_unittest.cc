@@ -125,7 +125,7 @@ protected:
         ASSERT_TRUE(bmp388Detect(&baro));
     }
 
-    void measure(uint32_t up, uint32_t ut, int32_t *pressure, int32_t *temperature)
+    void measure(uint32_t up, uint32_t ut, float *pressure, int32_t *temperature)
     {
         for (int i = 0; i < 3; i++) {
             fakeRegs[0x04 + i] = (up >> (8 * i)) & 0xFF;
@@ -145,41 +145,45 @@ TEST_F(BaroBmp388Test, WaitsForTheLongestMeasurementButNotTwice)
 
 TEST_F(BaroBmp388Test, SampleGivesPascal)
 {
-    int32_t pressure, temperature;
+    float pressure;
+    int32_t temperature;
     measure(sampleUp, sampleUt, &pressure, &temperature);
 
-    EXPECT_EQ(101211, pressure);                    // Bosch's integer code gives 10121128, Pa x 100
+    EXPECT_NEAR(101211.28f, pressure, 0.01f);       // Bosch's integer code gives 10121128, Pa x 100
     EXPECT_EQ(4880, temperature);
 }
 
 TEST_F(BaroBmp388Test, AltitudeStepHasItsRealSize)
 {
-    int32_t ground, lower, temperature;
+    float ground, lower;
+    int32_t temperature;
     measure(sampleUp, sampleUt, &ground, &temperature);
     measure(7386830, sampleUt, &lower, &temperature);
 
-    EXPECT_EQ(100211, lower);
-    const float altitudeCm = (powf((float)ground / 101325.0f, 0.190295f) - powf((float)lower / 101325.0f, 0.190295f)) * 4433000.0f;
+    EXPECT_NEAR(100211.28f, lower, 0.01f);
+    const float altitudeCm = (powf(ground / 101325.0f, 0.190295f) - powf(lower / 101325.0f, 0.190295f)) * 4433000.0f;
     EXPECT_NEAR(8366.5f, altitudeCm, 1.0f);         // 1000 Pa below 1012 hPa
 }
 
 // About 1100 m above sea level at this temperature: Bosch's older code, which the driver had, overflowed int64 here
 TEST_F(BaroBmp388Test, LowPressureDoesNotOverflow)
 {
-    int32_t pressure, temperature;
+    float pressure;
+    int32_t temperature;
     measure(8105000, sampleUt, &pressure, &temperature);
 
-    EXPECT_NEAR(floatPressure(sample, 8105000, sampleUt), pressure, 1.5);     // truncation + integer vs float
+    EXPECT_NEAR(floatPressure(sample, 8105000, sampleUt), pressure, 0.05);    // integer vs float
 }
 
 // The unsigned subtraction wrapped here: 9047 degC and 57518 Pa
 TEST_F(BaroBmp388Test, BelowZeroDegrees)
 {
-    int32_t pressure, temperature;
+    float pressure;
+    int32_t temperature;
     measure(sampleUp, 7000000, &pressure, &temperature);
 
     EXPECT_EQ(-190, temperature);
-    EXPECT_EQ(89587, pressure);                     // Bosch's integer code gives 8958764
+    EXPECT_NEAR(89587.64f, pressure, 0.01f);        // Bosch's integer code gives 8958764
 }
 
 TEST_F(BaroBmp388Test, MatchesTheFloatFormulaOverTheWholeRange)
@@ -193,9 +197,10 @@ TEST_F(BaroBmp388Test, MatchesTheFloatFormulaOverTheWholeRange)
             if (expected < 30000 || expected > 125000) {
                 continue;                               // outside the 300-1250 hPa the sensor covers
             }
-            int32_t pressure, temperature;
+            float pressure;
+            int32_t temperature;
             measure(up, ut, &pressure, &temperature);
-            ASSERT_NEAR(expected, pressure, 1.5) << "up " << up << " ut " << ut;   // truncation + integer vs float
+            ASSERT_NEAR(expected, pressure, 0.05) << "up " << up << " ut " << ut;  // integer vs float
             lowest = fmin(lowest, expected);
             highest = fmax(highest, expected);
         }
