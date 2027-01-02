@@ -228,11 +228,16 @@ static void i2cServiceReset(I2CDevice device)
     }
 }
 
-void i2cSetSpeed(uint8_t speed)
+void i2cSetSpeed(I2CDevice device, uint8_t speed)
 {
-    for (unsigned int i = 0; i < ARRAYLEN(i2cHardwareMap); i++) {
-        i2cHardwareMap[i].speed = speed;
+    if (i2cIsValidDevice(device)) {
+        i2cHardwareMap[device].speed = speed;
     }
+}
+
+bool i2cIsInitialised(I2CDevice device)
+{
+    return i2cIsValidDevice(device) && busState[device].initialized;
 }
 
 // PRESC, SCLDEL, SDADEL, SCLH and SCLL for TIMINGR (RM0385 "I2C master mode" timing): the computation of bus_i2c_hal.c
@@ -307,6 +312,10 @@ void i2cInit(I2CDevice device)
 
         case I2C_SPEED_800KHZ:
             speedKhz = 800;
+            break;
+
+        case I2C_SPEED_1000KHZ:
+            speedKhz = 1000;
             break;
 
         case I2C_SPEED_100KHZ:
