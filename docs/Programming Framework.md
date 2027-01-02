@@ -116,7 +116,7 @@ for complete documentation on using JavaScript to program your flight controller
 | 51            | Approx Equals (A ~ B)         | `true` if `Operand B` is within 1% of `Operand A`. |
 | 52            | PINIO PWM                     | `Operand A` = duty cycle (0-100). `Operand B` = channel (0 for LED strip idle level, 1-4 for PINIO channels). Channels 1-4 support full PWM; channel 0 is binary (>0 = HIGH). See [PINIO PWM](PINIO%20PWM.md). |
 | 53            | Disable GPS Sensor Fix        | Disables the GNSS sensor fix. For testing GNSS failure. |
-| 54            | Mag calibration               | Trigger a magnetometer calibration. |
+| 54            | Mag calibration               | Trigger a magnetometer calibration. On targets with the guided calibration (more than 512 KB of flash) it starts only while disarmed, and while the condition stays true a new one starts each time one ends. |
 | 55            | Set Gimbal Sensitivity        | Scales `Operand A` from [`-16` : `15`]
 | 56            | Override Minimum Ground Speed | When active, sets the minimum ground speed to the value specified in `Operand A` [m/s]. Minimum allowed value is set in `nav_min_ground_speed`. Maximum value is `150` |
 | 57            | Set Altitude Target           | Sets the navigation altitude target. `Operand A` selects the altitude datum and `Operand B` supplies the target altitude in centimetres. |

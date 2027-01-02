@@ -42,6 +42,12 @@ set_property(SOURCE compass_orientation_unittest.cc PROPERTY depends
     "common/maths.c" "sensors/compass_orientation.c")
 set_property(SOURCE compass_orientation_unittest.cc PROPERTY definitions USE_MAG USE_MAG_CALIBRATION_ORIENTATION)
 
+set_property(SOURCE ellipsoid_fit_unittest.cc PROPERTY depends "common/ellipsoid_fit.c")
+
+set_property(SOURCE compass_calibration_unittest.cc PROPERTY depends
+    "sensors/compass_calibration.c" "common/ellipsoid_fit.c" "common/maths.c")
+set_property(SOURCE compass_calibration_unittest.cc PROPERTY definitions USE_MAG USE_MAG_GUIDED_CAL)
+
 set_property(SOURCE failsafe_gps_fix_estimation_unittest.cc PROPERTY depends
     "flight/failsafe.c")
 set_property(SOURCE failsafe_gps_fix_estimation_unittest.cc PROPERTY definitions USE_GPS_FIX_ESTIMATION)
