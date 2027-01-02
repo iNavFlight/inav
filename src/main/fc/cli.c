@@ -258,7 +258,8 @@ static const char *debugModeNames[DEBUG_COUNT] = {
     "FW_TURN",
     "MAG",
     "I2C",
-    "VTOL_WEATHERVANE"
+    "VTOL_WEATHERVANE",
+    "RPM_FILTER"
 };
 
 /* Sensor names (used in lookup tables for *_hardware settings and in status
