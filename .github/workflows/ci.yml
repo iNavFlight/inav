@@ -247,12 +247,15 @@ jobs:
           path: binaries
       - name: Build target list
         run: |
-          ls -1 binaries/*.hex | cut -d/ -f2 > targets.txt
+          # RP2350 targets publish only a .uf2, all others a .hex
+          ls -1 binaries/*.hex binaries/*.uf2 2>/dev/null | cut -d/ -f2 > targets.txt
       - name: Upload firmware images
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.BUILD_NAME }}
-          path: binaries/*.hex
+          path: |
+            binaries/*.hex
+            binaries/*.uf2
       - name: Upload firmware images
         uses: actions/upload-artifact@v4
         with:

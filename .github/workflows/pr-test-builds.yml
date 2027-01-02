@@ -59,9 +59,10 @@ jobs:
       - name: Get build info
         id: info
         run: |
-          COUNT=$(find hexes -name '*.hex' -type f | wc -l)
+          # RP2350 targets publish only a .uf2, all others a .hex
+          COUNT=$(find hexes \( -name '*.hex' -o -name '*.uf2' \) -type f | wc -l)
           if [ "$COUNT" -eq 0 ]; then
-            echo "::error::No .hex files found in downloaded artifacts"
+            echo "::error::No .hex or .uf2 files found in downloaded artifacts"
             exit 1
           fi
           echo "count=${COUNT}" >> $GITHUB_OUTPUT
@@ -88,13 +89,16 @@ jobs:
           PR_URL="https://github.com/${REPO}/pull/${PR_NUMBER}"
           printf '%s\n\n%s\n\n%s\n' \
             "Test build for [PR #${PR_NUMBER}](${PR_URL}) — commit \`${SHORT_SHA}\`" \
-            "**${HEX_COUNT} targets built.** Find your board's \`.hex\` file by name (e.g. \`MATEKF405SE.hex\`); targets that also publish a \`.uf2\` (e.g. \`RP2350_PICO\`) attach it alongside for BOOTSEL drag-and-drop flashing." \
+            "**${HEX_COUNT} targets built.** Find your board's \`.hex\` file by name (e.g. \`MATEKF405SE.hex\`); RP2350 targets (e.g. \`RP2350_PICO\`) publish a \`.uf2\` instead, for BOOTSEL drag-and-drop flashing." \
             "> Development build for testing only. Use Full Chip Erase when flashing." \
             > release-notes.md
-          # Attach .uf2 images when present (RP2350 targets publish them for
-          # BOOTSEL drag-and-drop). Build an explicit asset list so a PR that
-          # produced no .uf2 doesn't pass a literal unmatched glob to gh.
-          ASSETS=(hexes/*.hex)
+          # RP2350 targets publish a .uf2 instead of a .hex. Build an explicit
+          # asset list so a PR that produced only one of the two types doesn't
+          # pass a literal unmatched glob to gh.
+          ASSETS=()
+          if compgen -G "hexes/*.hex" > /dev/null; then
+            ASSETS+=(hexes/*.hex)
+          fi
           if compgen -G "hexes/*.uf2" > /dev/null; then
             ASSETS+=(hexes/*.uf2)
           fi
@@ -125,7 +129,8 @@ jobs:
               `[Download firmware for PR #${prNumber}](${releaseUrl})`,
               '',
               `${count} targets built. Find your board's \`.hex\` file by name on that page ` +
-              '(e.g. `MATEKF405SE.hex`). Files are individually downloadable — no GitHub login required.',
+              '(e.g. `MATEKF405SE.hex`; RP2350 targets have a `.uf2`). ' +
+              'Files are individually downloadable — no GitHub login required.',
               '',
               '> Development build for testing only. Use Full Chip Erase when flashing.',
             ].join('\n');

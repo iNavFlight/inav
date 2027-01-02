@@ -205,9 +205,11 @@ not try to use them.
 * The **Pico SDK 2.1.0 + TinyUSB 0.17.0** are **vendored in-tree** at
   `lib/main/pico-sdk` (no git submodule step needed — the tree ships with the
   trimmed sources the build compiles)
-* **picotool** (https://github.com/raspberrypi/picotool) installed and on your
-  `PATH`. The build invokes `picotool uf2 convert … --family rp2350-arm-s` to
-  produce the `.uf2` you drag onto the board.
+* **python3** or **picotool** (https://github.com/raspberrypi/picotool) on
+  your `PATH`. The build converts the image to the `.uf2` you drag onto the
+  board with `picotool uf2 convert … --family rp2350-arm-s`, or with the
+  in-tree `src/utils/elf2uf2.py` when picotool is missing. The build fails if
+  neither is available.
 
 ### Configure and build
 
@@ -222,7 +224,8 @@ firmware artifacts in `build_rp2350/`:
 
 * `inav_<version>_RP2350_PICO.uf2` — the file for BOOTSEL drag-and-drop
   flashing (e.g. `inav_9.0.0_RP2350_PICO.uf2`)
-* plus `.elf`, `.hex` and `.bin` companions of the same base name
+* plus `.elf` and `.bin` companions of the same base name (no `.hex`: RP2350
+  targets are flashed from the `.uf2` only)
 
 ## 5. Flashing
 

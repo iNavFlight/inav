@@ -86,6 +86,7 @@ jobs:
           make_latest: false
           files: |
             hexes/*.hex
+            hexes/*.uf2
             sitl-resources.zip
           body: |
             ${{ steps.notes.outputs.notes }}

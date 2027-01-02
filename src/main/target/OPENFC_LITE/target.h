@@ -63,17 +63,17 @@
 // The footprint takes TDK and Bosch parts, the BMI270 sits on it turned by
 // 90 deg against a TDK part.
 #define USE_IMU_BMI270
-#define IMU_BMI270_ALIGN        CW90_DEG
+#define IMU_BMI270_ALIGN        CW0_DEG
 #define BMI270_SPI_BUS          BUS_SPI1
 #define BMI270_CS_PIN           PA14    // GPIO14
 
 #define USE_IMU_ICM42605
-#define IMU_ICM42605_ALIGN      CW0_DEG
+#define IMU_ICM42605_ALIGN      CW90_DEG
 #define ICM42605_SPI_BUS        BUS_SPI1
 #define ICM42605_CS_PIN         PA14    // GPIO14
 
 #define USE_IMU_ICM45686
-#define IMU_ICM45686_ALIGN      CW0_DEG
+#define IMU_ICM45686_ALIGN      CW90_DEG
 #define ICM45686_SPI_BUS        BUS_SPI1
 #define ICM45686_CS_PIN         PA14    // GPIO14
 
@@ -118,10 +118,13 @@
 #define UART2_TX_PIN            PB6     // GPIO22, receiver pads
 #define UART2_RX_PIN            PB5     // GPIO21
 
+//TP0/RP0
 #define USE_UART3
 #define UART3_TX_PIN            PA2     // GPIO2
 #define UART3_RX_PIN            PA3     // GPIO3
 
+// Pads TP1/RP1: the rev3.3 front silkscreen has them swapped, TX (GPIO26) is
+// the pad marked RP1 and RX (GPIO27) the one marked TP1. Fixed in rev3.4.
 #define USE_UART4
 #define UART4_TX_PIN            PB10    // GPIO26
 #define UART4_RX_PIN            PB11    // GPIO27, also the telemetry pin of the ESC connector

@@ -133,6 +133,10 @@ Building a target (e.g. `MATEKF405`) produces:
   ${CMAKE_OBJCOPY} -Obinary <target>.elf out.bin
   ```
 
+  RP2350 targets produce a **`.uf2`** (from the `.bin`, see
+  `cmake/rp2350_uf2.cmake`) instead of the `.hex`; it is flashed through the
+  ROM bootloader (BOOTSEL) USB drive.
+
   These are the same size regardless of build type: `objcopy` only extracts
   the loadable sections (`.text`/`.rodata`/`.data`/`.bss`), so DWARF debug
   info and the symbol table — which only exist in non-loadable sections —

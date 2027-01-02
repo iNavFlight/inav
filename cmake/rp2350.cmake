@@ -241,6 +241,9 @@ set(RP2350_DEFINITIONS
     # which would cause the IMAGE_DEF to declare RP2040 chip type instead of RP2350.
     PICO_CONFIG_HEADER=pico_sdk_config.h
     PICO_NO_FPGA_CHECK=1
+    # Device build (the SDK's own cmake sets this for the rp2350 platform). Without it
+    # pico/binary_info.h forces PICO_NO_BINARY_INFO=1 and bi_decl() entries are dropped.
+    PICO_ON_DEVICE=1
     MCU_RAM_SIZE=520
     # Tell pico_stdio_usb that TinyUSB device mode is already linked by the application.
     # Without this, stdio_usb_init() would call tusb_init() a second time AND set up its
@@ -543,32 +546,21 @@ function(target_rp2350 name)
     endif()
     target_link_options(${exe_target} PRIVATE "-Wl,-Map,${map}")
 
-    # Generate .hex output
-    set(hex_filename ${CMAKE_BINARY_DIR}/${binary_name}.hex)
+    # Generate .bin output (input of the .uf2 conversion below)
+    set(bin_filename ${CMAKE_BINARY_DIR}/${binary_name}.bin)
     add_custom_target(${name} ALL
         cmake -E env PATH="$ENV{PATH}"
-        ${CMAKE_OBJCOPY} -Oihex $<TARGET_FILE:${exe_target}> ${hex_filename}
-        BYPRODUCTS ${hex_filename}
-    )
-
-    # Generate .bin output
-    set(bin_filename ${CMAKE_BINARY_DIR}/${binary_name}.bin)
-    add_custom_command(TARGET ${name} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E env PATH="$ENV{PATH}"
-            ${CMAKE_OBJCOPY} -Obinary $<TARGET_FILE:${exe_target}> ${bin_filename}
+        ${CMAKE_OBJCOPY} -Obinary $<TARGET_FILE:${exe_target}> ${bin_filename}
         BYPRODUCTS ${bin_filename}
-        COMMENT "Generating ${binary_name}.bin"
     )
 
-    # Generate .uf2 output (for BOOTSEL drag-and-drop flashing).
-    # Best-effort, never fails the build: the .uf2 is a convenience artifact
-    # for BOOTSEL drag-and-drop, while .hex/.bin are the primary deliverables
-    # and are what CI uploads. RP2350_PICO builds inside a `ninja ci` slice
-    # shared with other targets, so a hard failure here would drop that slice's
-    # .hex uploads too. cmake/rp2350_uf2.cmake tries picotool first (correctly
-    # handles the RP2350 IMAGE_DEF block), falls back to python3 + the in-tree
-    # elf2uf2.py (byte-identical output for this image), skips when there is no
-    # ELF/.bin to convert, and only warns if every path fails.
+    # Generate .uf2 output, the only firmware image RP2350 targets publish:
+    # it is flashed by copying it onto the ROM bootloader (BOOTSEL) USB drive,
+    # by hand or by the configurator. No .hex is produced, so CI and releases
+    # carry just the .uf2 for these targets. cmake/rp2350_uf2.cmake tries
+    # picotool first (handles the RP2350 IMAGE_DEF block), falls back to
+    # python3 + the in-tree elf2uf2.py (byte-identical output for this image)
+    # and fails the build if neither works.
     find_program(PICOTOOL_EXECUTABLE picotool)
     find_program(PYTHON3_EXECUTABLE python3)
     set(uf2_filename ${CMAKE_BINARY_DIR}/${binary_name}.uf2)
@@ -581,7 +573,7 @@ function(target_rp2350 name)
             -DPYTHON3=${PYTHON3_EXECUTABLE}
             -P ${MAIN_DIR}/cmake/rp2350_uf2.cmake
         BYPRODUCTS ${uf2_filename}
-        COMMENT "Generating ${binary_name}.uf2 (best-effort)"
+        COMMENT "Generating ${binary_name}.uf2"
     )
 
     setup_firmware_target(${exe_target} ${name} ${args_UNPARSED_ARGUMENTS})
@@ -589,5 +581,5 @@ function(target_rp2350 name)
     # clean_<target>
     add_clean_target(${name}
         EXECUTABLES ${exe_target}
-        FILES ${hex_filename} ${bin_filename} ${uf2_filename})
+        FILES ${bin_filename} ${uf2_filename})
 endfunction()
