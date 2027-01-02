@@ -187,6 +187,12 @@ set_property(SOURCE canard_unittest.cc PROPERTY extra_includes
     "../../lib/main/Dronecan/dsdlc_generated/include")
 set_property(SOURCE canard_unittest.cc PROPERTY definitions USE_DRONECAN CANARD_ENABLE_TAO_OPTION=0 CANARD_INTERNAL=)
 
+set_property(SOURCE osd_null_displayport_unittest.cc PROPERTY depends
+    "io/osd.c" "io/osd_utils.c" "common/maths.c" "common/filter.c" "common/lulu.c"
+    "common/typeconversion.c" "common/string_light.c" "common/printf.c" "common/olc.c")
+set_property(SOURCE osd_null_displayport_unittest.cc PROPERTY definitions
+    USE_OSD FC_VERSION_MAJOR=10 FC_VERSION_MINOR=0 FC_VERSION_PATCH_LEVEL=0)
+
 set_property(SOURCE osd_unittest.cc PROPERTY depends "io/osd_utils.c" "io/displayport_msp_osd.c" "common/typeconversion.c")
 set_property(SOURCE osd_unittest.cc PROPERTY definitions OSD_UNIT_TEST USE_MSP_DISPLAYPORT)
 
