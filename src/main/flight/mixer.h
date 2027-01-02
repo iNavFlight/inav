@@ -121,6 +121,17 @@ typedef struct motorConfig_s {
     uint8_t srxl2Telemetry;                 // read ESC telemetry off the SRXL2 link
     uint8_t srxl2TelemetryRate;             // how often to ask the ESC for telemetry, as srxl2TelemetryRate_e
 #endif
+    /*
+     * Appended without a parameter group version bump. The first of these lands
+     * on the tail padding byte of the older record, which older configurations
+     * stored as zero (see above). That is harmless only because both default to
+     * 0 (off): a field added here with a non-zero default needs a pad byte first.
+     */
+    uint8_t useDshotTelemetry;              // bidirectional DSHOT (eRPM telemetry on the motor line)
+    uint8_t useDshotEdt;                    // extended DSHOT telemetry (temperature, voltage, current)
+#ifdef USE_DSHOT_BIDIR
+    uint16_t dynamicIdleMinRpm;             // Slowest motor speed the dynamic idle keeps, 0 = off
+#endif
 } motorConfig_t;
 
 PG_DECLARE(motorConfig_t, motorConfig);
